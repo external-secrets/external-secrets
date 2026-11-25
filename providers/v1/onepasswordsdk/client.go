@@ -291,13 +291,7 @@ func (p *SecretsClient) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecr
 
 	// If ref.Tags is set, filter to only items that match the given tags
 	if ref.Tags != nil {
-		var filteredItems []onepassword.ItemOverview
-		for _, item := range items {
-			if itemHasTags(ref.Tags, item.Tags) {
-				filteredItems = append(filteredItems, item)
-			}
-		}
-		items = filteredItems
+		items = filterItemsByTags(items, ref.Tags)
 	}
 
 	secretData := make(map[string][]byte)
@@ -314,7 +308,12 @@ func (p *SecretsClient) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecr
 	return secretData, nil
 }
 
-func (p *SecretsClient) collectAllSecrets(ctx context.Context, itemName string, ref esv1.ExternalSecretFind, secretData map[string][]byte) error {
+func (p *SecretsClient) collectAllSecrets(
+	ctx context.Context,
+	itemName string,
+	ref esv1.ExternalSecretFind,
+	secretData map[string][]byte,
+) error {
 	item, err := p.findItem(ctx, itemName)
 	if err != nil {
 		return fmt.Errorf("failed to get item %s: %w", itemName, err)
@@ -326,6 +325,17 @@ func (p *SecretsClient) collectAllSecrets(ctx context.Context, itemName string, 
 		return fmt.Errorf("failed to get files for item %s: %w", itemName, err)
 	}
 	return nil
+}
+
+// filterItemsByTags returns the items that have all the required tags.
+func filterItemsByTags(items []onepassword.ItemOverview, required map[string]string) []onepassword.ItemOverview {
+	var filteredItems []onepassword.ItemOverview
+	for _, item := range items {
+		if itemHasTags(required, item.Tags) {
+			filteredItems = append(filteredItems, item)
+		}
+	}
+	return filteredItems
 }
 
 // itemHasTags returns true if all required keys are present in the item's tags.
@@ -516,7 +526,12 @@ func (p *SecretsClient) getFiles(ctx context.Context, item onepassword.Item, pro
 }
 
 // getAllFiles retrieves all files matching the given ref in an item, and adds them to the given secretData map.
-func (p *SecretsClient) getAllFiles(ctx context.Context, item onepassword.Item, ref esv1.ExternalSecretFind, secretData map[string][]byte) error {
+func (p *SecretsClient) getAllFiles(
+	ctx context.Context,
+	item onepassword.Item,
+	ref esv1.ExternalSecretFind,
+	secretData map[string][]byte,
+) error {
 	var matcher *find.Matcher
 	if ref.Name != nil {
 		var err error
@@ -601,11 +616,12 @@ func (p *SecretsClient) createItem(ctx context.Context, val []byte, ref esv1.Pus
 		fieldType = resolveFieldType(mdata.Spec.FieldType)
 	}
 
-	params, err := newItemCreateParams(p.targetID, ref.GetRemoteKey(), []onepassword.ItemField{
-		generateNewItemField(label, string(val), fieldType),
-	}, mdata)
+	params, err := newItemCreateParams(p.targetID, ref.GetRemoteKey(), mdata)
 	if err != nil {
 		return fmt.Errorf(errMsgParsePushMeta, err)
+	}
+	params.Fields = []onepassword.ItemField{
+		generateNewItemField(label, string(val), itemFieldType(params.Category, label, fieldType)),
 	}
 
 	createdItem, err := p.client.Items().Create(ctx, params)
@@ -622,8 +638,13 @@ func (p *SecretsClient) createItem(ctx context.Context, val []byte, ref esv1.Pus
 // updateFieldValue updates the fields value of an item with the given label.
 // If the label does not exist, a new field is created with the given fieldType. If the label exists but
 // the value is different, the value is updated. If the label exists and the
-// value is the same, nothing is done.
-func updateFieldValue(fields []onepassword.ItemField, title, newVal string, fieldType onepassword.ItemFieldType) ([]onepassword.ItemField, error) {
+// value is the same, nothing is done. Built-in Login fields keep the type 1Password requires.
+func updateFieldValue(
+	fields []onepassword.ItemField,
+	title, newVal string,
+	fieldType onepassword.ItemFieldType,
+	category onepassword.ItemCategory,
+) ([]onepassword.ItemField, error) {
 	// This will always iterate over all items.
 	// This is done to ensure that two fields with the same label
 	// exist resulting in undefined behavior.
@@ -641,12 +662,13 @@ func updateFieldValue(fields []onepassword.ItemField, title, newVal string, fiel
 		}
 	}
 	if !found {
-		return append(fields, generateNewItemField(title, newVal, fieldType)), nil
+		return append(fields, generateNewItemField(title, newVal, itemFieldType(category, title, fieldType))), nil
 	}
 
 	if fields[index].Value != newVal {
 		fields[index].Value = newVal
 	}
+	fieldType = itemFieldType(category, fields[index].ID, fieldType)
 	if fields[index].FieldType != fieldType {
 		fields[index].FieldType = fieldType
 	}
@@ -720,9 +742,13 @@ func resolveItemCategory(raw string) (onepassword.ItemCategory, error) {
 }
 
 // toWebsites converts URLs into 1Password websites, autofilled anywhere on the website like the 1Password apps do by default.
-func toWebsites(urls []string) []onepassword.Website {
+// The SDK only supports websites on Login and Password items, so an error is returned for any other category.
+func toWebsites(category onepassword.ItemCategory, urls []string) ([]onepassword.Website, error) {
 	if urls == nil {
-		return nil
+		return nil, nil
+	}
+	if category != onepassword.ItemCategoryLogin && category != onepassword.ItemCategoryPassword {
+		return nil, fmt.Errorf("websites are only supported on Login and Password items, not on %s items", category)
 	}
 	websites := make([]onepassword.Website, 0, len(urls))
 	for _, u := range urls {
@@ -732,21 +758,34 @@ func toWebsites(urls []string) []onepassword.Website {
 			AutofillBehavior: onepassword.AutofillBehaviorAnywhereOnWebsite,
 		})
 	}
-	return websites
+	return websites, nil
 }
 
-// newItemCreateParams builds the parameters to create an item, applying the item-level
+// itemFieldType returns the field type 1Password requires for the built-in username (Text) and password (Concealed)
+// fields of Login items, identified by their field ID, and the configured field type for any other field.
+func itemFieldType(category onepassword.ItemCategory, fieldID string, fieldType onepassword.ItemFieldType) onepassword.ItemFieldType {
+	if category != onepassword.ItemCategoryLogin {
+		return fieldType
+	}
+	switch fieldID {
+	case "username":
+		return onepassword.ItemFieldTypeText
+	case "password":
+		return onepassword.ItemFieldTypeConcealed
+	}
+	return fieldType
+}
+
+// newItemCreateParams builds the parameters to create an item without fields, applying the item-level
 // settings (category, tags and websites) from the push metadata.
 func newItemCreateParams(
 	vaultID, title string,
-	fields []onepassword.ItemField,
 	mdata *metadata.PushSecretMetadata[PushSecretMetadataSpec],
 ) (onepassword.ItemCreateParams, error) {
 	params := onepassword.ItemCreateParams{
 		Category: onepassword.ItemCategoryServer,
 		VaultID:  vaultID,
 		Title:    title,
-		Fields:   fields,
 	}
 	if mdata == nil {
 		return params, nil
@@ -757,8 +796,31 @@ func newItemCreateParams(
 	}
 	params.Category = category
 	params.Tags = mdata.Spec.Tags
-	params.Websites = toWebsites(mdata.Spec.Websites)
+	params.Websites, err = toWebsites(category, mdata.Spec.Websites)
+	if err != nil {
+		return onepassword.ItemCreateParams{}, err
+	}
 	return params, nil
+}
+
+// applyItemMetadata applies the item-level settings (tags and websites) from the push metadata to an existing item.
+// The category is left untouched because it can only be set when the item is created.
+func applyItemMetadata(item *onepassword.Item, mdata *metadata.PushSecretMetadata[PushSecretMetadataSpec]) error {
+	if mdata == nil {
+		return nil
+	}
+	if mdata.Spec.Tags != nil {
+		item.Tags = mdata.Spec.Tags
+	}
+	if mdata.Spec.Websites == nil {
+		return nil
+	}
+	websites, err := toWebsites(item.Category, mdata.Spec.Websites)
+	if err != nil {
+		return err
+	}
+	item.Websites = websites
+	return nil
 }
 
 // normalizeItemFields clears empty section IDs because the 1Password SDK rejects items with a SectionID pointer to "" when the section is missing.
@@ -814,11 +876,8 @@ func (p *SecretsClient) PushSecret(ctx context.Context, secret *corev1.Secret, r
 	if err != nil {
 		return fmt.Errorf(errMsgParsePushMeta, err)
 	}
-	if mdata != nil && mdata.Spec.Tags != nil {
-		providerItem.Tags = mdata.Spec.Tags
-	}
-	if mdata != nil && mdata.Spec.Websites != nil {
-		providerItem.Websites = toWebsites(mdata.Spec.Websites)
+	if err := applyItemMetadata(&providerItem, mdata); err != nil {
+		return fmt.Errorf(errMsgParsePushMeta, err)
 	}
 
 	fieldType := onepassword.ItemFieldTypeConcealed
@@ -826,7 +885,7 @@ func (p *SecretsClient) PushSecret(ctx context.Context, secret *corev1.Secret, r
 		fieldType = resolveFieldType(mdata.Spec.FieldType)
 	}
 
-	providerItem.Fields, err = updateFieldValue(providerItem.Fields, label, string(val), fieldType)
+	providerItem.Fields, err = updateFieldValue(providerItem.Fields, label, string(val), fieldType, providerItem.Category)
 	if err != nil {
 		return fmt.Errorf("failed to update field with label: %s: %w", label, err)
 	}
@@ -850,13 +909,13 @@ func (p *SecretsClient) createAllKeysItem(
 	fieldType onepassword.ItemFieldType,
 	mdata *metadata.PushSecretMetadata[PushSecretMetadataSpec],
 ) error {
-	fields := make([]onepassword.ItemField, 0, len(secret.Data))
-	for k, v := range secret.Data {
-		fields = append(fields, generateNewItemField(k, string(v), fieldType))
-	}
-	params, err := newItemCreateParams(p.targetID, title, fields, mdata)
+	params, err := newItemCreateParams(p.targetID, title, mdata)
 	if err != nil {
 		return fmt.Errorf(errMsgParsePushMeta, err)
+	}
+	params.Fields = make([]onepassword.ItemField, 0, len(secret.Data))
+	for k, v := range secret.Data {
+		params.Fields = append(params.Fields, generateNewItemField(k, string(v), itemFieldType(params.Category, k, fieldType)))
 	}
 	createdItem, err := p.client.Items().Create(ctx, params)
 	metrics.ObserveAPICall(ProviderOnePasswordSDK, CallOnePasswordSDKItemsCreate, err)
@@ -872,11 +931,6 @@ func (p *SecretsClient) pushAllKeys(ctx context.Context, secret *corev1.Secret, 
 	mdata, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](ref.GetMetadata())
 	if err != nil {
 		return fmt.Errorf(errMsgParsePushMeta, err)
-	}
-
-	var tags []string
-	if mdata != nil && mdata.Spec.Tags != nil {
-		tags = mdata.Spec.Tags
 	}
 
 	fieldType := onepassword.ItemFieldTypeConcealed
@@ -895,23 +949,20 @@ func (p *SecretsClient) pushAllKeys(ctx context.Context, secret *corev1.Secret, 
 	}
 
 	providerItem.Fields = normalizeItemFields(providerItem.Fields)
-	if tags != nil {
-		providerItem.Tags = tags
-	}
-	if mdata != nil && mdata.Spec.Websites != nil {
-		providerItem.Websites = toWebsites(mdata.Spec.Websites)
+	if err := applyItemMetadata(&providerItem, mdata); err != nil {
+		return fmt.Errorf(errMsgParsePushMeta, err)
 	}
 	kept := make([]onepassword.ItemField, 0, len(providerItem.Fields))
 	for _, f := range providerItem.Fields {
 		if v, ok := secret.Data[f.Title]; ok {
 			f.Value = string(v)
-			f.FieldType = fieldType
+			f.FieldType = itemFieldType(providerItem.Category, f.ID, fieldType)
 			kept = append(kept, f)
 		}
 	}
 	for k, v := range secret.Data {
 		if countFieldsWithLabel(k, kept) == 0 {
-			kept = append(kept, generateNewItemField(k, string(v), fieldType))
+			kept = append(kept, generateNewItemField(k, string(v), itemFieldType(providerItem.Category, k, fieldType)))
 		}
 	}
 	providerItem.Fields = kept
