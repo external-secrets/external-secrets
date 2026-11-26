@@ -40,21 +40,43 @@ targets:
     disablesourceinput: true
     spec:
       command: |
+        set -e
+        dir=.
         if [ "$DRY_RUN" = "true" ]; then
           # Run Go against a copy so `pipeline diff` never changes the checkout.
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
-          tar --exclude=.git --exclude=bin -cf - . | tar -C "$work" -xf -
-          (cd "$work" && ./hack/update-deps.sh)
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          tar --exclude=.git --exclude=bin -cf - . | tar -C "$dir" -xf -
+        fi
+        (
+          cd "$dir"
+          # The binary is built from the root module, which reaches every provider
+          # and generator. `go get -u` ignores build tags, so this single
+          # resolution raises everything that ships.
+          GOWORK=off go get -u ./...
+          # `make go-work` runs `go work sync`, which copies the versions selected
+          # above into the go.mod of every workspace module, so that each module
+          # is built and tested with what ships.
+          make go-work
+          # e2e and the API docs tool are isolated modules, outside the workspace.
+          GOWORK=off go -C e2e get -u ./...
+          GOWORK=off go -C hack/tools/gen-crd-api-reference-docs get -u tool
+          find . -type f -name go.mod -print0 |
+            while IFS= read -r -d '' mod; do
+              GOWORK=off go -C "${mod%/*}" mod tidy
+          done
+        )
+        if [ "$DRY_RUN" = "true" ]; then
           for file in $(git ls-files '*go.mod' '*go.sum'); do
-            diff -u "$file" "$work/$file" || true
+            diff -u "$file" "$dir/$file" || true
           done
         else
-          ./hack/update-deps.sh
+          # Exit code 3 reports a change to Updatecli (see changedif).
+          git diff --quiet -- '*go.mod' '*go.sum' || exit 3
         fi
       changedif:
-        kind: file/checksum
+        kind: exitcode
         spec:
-          files:
-            - go.mod
-            - go.sum
+          success: 0
+          warning: 3
+          failure: 1
