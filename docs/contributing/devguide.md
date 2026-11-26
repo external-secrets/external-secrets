@@ -120,9 +120,11 @@ make update-deps-gomodules UPDATECLI_ACTION=diff
 The container pipeline keeps its image inventory and upstream tag policies in
 `.updatecli.d/docker.yaml`. Go container images are the exception: they are
 bumped by `.updatecli.d/golang.yaml` (`make update-deps-golang`), from the same
-Go release as the toolchain. Other direct image references track `latest` in their
-existing repositories and write digest-only pins (`image@sha256:...`); UBI 9
-and distroless Debian 12 therefore stay on those distro lines.
+Go release as the toolchain. Other direct image references keep their existing
+repositories and write digest-only pins (`image@sha256:...`), resolved from the
+newest release of the major line they already use (Alpine `3.x`, UBI `9.x`);
+distroless follows `static-debian13:latest`. Alpine 3, UBI 9 and distroless
+Debian 13 therefore stay on those distro lines.
 
 We do this for two reasons:
 
@@ -151,8 +153,11 @@ https://github.com/external-secrets/external-secrets/issues/6478.
 
 ### Go module updates
 
-We rely on the previous script to bump the direct and indirect dependencies
-to the latest version for each module.
+`.updatecli.d/gomodules.yaml` bumps the direct and indirect dependencies of the
+root module with `go get -u ./...`. The root module reaches every provider and
+generator, so this covers everything that ships. `make go-work` then copies the
+selected versions into the `go.mod` of every module. The `e2e` and
+`gen-crd-api-reference-docs` modules are isolated and bumped on their own.
 
 ### development tools and helm plugins
 
@@ -173,8 +178,7 @@ module.
 
 ### Check your updates are fine
 
-After applying updates, inspect and commit all changes, then run
-`make updatecli-go-manifests` followed by the usual
+After applying updates, inspect and commit all changes, then run the usual
 `make test` and `make check-diff` to verify that generated files are current.
 
 ## License Headers

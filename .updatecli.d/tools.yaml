@@ -241,7 +241,7 @@ sources:
       repository: delve
       versionfilter:
         kind: semver
-        pattern: <1.27.0
+        pattern: '*'
   envtest_kubernetes_version:
     kind: githubrelease
     transformers:
@@ -379,14 +379,15 @@ sources:
         pattern: '*'
   # Kind nodes container images
   # are tightly coupled with kind version, so
-  # they are only bumped when kind is bumped.
+  # the node image is the default one of the selected kind release.
   kind_node:
-    kind: dockerimage
+    kind: http
+    transformers:
+      - findsubmatch:
+          pattern: kindest/node:(v[0-9]+\.[0-9]+\.[0-9]+@sha256:[a-f0-9]{64})
+          captureindex: 1
     spec:
-      image: kindest/node
-      versionfilter:
-        kind: semver
-        pattern: '*'
+      url: https://raw.githubusercontent.com/kubernetes-sigs/kind/{{ source "kind_version" }}/pkg/apis/config/defaults/image.go
   kubectl_version:
     kind: githubrelease
     spec:

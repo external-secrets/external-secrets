@@ -113,12 +113,6 @@ sources:
       versionfilter:
         kind: semver
         pattern: '8.x'
-  distroless_debian13:
-    kind: dockerdigest
-    spec:
-      image: gcr.io/distroless/static-debian13
-      tag: latest
-      hidetag: true
 
 targets:
   alpine:
@@ -197,7 +191,7 @@ targets:
     scmid: default
     #{{- end }}
     kind: file
-    sourceid: distroless_debian13
+    sourceid: distroless_static
     transformers:
       - addprefix: 'gcr.io/distroless/static-debian13'
     spec:
