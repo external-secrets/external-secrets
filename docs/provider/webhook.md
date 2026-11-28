@@ -119,6 +119,36 @@ If `secretKey` is not provided, the whole secret is provided JSON encoded.
 
 The secret will be added to the `remoteRef` object so that it is retrievable in the templating engine. The secret will be sent in the body when the body field of the provider is empty. In the rare case that the body should be empty, the provider can be configured to use `{% raw %}'{{ "" }}'{% endraw %}` for the body value.
 
+#### Create with POST, update with PUT
+
+Some backends create a secret with one method and update it with another, and reject the
+wrong one. `method` can be a template for that. When it is, each push first sends a `GET`
+to the push url. A `404` means the secret doesn't exist yet, and a `2xx` means it does.
+Any other status fails the push. The result is available to the `method` template as
+`.push.exists`, which is `"true"` or `"false"`:
+
+```yaml
+{% raw %}
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: webhook-backend
+spec:
+  provider:
+    webhook:
+      url: "http://my-backend/secrets/{{ .remoteRef.remoteKey }}"
+      method: '{{ if not .push }}GET{{ else if eq .push.exists "true" }}PUT{{ else }}POST{{ end }}'
+      body: '{"value": "{{ index .remoteRef .remoteRef.remoteKey }}"}'
+{%- endraw %}
+```
+
+`.push.exists` is a string, so compare it with `eq`: a bare `{% raw %}{{ if .push.exists }}{% endraw %}`
+is true for `"false"` too. The `method` template is also rendered for reads, where `.push`
+isn't set, which is what the `not .push` branch above is for. An empty result falls back
+to the default method, `GET` for reads and `POST` for pushes.
+
+A plain `method` such as `PUT` is used as is, and the push makes a single request.
+
 #### Authentication
 
 Webhook also supports using NTLM for authorization:
