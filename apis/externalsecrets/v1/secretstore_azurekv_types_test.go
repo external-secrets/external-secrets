@@ -26,16 +26,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	celconfig "k8s.io/apiserver/pkg/apis/cel"
-	"k8s.io/utils/ptr"
 
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
+)
+
+const (
+	// celRuntimeCostBudget mirrors k8s.io/apiserver/pkg/apis/cel.RuntimeCELCostBudget,
+	// which cannot be imported from the apis module (depguard). It is the overall
+	// runtime CEL cost budget per resource validation.
+	celRuntimeCostBudget = uint64(10000000)
+	// celPerCallLimit mirrors k8s.io/apiserver/pkg/apis/cel.PerCallLimit, the cost
+	// limit per individual CEL validation call.
+	celPerCallLimit = int64(1000000)
 )
 
 // azureKVProviderCELValidator loads the generated SecretStore CRD and returns a
@@ -67,7 +74,7 @@ func azureKVProviderCELValidator(t *testing.T) (*schemacel.Validator, *schema.St
 	structural, err := schema.NewStructural(&internal)
 	require.NoError(t, err)
 
-	return schemacel.NewValidator(structural, false, celconfig.RuntimeCELCostBudget), structural
+	return schemacel.NewValidator(structural, false, celRuntimeCostBudget), structural
 }
 
 // azureKVSchema walks the SecretStore CRD's v1 schema down to the azurekv
@@ -94,11 +101,11 @@ func azureKVSchema(t *testing.T, crd *apiextensionsv1.CustomResourceDefinition) 
 // the CEL rules see matches what the API server sees after the resource is
 // decoded. This is what makes the has() checks behave correctly for fields
 // dropped by omitempty.
-func marshalAzureKVProvider(t *testing.T, p *AzureKVProvider) map[string]interface{} {
+func marshalAzureKVProvider(t *testing.T, p *AzureKVProvider) map[string]any {
 	t.Helper()
 	data, err := json.Marshal(p)
 	require.NoError(t, err)
-	obj := map[string]interface{}{}
+	obj := map[string]any{}
 	require.NoError(t, json.Unmarshal(data, &obj))
 	return obj
 }
@@ -118,10 +125,10 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 
 	valid := func() *AzureKVProvider {
 		return &AzureKVProvider{
-			AuthType:               ptr.To(AzureWorkloadIdentity),
-			UseAzureSDK:            ptr.To(true),
+			AuthType:               new(AzureWorkloadIdentity),
+			UseAzureSDK:            new(true),
 			WorkloadIdentityMethod: AzureWorkloadIdentityMethodIdentityBinding,
-			VaultURL:               ptr.To("https://vault.azure.net"),
+			VaultURL:               new("https://vault.azure.net"),
 		}
 	}
 
@@ -147,7 +154,7 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 			name: "identity binding with useAzureSDK=false is rejected",
 			provider: func() *AzureKVProvider {
 				p := valid()
-				p.UseAzureSDK = ptr.To(false)
+				p.UseAzureSDK = new(false)
 				return p
 			}(),
 			wantErrMsg: "IdentityBinding requires useAzureSDK: true",
@@ -165,7 +172,7 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 			name: "identity binding with service principal auth is rejected",
 			provider: func() *AzureKVProvider {
 				p := valid()
-				p.AuthType = ptr.To(AzureServicePrincipal)
+				p.AuthType = new(AzureServicePrincipal)
 				return p
 			}(),
 			wantErrMsg: "IdentityBinding requires authType: WorkloadIdentity",
@@ -184,8 +191,8 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 			provider: func() *AzureKVProvider {
 				p := valid()
 				p.WorkloadIdentityMethod = AzureWorkloadIdentityMethodDefault
-				p.UseAzureSDK = ptr.To(false)
-				p.AuthType = ptr.To(AzureServicePrincipal)
+				p.UseAzureSDK = new(false)
+				p.AuthType = new(AzureServicePrincipal)
 				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
 				return p
 			}(),
@@ -195,8 +202,8 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 			provider: func() *AzureKVProvider {
 				p := valid()
 				p.WorkloadIdentityMethod = ""
-				p.UseAzureSDK = ptr.To(false)
-				p.AuthType = ptr.To(AzureServicePrincipal)
+				p.UseAzureSDK = new(false)
+				p.AuthType = new(AzureServicePrincipal)
 				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
 				return p
 			}(),
@@ -206,7 +213,7 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			obj := marshalAzureKVProvider(t, tc.provider)
-			errs, _ := validator.Validate(context.Background(), nil, structural, obj, nil, celconfig.PerCallLimit)
+			errs, _ := validator.Validate(context.Background(), nil, structural, obj, nil, celPerCallLimit)
 			if tc.wantErrMsg != "" {
 				require.NotEmpty(t, errs, "expected a CEL validation error containing %q", tc.wantErrMsg)
 				assert.Contains(t, errs.ToAggregate().Error(), tc.wantErrMsg)
