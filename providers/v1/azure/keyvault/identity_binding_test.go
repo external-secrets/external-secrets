@@ -48,6 +48,15 @@ func TestValidateIdentityBindingStore(t *testing.T) {
 			},
 		},
 		{
+			name: "empty method with legacy SDK, non-workload identity auth and service account is valid",
+			change: func(p *esv1.AzureKVProvider) {
+				p.WorkloadIdentityMethod = ""
+				p.UseAzureSDK = new(false)
+				p.AuthType = new(esv1.AzureServicePrincipal)
+				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
+			},
+		},
+		{
 			name:    "requires workload identity auth type",
 			change:  func(p *esv1.AzureKVProvider) { p.AuthType = new(esv1.AzureServicePrincipal) },
 			wantErr: "IdentityBinding requires authType: WorkloadIdentity",
@@ -89,6 +98,52 @@ func TestValidateIdentityBindingStore(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestNewClientRejectsInvalidIdentityBinding(t *testing.T) {
+	// The admission webhook rejects invalid IdentityBinding combinations at
+	// admission time. Deployments that run without the webhook rely on newClient
+	// to fail fast with the same validation before reaching out to the cluster
+	// or Azure APIs.
+	for _, tc := range []struct {
+		name    string
+		change  func(*esv1.AzureKVProvider)
+		wantErr string
+	}{
+		{
+			name:    "requires workload identity auth type",
+			change:  func(p *esv1.AzureKVProvider) { p.AuthType = new(esv1.AzureServicePrincipal) },
+			wantErr: "IdentityBinding requires authType: WorkloadIdentity",
+		},
+		{
+			name:    "requires modern SDK",
+			change:  func(p *esv1.AzureKVProvider) { p.UseAzureSDK = new(false) },
+			wantErr: "IdentityBinding requires useAzureSDK: true",
+		},
+		{
+			name: "rejects serviceAccountRef",
+			change: func(p *esv1.AzureKVProvider) {
+				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
+			},
+			wantErr: "IdentityBinding does not support serviceAccountRef",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &esv1.AzureKVProvider{
+				AuthType:               new(esv1.AzureWorkloadIdentity),
+				UseAzureSDK:            new(true),
+				WorkloadIdentityMethod: esv1.AzureWorkloadIdentityMethodIdentityBinding,
+			}
+			store := &esv1.SecretStore{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "team-a"},
+				Spec:       esv1.SecretStoreSpec{Provider: &esv1.SecretStoreProvider{AzureKV: provider}},
+			}
+			tc.change(provider)
+
+			_, err := newClient(t.Context(), store, nil, "team-a")
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }

@@ -106,7 +106,6 @@ type AzureKVProvider struct {
 	// and cannot be combined with serviceAccountRef. It relies on the
 	// AKS identity binding configuration being injected into the controller pod.
 	// +optional
-	// +kubebuilder:default=WorkloadIdentity
 	WorkloadIdentityMethod AzureWorkloadIdentityMethod `json:"workloadIdentityMethod,omitempty"`
 
 	// Vault Url from which the secrets to be fetched from.

@@ -143,6 +143,9 @@ To use identity binding, set `workloadIdentityMethod: IdentityBinding`. This req
 
 Identity binding cannot be combined with `serviceAccountRef`; the operator authenticates with the identity bound to its own pod, so every `SecretStore` and `ClusterSecretStore` using identity binding resolves to that same identity. Multi-tenancy across namespaces is therefore not supported with identity binding. You must also configure identity binding for the External Secrets Operator deployment in AKS and ensure the required environment variables (for example `AZURE_KUBERNETES_TOKEN_PROXY`) are injected into the controller pod.
 
+!!! warning
+    Because every `SecretStore` and `ClusterSecretStore` using identity binding resolves to the identity bound to the controller pod, any `SecretStore` created with identity binding inherits the External Secrets Operator's own permissions. It is your responsibility to secure `SecretStore` use in a sensible way, including admission policies (for example [Kyverno](https://kyverno.io/)), network policies, and proper RBAC.
+
 ```yaml
 {% include 'azkv-workload-identity-identity-binding.yaml' %}
 ```
