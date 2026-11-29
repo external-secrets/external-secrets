@@ -3242,7 +3242,6 @@ spec:
                           description: Vault Url from which the secrets to be fetched from.
                           type: string
                         workloadIdentityMethod:
-                          default: WorkloadIdentity
                           description: |-
                             WorkloadIdentityMethod selects how a workload identity token is exchanged.
                             Supported values are "WorkloadIdentity" (default) and "IdentityBinding".
@@ -17065,7 +17064,6 @@ spec:
                           description: Vault Url from which the secrets to be fetched from.
                           type: string
                         workloadIdentityMethod:
-                          default: WorkloadIdentity
                           description: |-
                             WorkloadIdentityMethod selects how a workload identity token is exchanged.
                             Supported values are "WorkloadIdentity" (default) and "IdentityBinding".
