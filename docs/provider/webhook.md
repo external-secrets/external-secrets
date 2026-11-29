@@ -145,7 +145,9 @@ spec:
 `.push.exists` is a string, so compare it with `eq`: a bare `{% raw %}{{ if .push.exists }}{% endraw %}`
 is true for `"false"` too. The `method` template is also rendered for reads, where `.push`
 isn't set, which is what the `not .push` branch above is for. An empty result falls back
-to the default method, `GET` for reads and `POST` for pushes.
+to the default method, `GET` for reads and `POST` for pushes. With a templated `method`,
+no entry in `secrets` can be named `push`, since that name would show up as `.push` on
+reads too.
 
 A plain `method` such as `PUT` is used as is, and the push makes a single request.
 
