@@ -1293,9 +1293,11 @@ configuration is not supported with the legacy go-autorest SDK.</p>
 </tr>
 </thead>
 <tbody><tr><td><p>&#34;WorkloadIdentity&#34;</p></td>
-<td></td>
+<td><p>AzureWorkloadIdentityMethodDefault uses the default workload identity token exchange method.</p>
+</td>
 </tr><tr><td><p>&#34;IdentityBinding&#34;</p></td>
-<td></td>
+<td><p>AzureWorkloadIdentityMethodIdentityBinding uses identity binding for the workload identity token exchange.</p>
+</td>
 </tr></tbody>
 </table>
 <h3 id="external-secrets.io/v1.BarbicanAuth">BarbicanAuth
