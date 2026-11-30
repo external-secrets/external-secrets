@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -32,6 +33,11 @@ import (
 )
 
 type serviceAccountTokenFetcher func(context.Context, esmeta.ServiceAccountSelector, string) (string, error)
+
+const (
+	webhookLabelKey   = "external-secrets.io/type"
+	webhookLabelValue = "webhook"
+)
 
 // Webhook represents a generator that calls external webhooks to generate secrets.
 type Webhook struct {
@@ -66,6 +72,13 @@ func (w *Webhook) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kc
 		ref := *resource.Spec.ServiceAccountRef
 		if ref.Namespace != nil && *ref.Namespace != ns {
 			return nil, nil, fmt.Errorf("serviceAccountRef.namespace %q must match the namespace %q of the referencing object", *ref.Namespace, ns)
+		}
+		serviceAccount := &corev1.ServiceAccount{}
+		if err := kclient.Get(ctx, client.ObjectKey{Name: ref.Name, Namespace: ns}, serviceAccount); err != nil {
+			return nil, nil, fmt.Errorf("failed to get service account %q: %w", client.ObjectKey{Name: ref.Name, Namespace: ns}, err)
+		}
+		if serviceAccount.Labels[webhookLabelKey] != webhookLabelValue {
+			return nil, nil, fmt.Errorf("service account %q must have label %q", client.ObjectKey{Name: ref.Name, Namespace: ns}, webhookLabelKey+"="+webhookLabelValue)
 		}
 		fetchToken := w.fetchServiceAccountToken
 		if fetchToken == nil {
