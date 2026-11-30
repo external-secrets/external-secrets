@@ -28,6 +28,7 @@ import (
 	"time"
 
 	v1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -2291,6 +2292,48 @@ var _ = Describe("PushSecret controller", func() {
 		}
 	}
 
+	// syncWithDataToSameRemoteKeyDifferentNamespace verifies that two dataTo entries
+	// targeting the same remote key name but different K8s namespaces (via
+	// PushSecretMetadata.spec.remoteNamespace) are not incorrectly rejected as
+	// duplicates. The fake provider does not enforce namespace separation, so this
+	// test only checks that the PushSecret reaches a Synced state without error.
+	syncWithDataToSameRemoteKeyDifferentNamespace := func(tc *testCase) {
+		tc.secret.Data = map[string][]byte{
+			testDBHost: []byte(testLocalhost),
+		}
+		tc.pushsecret.Spec.Data = nil
+		ns1Meta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"remoteNamespace":"target-ns-1"}}`
+		ns2Meta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"remoteNamespace":"target-ns-2"}}`
+		tc.pushsecret.Spec.DataTo = []v1alpha1.PushSecretDataTo{
+			{
+				StoreRef: &v1alpha1.PushSecretStoreRef{
+					Name: PushSecretStore,
+				},
+				RemoteKey: testDBHost,
+				Metadata:  &apiextensionsv1.JSON{Raw: []byte(ns1Meta)},
+			},
+			{
+				StoreRef: &v1alpha1.PushSecretStoreRef{
+					Name: PushSecretStore,
+				},
+				RemoteKey: testDBHost, // same name, different namespace
+				Metadata:  &apiextensionsv1.JSON{Raw: []byte(ns2Meta)},
+			},
+		}
+
+		tc.assert = func(ps *v1alpha1.PushSecret, secret *v1.Secret) bool {
+			Eventually(func() bool {
+				By("checking PushSecret synced without duplicate-key error")
+				cond := GetPushSecretCondition(ps.Status.Conditions, v1alpha1.PushSecretReady)
+				if cond == nil {
+					return false
+				}
+				return cond.Status == v1.ConditionTrue && cond.Reason == v1alpha1.ReasonSynced
+			}, time.Second*10, time.Second).Should(BeTrue())
+			return true
+		}
+	}
+
 	DescribeTable("When reconciling a PushSecret",
 		func(tweaks ...testTweaks) {
 			tc := makeDefaultTestcase()
@@ -2373,6 +2416,7 @@ var _ = Describe("PushSecret controller", func() {
 		Entry("should bundle all keys into single provider secret with dataTo remoteKey", syncWithDataToBundleAllKeys),
 		Entry("should bundle only regex-matched keys with dataTo remoteKey and match filter", syncWithDataToBundleWithRegexFilter),
 		Entry("should mix bundle mode and per-key mode in the same dataTo list", syncWithDataToBundleAndPerKeyMixed),
+		Entry("should allow same remote key name in different K8s namespaces via metadata", syncWithDataToSameRemoteKeyDifferentNamespace),
 	)
 
 	It("should reject dataTo with both remoteKey and rewrite at admission", func() {
@@ -2916,6 +2960,53 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(testDuplicateRemoteKeyErr))
+		})
+	})
+
+	Describe("registerRemoteKeys", func() {
+		It("should allow the same remote key name in different namespaces", func() {
+			seen := make(map[string]string)
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-2", 1)).To(Succeed())
+		})
+
+		It("should reject duplicate remote keys within the same namespace", func() {
+			seen := make(map[string]string)
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
+		})
+
+		It("should reject duplicate remote keys when no namespace is set", func() {
+			seen := make(map[string]string)
+			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
+		})
+
+		It("should allow different remote keys without a namespace", func() {
+			seen := make(map[string]string)
+			Expect(registerRemoteKeys(seen, map[string]string{"a": "key-a"}, "", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{"b": "key-b"}, "", 1)).To(Succeed())
+		})
+	})
+
+	Describe("remoteNamespaceFromMetadata", func() {
+		It("should return empty string for nil metadata", func() {
+			Expect(remoteNamespaceFromMetadata(nil)).To(Equal(""))
+		})
+
+		It("should return empty string for metadata without remoteNamespace", func() {
+			raw := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{}}`
+			Expect(remoteNamespaceFromMetadata(&apiextensionsv1.JSON{Raw: []byte(raw)})).To(Equal(""))
+		})
+
+		It("should extract remoteNamespace from valid metadata", func() {
+			raw := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"remoteNamespace":"my-ns"}}`
+			Expect(remoteNamespaceFromMetadata(&apiextensionsv1.JSON{Raw: []byte(raw)})).To(Equal("my-ns"))
+		})
+
+		It("should return empty string for metadata with an unknown apiVersion", func() {
+			raw := `{"apiVersion":"other.io/v1","kind":"PushSecretMetadata","spec":{"remoteNamespace":"my-ns"}}`
+			Expect(remoteNamespaceFromMetadata(&apiextensionsv1.JSON{Raw: []byte(raw)})).To(Equal(""))
 		})
 	})
 })

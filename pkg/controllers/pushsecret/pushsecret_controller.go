@@ -31,6 +31,7 @@ import (
 	"github.com/go-logr/logr"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -53,6 +54,7 @@ import (
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
 	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
+	"github.com/external-secrets/external-secrets/runtime/esutils/metadata"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 	"github.com/external-secrets/external-secrets/runtime/statemanager"
 	estemplate "github.com/external-secrets/external-secrets/runtime/template/v2"
@@ -945,6 +947,21 @@ func dataToMatchesStore(dataTo esapi.PushSecretDataTo, storeName, storeKind stri
 	return refKind == storeKind && selector.Matches(labels.Set(storeLabels)), nil
 }
 
+// remoteNamespaceSpec is a minimal struct for parsing the remoteNamespace field from PushSecretMetadata.
+type remoteNamespaceSpec struct {
+	RemoteNamespace string `json:"remoteNamespace,omitempty"`
+}
+
+// remoteNamespaceFromMetadata parses the remoteNamespace from a dataTo metadata
+// field. Returns an empty string when no metadata is present or the field is unset.
+func remoteNamespaceFromMetadata(meta *apiextensionsv1.JSON) string {
+	parsed, err := metadata.ParseMetadataParameters[remoteNamespaceSpec](meta)
+	if err != nil || parsed == nil {
+		return ""
+	}
+	return parsed.Spec.RemoteNamespace
+}
+
 // expandDataTo expands dataTo entries into individual PushSecretData entries.
 //
 // Two modes are supported per dataTo entry:
@@ -979,7 +996,8 @@ func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecr
 			continue
 		}
 
-		if err := registerRemoteKeys(overallRemoteKeys, keyMap, i); err != nil {
+		ns := remoteNamespaceFromMetadata(dataTo.Metadata)
+		if err := registerRemoteKeys(overallRemoteKeys, keyMap, ns, i); err != nil {
 			return nil, nil, err
 		}
 
@@ -994,12 +1012,20 @@ func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecr
 
 // registerRemoteKeys checks for duplicate remote keys across dataTo entries and
 // records new mappings. Returns an error if a duplicate is found.
-func registerRemoteKeys(seen, keyMap map[string]string, index int) error {
+//
+// ns qualifies the dedup key when present, allowing the same remote key name in
+// different namespaces (as used by the Kubernetes provider's remoteNamespace
+// metadata field) to coexist without triggering a duplicate error.
+func registerRemoteKeys(seen, keyMap map[string]string, ns string, index int) error {
 	for sourceKey, remoteKey := range keyMap {
-		if existingSource, exists := seen[remoteKey]; exists {
+		dedupKey := remoteKey
+		if ns != "" {
+			dedupKey = ns + "/" + remoteKey
+		}
+		if existingSource, exists := seen[dedupKey]; exists {
 			return fmt.Errorf("dataTo[%d]: duplicate remote key %q from source key %q (conflicts with %s)", index, remoteKey, sourceKey, existingSource)
 		}
-		seen[remoteKey] = fmt.Sprintf("dataTo[%d]:%s", index, sourceKey)
+		seen[dedupKey] = fmt.Sprintf("dataTo[%d]:%s", index, sourceKey)
 	}
 	return nil
 }
@@ -1291,9 +1317,11 @@ func resolveOriginalKey(data esapi.PushSecretData, secret *v1.Secret) string {
 }
 
 // validateRemoteKeyUniqueness ensures no two entries push to the same remote location.
-// The remote location is defined by (remoteKey, property) tuple.
+// The remote location is defined by (namespace, remoteKey, property) tuple, where
+// namespace comes from PushSecretMetadata when present.
 func validateRemoteKeyUniqueness(entries []esapi.PushSecretData) error {
 	type remoteLocation struct {
+		namespace string
 		remoteKey string
 		property  string
 	}
@@ -1302,6 +1330,7 @@ func validateRemoteKeyUniqueness(entries []esapi.PushSecretData) error {
 
 	for _, data := range entries {
 		loc := remoteLocation{
+			namespace: remoteNamespaceFromMetadata(data.GetMetadata()),
 			remoteKey: data.GetRemoteKey(),
 			property:  data.GetProperty(),
 		}
