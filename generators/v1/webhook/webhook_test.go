@@ -215,6 +215,7 @@ func TestWebhookServiceAccountToken(t *testing.T) {
 	var gotRef esmeta.ServiceAccountSelector
 	var gotNamespace string
 	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
 		fetchServiceAccountToken: func(_ context.Context, ref esmeta.ServiceAccountSelector, namespace string) (string, error) {
 			gotRef = ref
 			gotNamespace = namespace
@@ -261,6 +262,7 @@ func TestWebhookServiceAccountTokenNamespaceMismatch(t *testing.T) {
 
 	fetchCalled := false
 	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
 		fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
 			fetchCalled = true
 			return "header.payload.signature", nil
@@ -289,6 +291,7 @@ func TestWebhookServiceAccountTokenError(t *testing.T) {
 	}
 
 	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
 		fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
 			return "", errors.New("token request failed")
 		},
@@ -296,6 +299,36 @@ func TestWebhookServiceAccountTokenError(t *testing.T) {
 	_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, nil, "target-namespace")
 	if err == nil || !strings.Contains(err.Error(), "failed to fetch service account token: token request failed") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestWebhookServiceAccountTokenFeatureDisabled(t *testing.T) {
+	resource := &genv1alpha1.Webhook{
+		Spec: genv1alpha1.WebhookSpec{
+			ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "workload"},
+			URL:               "https://example.com",
+			Result:            genv1alpha1.WebhookResult{},
+		},
+	}
+	raw, err := json.Marshal(resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fetchCalled := false
+	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return false },
+		fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
+			fetchCalled = true
+			return "header.payload.signature", nil
+		},
+	}
+	_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, nil, "target-namespace")
+	if err == nil || !strings.Contains(err.Error(), "serviceAccountRef requires --unsafe-allow-webhook-service-account-token-fetching") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if fetchCalled {
+		t.Fatal("service account token was fetched while the feature was disabled")
 	}
 }
 
@@ -313,6 +346,7 @@ func TestWebhookGenerateConcurrentCalls(t *testing.T) {
 	defer ts.Close()
 
 	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
 		fetchServiceAccountToken: func(_ context.Context, ref esmeta.ServiceAccountSelector, _ string) (string, error) {
 			return "token-for-" + ref.Name, nil
 		},

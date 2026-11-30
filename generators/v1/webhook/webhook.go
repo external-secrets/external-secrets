@@ -35,7 +35,8 @@ type serviceAccountTokenFetcher func(context.Context, esmeta.ServiceAccountSelec
 
 // Webhook represents a generator that calls external webhooks to generate secrets.
 type Webhook struct {
-	fetchServiceAccountToken serviceAccountTokenFetcher
+	fetchServiceAccountToken             serviceAccountTokenFetcher
+	serviceAccountTokenFetchingIsEnabled func() bool
 }
 
 // Generate creates secrets by making webhook calls to external services.
@@ -55,6 +56,13 @@ func (w *Webhook) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kc
 		return nil, nil, fmt.Errorf("failed to prepare provider http client: %w", err)
 	}
 	if resource.Spec.ServiceAccountRef != nil {
+		isEnabled := w.serviceAccountTokenFetchingIsEnabled
+		if isEnabled == nil {
+			isEnabled = webhook.IsServiceAccountTokenFetchingEnabled
+		}
+		if !isEnabled() {
+			return nil, nil, fmt.Errorf("serviceAccountRef requires --unsafe-allow-webhook-service-account-token-fetching")
+		}
 		ref := *resource.Spec.ServiceAccountRef
 		if ref.Namespace != nil && *ref.Namespace != ns {
 			return nil, nil, fmt.Errorf("serviceAccountRef.namespace %q must match the namespace %q of the referencing object", *ref.Namespace, ns)
