@@ -25,6 +25,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -168,6 +169,9 @@ type Reconciler struct {
 
 	// informerManager manages dynamic informers for generic targets
 	informerManager InformerManager
+
+	// supersededVersions holds the resourceVersions replaced by each ExternalSecret's last status update.
+	supersededVersions sync.Map
 }
 
 // Reconcile implements the main reconciliation loop
@@ -191,6 +195,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	err = r.Get(ctx, req.NamespacedName, externalSecret)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			r.supersededVersions.Delete(req.NamespacedName)
+
 			// NOTE: this does not actually set the condition on the ExternalSecret, because it does not exist
 			//       this is a hack to disable metrics for deleted ExternalSecrets, see:
 			//       https://github.com/external-secrets/external-secrets/pull/612
@@ -210,6 +216,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 
 	// Handle deletion with finalizer
 	if !externalSecret.GetDeletionTimestamp().IsZero() {
+		r.supersededVersions.Delete(req.NamespacedName)
+
 		// Always attempt cleanup to handle edge case where finalizer might be removed externally
 		if err := r.cleanupManagedSecrets(ctx, log, externalSecret); err != nil {
 			log.Error(err, "failed to cleanup managed secrets")
@@ -238,6 +246,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		}
 		return ctrl.Result{}, nil
 	}
+
+	// wait for the cache to see our last status update, so a stale refreshTime does not refresh twice.
+	if r.isCachedBeforeStatusUpdate(externalSecret) {
+		log.V(1).Info("cached ExternalSecret predates the last status update, will requeue")
+		return ctrl.Result{RequeueAfter: cacheSyncRetryDelay}, nil
+	}
+	readVersion := externalSecret.ResourceVersion
 
 	// if extended metrics is enabled, refine the time series vector
 	resourceLabels = ctrlmetrics.RefineLabels(resourceLabels, externalSecret.Labels)
@@ -279,7 +294,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 				return
 			}
 
+			latestVersion := externalSecret.ResourceVersion
 			updateErr := r.Status().Update(ctx, externalSecret)
+			if updateErr == nil {
+				r.rememberStatusUpdate(req.NamespacedName, readVersion, latestVersion)
+			}
 			if updateErr != nil && !apierrors.IsConflict(updateErr) {
 				log.Error(updateErr, logErrorUpdateESStatus)
 			}
@@ -387,10 +406,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			return
 		}
 
+		latestVersion := externalSecret.ResourceVersion
+
 		// update the status of the ExternalSecret, storing any error in a new variable
 		// if there was no new error, we don't need to change the `result` or `err` values
 		updateErr := r.Status().Update(ctx, externalSecret)
 		if updateErr == nil {
+			r.rememberStatusUpdate(req.NamespacedName, readVersion, latestVersion)
 			return
 		}
 
@@ -1497,6 +1519,25 @@ func shouldEnqueueExternalSecretUpdate(oldObj, newObj client.Object) bool {
 	}
 
 	return !oldDeletion.Equal(newDeletion)
+}
+
+// rememberStatusUpdate records the resourceVersions replaced by a status update.
+func (r *Reconciler) rememberStatusUpdate(key types.NamespacedName, versions ...string) {
+	r.supersededVersions.Store(key, slices.Compact(versions))
+}
+
+// isCachedBeforeStatusUpdate reports whether es predates our last status update.
+func (r *Reconciler) isCachedBeforeStatusUpdate(es *esv1.ExternalSecret) bool {
+	key := types.NamespacedName{Name: es.Name, Namespace: es.Namespace}
+	versions, ok := r.supersededVersions.Load(key)
+	if !ok {
+		return false
+	}
+	if slices.Contains(versions.([]string), es.ResourceVersion) {
+		return true
+	}
+	r.supersededVersions.Delete(key)
+	return false
 }
 
 // resolveSecretCacheMismatch optionally uses a direct API read when the partial
