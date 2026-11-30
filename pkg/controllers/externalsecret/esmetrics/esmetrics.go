@@ -181,3 +181,17 @@ func GetCounterVec(key string) *prometheus.CounterVec {
 func GetGaugeVec(key string) *prometheus.GaugeVec {
 	return gaugeVecMetrics[key]
 }
+
+// DeleteExternalSecretMetrics removes every metric series of the given
+// ExternalSecret. It is called when the object no longer exists so that
+// /metrics does not keep stale per-object series until the controller
+// restarts.
+func DeleteExternalSecretMetrics(name, namespace string) {
+	labels := prometheus.Labels{"name": name, "namespace": namespace}
+	for _, vec := range counterVecMetrics {
+		vec.DeletePartialMatch(labels)
+	}
+	for _, vec := range gaugeVecMetrics {
+		vec.DeletePartialMatch(labels)
+	}
+}
