@@ -20,7 +20,6 @@ import (
 	"context"
 
 	api "github.com/yandex-cloud/go-genproto/yandex/cloud/lockbox/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
 	"google.golang.org/grpc"
 
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
@@ -28,22 +27,30 @@ import (
 
 // Real/gRPC implementation of LockboxClient.
 type grpcLockboxClient struct {
+	conn                 *grpc.ClientConn
 	lockboxPayloadClient api.PayloadServiceClient
 }
 
 // NewGrpcLockboxClient creates a new LockboxClient.
-func NewGrpcLockboxClient(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (LockboxClient, error) {
+func NewGrpcLockboxClient(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (LockboxClient, error) {
 	conn, err := ydxcommon.NewGrpcConnection(
 		ctx,
 		apiEndpoint,
 		"lockbox-payload", // taken from https://api.cloud.yandex.net/endpoints
-		authorizedKey,
+		iamToken,
 		caCertificate,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return &grpcLockboxClient{api.NewPayloadServiceClient(conn)}, nil
+	return &grpcLockboxClient{
+		conn:                 conn,
+		lockboxPayloadClient: api.NewPayloadServiceClient(conn),
+	}, nil
+}
+
+func (c *grpcLockboxClient) Close() error {
+	return c.conn.Close()
 }
 
 func (c *grpcLockboxClient) GetPayloadEntries(ctx context.Context, iamToken, secretID, versionID string) ([]*api.Payload_Entry, error) {
