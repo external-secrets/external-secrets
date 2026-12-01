@@ -297,7 +297,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			latestVersion := externalSecret.ResourceVersion
 			updateErr := r.Status().Update(ctx, externalSecret)
 			if updateErr == nil {
-				r.rememberStatusUpdate(req.NamespacedName, readVersion, latestVersion)
+				r.rememberStatusUpdate(req.NamespacedName, externalSecret.ResourceVersion, readVersion, latestVersion)
 			}
 			if updateErr != nil && !apierrors.IsConflict(updateErr) {
 				log.Error(updateErr, logErrorUpdateESStatus)
@@ -412,7 +412,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		// if there was no new error, we don't need to change the `result` or `err` values
 		updateErr := r.Status().Update(ctx, externalSecret)
 		if updateErr == nil {
-			r.rememberStatusUpdate(req.NamespacedName, readVersion, latestVersion)
+			r.rememberStatusUpdate(req.NamespacedName, externalSecret.ResourceVersion, readVersion, latestVersion)
 			return
 		}
 
@@ -1522,8 +1522,15 @@ func shouldEnqueueExternalSecretUpdate(oldObj, newObj client.Object) bool {
 }
 
 // rememberStatusUpdate records the resourceVersions replaced by a status update.
-func (r *Reconciler) rememberStatusUpdate(key types.NamespacedName, versions ...string) {
-	r.supersededVersions.Store(key, slices.Compact(versions))
+// current is the version the update returned. An update that changed nothing
+// returns one of the others, which the cache already holds, so it is never recorded.
+func (r *Reconciler) rememberStatusUpdate(key types.NamespacedName, current string, versions ...string) {
+	versions = slices.DeleteFunc(slices.Compact(versions), func(v string) bool { return v == current })
+	if len(versions) == 0 {
+		r.supersededVersions.Delete(key)
+		return
+	}
+	r.supersededVersions.Store(key, versions)
 }
 
 // isCachedBeforeStatusUpdate reports whether es predates our last status update.

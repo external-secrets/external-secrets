@@ -35,7 +35,13 @@ func TestIsCachedBeforeStatusUpdate(t *testing.T) {
 		t.Fatal("no status update recorded, want cache treated as current")
 	}
 
-	r.rememberStatusUpdate(key, "1", "2")
+	// an update that changed nothing returns the version the cache already holds.
+	r.rememberStatusUpdate(key, "2", "2", "2")
+	if r.isCachedBeforeStatusUpdate(cached("2")) {
+		t.Fatal("status update changed nothing, want cache treated as current")
+	}
+
+	r.rememberStatusUpdate(key, "3", "1", "2")
 	for _, version := range []string{"1", "2"} {
 		if !r.isCachedBeforeStatusUpdate(cached(version)) {
 			t.Errorf("cached version %s predates the status update, want stale", version)
