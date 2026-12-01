@@ -2507,6 +2507,67 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Behavior matrix">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#target-behavior-on-sync-normalizations-and-validations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Target behavior on sync: Normalizations and Validations.
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#admission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admission
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#validations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#normalizations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Normalizations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#field-ownership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field ownership
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -5426,6 +5487,67 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Behavior matrix">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#target-behavior-on-sync-normalizations-and-validations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Target behavior on sync: Normalizations and Validations.
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#admission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admission
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#validations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#normalizations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Normalizations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#field-ownership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Field ownership
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -5488,6 +5610,16 @@ on recreation, set <code>spec.target.immutable: true</code> (optionally together
 <p class="admonition-title">Secrets with <code>ownerReference</code> field not found</p>
 <p>If the secret exists and the ownerReference field is not found, the controller treats this secret as orphaned. It will take ownership of this secret by adding an <code>ownerReference</code> field and updating it.</p>
 </div>
+<p>Under <code>Owner</code>, each sync also cleans up Secrets this ExternalSecret created earlier under
+another name, which is what is left behind when <code>spec.target.name</code> changes. ESO looks for
+Secrets in the namespace that carry its <code>reconcile.external-secrets.io/created-by</code> label, and
+deletes one only if it also has a controller owner reference to the current ExternalSecret
+(the same check, and the same pinned delete, as for <a href="#delete"><code>deletionPolicy=Delete</code></a>). The
+label alone is not enough: a Secret that carries it without that reference (a copy of an
+ESO-managed Secret, or one somebody labeled by hand) is left in place. This cleanup runs
+before the current target is written. If a previous Secret was modified after ESO read it,
+the API server refuses the delete with a conflict, the sync is reported as failed, and both
+the cleanup and the write of the current target happen on the retry.</p>
 <h3 id="orphan">Orphan</h3>
 <p>Whenever triggered via <code>RefreshPolicy</code> conditions, the operator creates/updates
 the target Secret according to the provider available information.
@@ -5535,8 +5667,25 @@ If a secret gets deleted on the provider side and is not accessible
 anymore this is not considered an error and the ExternalSecret
 does not go into SecretSyncedError status. This is also true for new
 ExternalSecrets mapping to non-existing secrets in the provider.
-<code>deletionPolicy=Delete</code> only takes effect with <code>creationPolicy=Owner</code>; the operator
-refuses to delete a Secret it does not own and reports a <code>SecretSyncedError</code> otherwise.</p>
+<code>deletionPolicy=Delete</code> only takes effect with <code>creationPolicy=Owner</code>, and setting
+<code>creationPolicy=Owner</code> alone does not prove ownership. Before deleting an existing target
+(Secret or manifest), ESO reads it and looks in its <code>metadata.ownerReferences</code> for a
+controller reference (<code>controller: true</code>) to the current ExternalSecret. The reference is
+matched on what identifies the ExternalSecret (API group, kind and name) and not on what
+changes when it is recreated or served under another version (UID, API version). An
+ExternalSecret that was deleted and recreated under the same name therefore still deletes
+the target it owns, without having to update the owner reference first.</p>
+<p>A target that fails this check (no controller reference, a controller reference to a
+different ExternalSecret, or a controller of another kind) is never deleted. What happens
+next depends on when the check ran. During a sync, ESO leaves the target alone, reports a
+failed sync and retries it like any other failed sync (with backoff), so syncing recovers when
+provider data appears; the failed attempt does not advance the last successful refresh time.
+During ExternalSecret deletion, ESO logs the refusal and lets finalization finish, so an
+unrelated target can never block it.</p>
+<p>The delete itself is tied to the object that was checked (its UID and its resource
+version). If the target is replaced or modified after the ownership check, the API server
+answers with a conflict and ESO retries, rather than deleting an object whose current
+ownership was not checked.</p>
 <h3 id="merge_1">Merge</h3>
 <p>Merge removes keys in the secret, but not the secret itself.
 If a secret gets deleted on the provider side and is not accessible
@@ -5710,6 +5859,133 @@ the provider returns no data.</p>
   deletion is never detected, under <code>OnChange</code> only on an <code>ExternalSecret</code> change, and
   under <code>Periodic</code> at the next interval.</li>
 </ul>
+<h3 id="target-behavior-on-sync-normalizations-and-validations">Target behavior on sync: Normalizations and Validations.</h3>
+<p>The table above describes <em>when</em> a sync happens. This table describes <em>what happens</em> on a sync with provider data available.
+An unset <code>spec.target.manifest</code> produces a Kubernetes Secret. Manifest values produce the declared resource type.</p>
+<div class="admonition warning">
+<p class="admonition-title">Breaking change: <code>kind: Secret</code> manifests are rejected</p>
+<p>A manifest with <code>apiVersion: v1</code> (or <code>/v1</code>) and <code>kind: Secret</code> is now rejected, by the
+admission webhook and by the controller. A Secret is the default target and that path
+carries Secret-specific protections the generic path does not, so the same resource must
+not be reachable both ways.
+A <code>kind: Secret</code> in a custom API group is a different resource and stays supported.</p>
+<p>To migrate, remove <code>spec.target.manifest</code>, then:</p>
+<ul>
+<li>Remove <code>b64enc</code> (or any manual base64) from <code>template.data</code>.</li>
+<li>If <code>template.type</code> is set and differs from the live Secret's type, delete the Secret first. A Secret's type cannot change, so the update would be refused.</li>
+<li>Expect <code>target.immutable</code>, <code>template.metadata.finalizers</code> and <code>mergePolicy</code> to take effect.</li>
+<li><code>templateFrom</code> may only target <code>Data</code>, <code>Labels</code> and <code>Annotations</code>; a nested <code>templateFrom</code> target <code>metadata.x</code> that a manifest accepted is not valid for a Secret.</li>
+</ul>
+</div>
+<h3 id="admission">Admission</h3>
+<p>All admission policies, like "When defined, <code>spec.target.manifest</code> needs both kind and apiVersion to be set" are defined in our API reference documentation.</p>
+<h3 id="validations">Validations</h3>
+<p>Checks done before write. These are not admission validations.</p>
+<p>Each part of a target has a single source: the ExternalSecret declares the identity and the
+labels and annotations it owns, the live object keeps the rest of its metadata, and templating
+supplies the content (on a manifest target, every top-level field other than <code>apiVersion</code>,
+<code>kind</code> and <code>metadata</code>). Templating therefore contributes the content plus <code>metadata.labels</code> and
+<code>metadata.annotations</code>, and nothing else is read back from it. On a manifest target with
+<code>creationPolicy</code> <code>Merge</code> or <code>CreateOrMerge</code>, the template is merged into the live object, so
+live fields it does not render are kept (a ConfigMap's <code>binaryData</code>, for example); with
+<code>Owner</code> or <code>Orphan</code> the content is replaced by what is rendered.</p>
+<p>On a manifest target, a template is free to write elsewhere under <code>metadata</code>, but the result is
+discarded rather than written, and the sync still succeeds. The ExternalSecret gets a
+<code>TemplatedMetadataIgnored</code> warning event naming the fields that were dropped, so the attempt is
+reported without the target or the sync being held back. The event is repeated on every sync
+for as long as the template writes those fields. A Secret target does not get that far: its
+<code>templateFrom</code> can only target <code>Data</code>, <code>Labels</code> or <code>Annotations</code> (see below).</p>
+<p>On all targets (Secret, ConfigMap, or CRDs):</p>
+<ul>
+<li>Target metadata outside annotations and labels cannot be set by a template. This covers <code>uid</code>,
+  <code>resourceVersion</code>, <code>creationTimestamp</code>, <code>deletionTimestamp</code>, <code>generation</code>, <code>managedFields</code>,
+  <code>ownerReferences</code> and <code>finalizers</code>, whether named individually or inside a whole <code>metadata</code>
+  map. It makes no difference whether the rendered value matches the stored one.</li>
+<li>Exception: Secrets can adjust finalizers, through <code>spec.target.template.metadata.finalizers</code>
+  rather than through <code>templateFrom</code>. That field has no effect on a manifest target.</li>
+<li>Every target's <code>metadata.namespace</code> is the ExternalSecret's <code>metadata.namespace</code>.</li>
+<li>Every target's <code>metadata.name</code> is the ExternalSecret's <code>spec.target.name</code> (or its
+  <code>metadata.name</code> when omitted).</li>
+<li>Every target's <code>apiVersion</code> and <code>kind</code> are the <code>spec.target.manifest.apiVersion</code> and
+  <code>spec.target.manifest.kind</code> (or <code>v1</code>/<code>Secret</code> when <code>spec.target.manifest</code> is not set).
+  A template that renders another <code>apiVersion</code> or <code>kind</code> is ignored as well, but silently:
+  the event above lists metadata fields only, so neither a failed sync nor an event reports
+  it. The target is written with the declared <code>apiVersion</code> and <code>kind</code>.</li>
+<li>The current ExternalSecret is matched by API group, kind and name, not UID. Non-controller
+  owner references are preserved.</li>
+<li>Every target's <code>metadata.ownerReferences</code> list item is checked for the owning controller. It
+  is forbidden to write if the target has a controller owner reference to another
+  ExternalSecret (No two ES owning the secret). This one does fail the sync.</li>
+</ul>
+<p>Extra validations of Secrets compared to other resources:</p>
+<ul>
+<li><code>templateFrom</code> can only target <code>Data</code>, <code>Labels</code>, or <code>Annotations</code>;</li>
+<li><code>templateFrom</code> cannot target <code>Annotations</code> on secret type <code>kubernetes.io/service-account-token</code>;</li>
+<li>Cannot have the type <code>bootstrap.kubernetes.io/token</code>;</li>
+<li>Cannot have type <code>kubernetes.io/service-account-token</code> with <code>kubernetes.io/service-account.name</code> present;</li>
+</ul>
+<p>Extra validations of Manifests compared to Secret resources:</p>
+<ul>
+<li><code>spec.target.manifest</code> must not name the core <code>v1</code> <code>Secret</code> kind. <code>apiVersion: v1</code> and
+  <code>apiVersion: /v1</code> both resolve to the core group and are both rejected; a <code>Secret</code> kind in
+  any other API group is allowed.</li>
+</ul>
+<p>Extra validations based on <code>spec.target.creationPolicy</code>:</p>
+<ul>
+<li>Owner: Rejects the write if a controller of another kind owns the target</li>
+</ul>
+<p>notes:</p>
+<ul>
+<li>This does not prevent multiple ExternalSecrets from merging different fields into the same target, as <a href="#field-ownership">field ownership</a> is separate from owner references.</li>
+<li>The current ExternalSecret is matched by API group, kind and name, not UID</li>
+</ul>
+<p>Data merging also depends on <code>spec.target.template.mergePolicy</code>.
+If a valid target does not need a refresh, ESO may skip rendering and the per-sync validations above entirely.</p>
+<h3 id="normalizations">Normalizations</h3>
+<p>Normalizations are not like validations. Any attempt to template/modify these will automatically be overridden by ESO.</p>
+<p>For objects to be written, ESO normalizes the following metadata in the target object:</p>
+<ul>
+<li><code>reconcile.external-secrets.io/managed</code> label</li>
+<li><code>reconcile.external-secrets.io/data-hash</code> annotation (computed from target content)
+These reserved keys are not user-controlled. They are ALWAYS present if ESO writes the object.</li>
+</ul>
+<p>Similarly, for non-Secret targets, ESO keeps the live values of the protected metadata fields, whatever a template renders for them, before applying the creation policy below. This includes:</p>
+<ul>
+<li><code>uid</code>, <code>resourceVersion</code>, <code>creationTimestamp</code> (generated by kubernetes);</li>
+<li><code>managedFields</code>;</li>
+<li><code>deletionTimestamp</code>, <code>deletionGracePeriodSeconds</code>, <code>generation</code> (maintained by kubernetes);</li>
+<li>existing finalizers and owner references (including non-controller/outside ESO owner references/finalizers).</li>
+</ul>
+<p>ESO adapts the following metadata in the target object based on the <code>spec.target.creationPolicy</code>:</p>
+<ul>
+<li>When Owner: <code>reconcile.external-secrets.io/created-by</code> label is set to ESO's hash of the ExternalSecret's namespace/name</li>
+<li>When Owner: the current ExternalSecret is set as the target's controller owner in <code>metadata.ownerReferences</code></li>
+<li>When Orphan/Merge/CreateOrMerge: <code>reconcile.external-secrets.io/created-by</code> label is removed</li>
+<li>When Orphan/Merge/CreateOrMerge: the current ES's controller owner reference is removed IF present (other owner references untouched).</li>
+<li>When None: Skipped (no write)</li>
+</ul>
+<h3 id="field-ownership">Field ownership</h3>
+<p>Every write ESO makes to a target declares a Kubernetes <a href="https://kubernetes.io/docs/reference/using-api/server-side-apply/#field-management">field manager</a> derived from the ExternalSecret's name, for Secrets and for <code>spec.target.manifest</code> targets alike:</p>
+<ul>
+<li><code>externalsecrets.external-secrets.io/&lt;name&gt;</code></li>
+<li><code>externalsecrets.external-secrets.io/sha3/&lt;hash&gt;</code> when the first form would exceed 63 characters, which happens once the ExternalSecret's name is longer than 27 characters</li>
+</ul>
+<p>Kubernetes records that name in the target's <code>metadata.managedFields</code>, per field. ESO reads it back on the next sync to answer one question: which labels and annotations did <em>this</em> ExternalSecret set last time?</p>
+<p>That is what makes removing them possible. Rendering starts from the live object so that metadata written by other controllers survives, and a plain merge can only add or overwrite keys. So before merging, ESO deletes the label and annotation keys <code>managedFields</code> attributes to it, then re-adds only what it renders now:</p>
+<ul>
+<li>Remove a key from <code>spec.target.template.metadata.labels</code> or <code>.annotations</code> (or from the ExternalSecret's own labels and annotations when there is no template) and it is removed from the target on the next sync.</li>
+<li>Keys owned by another controller, or by another ExternalSecret writing the same target, are never touched. This is why several ExternalSecrets can contribute metadata to one target under <code>Orphan</code>, <code>Merge</code> or <code>CreateOrMerge</code>.</li>
+<li>The reserved keys in <a href="#normalizations">Normalizations</a> are rewritten on every sync regardless.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">Behavior change</p>
+<p>Earlier versions left these keys behind in two cases, so a label or annotation removed from an ExternalSecret stayed on the target until someone edited it by hand:</p>
+<ul>
+<li>Secrets, when the ExternalSecret's name was longer than 27 characters. The write used the hashed manager name while the read looked for the plain one, so no keys were ever attributed.</li>
+<li><code>spec.target.manifest</code> targets, in all cases. Those writes did not declare a field manager at all.</li>
+</ul>
+<p>Both now behave as described above. After upgrading, a key that was <em>already</em> orphaned on a manifest target survives one further sync: it was recorded under the client's default manager, so ESO cannot attribute it until it rewrites the target once. If you have been relying on a leftover key, add it to the template explicitly.</p>
+</div>
 
 
 

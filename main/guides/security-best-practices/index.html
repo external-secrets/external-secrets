@@ -2688,7 +2688,18 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Role-Based Access Control (RBAC)">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#remove-other-access-to-your-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remove other access to your Secrets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Remove other access to your Secrets">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -5454,7 +5465,18 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Role-Based Access Control (RBAC)">
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#remove-other-access-to-your-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remove other access to your Secrets
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Remove other access to your Secrets">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -5776,6 +5798,9 @@ The core controller will issue error logs if the CRD is not installed but the re
 <li>If necessary, deploy ESO with scoped RBAC or within a specific namespace.</li>
 </ul>
 <p>By carefully managing RBAC permissions and scoping the External Secrets Operator appropriately, you can enhance the security of your Kubernetes cluster.</p>
+<h2 id="remove-other-access-to-your-secrets">Remove other access to your Secrets</h2>
+<p>If you use External-Secrets operator to sync your secrets, your workloads might not need to write/delete secrets anymore! Think about restricting that right to other service accounts. Especially since someone with ES access can write/delete the Secrets.
+For deletion, remember that granting an access to the metadata of the Secrets is the equivalent of granting the deletion of the secrets (setting an ownerReference to delete).</p>
 <h3 id="scoping-serviceaccount-token-creation">Scoping ServiceAccount Token Creation</h3>
 <p>By default, the ESO controller Role/ClusterRole includes a blanket <code>serviceaccounts/token: create</code> permission. This permission is necessary for authentication methods that rely on <code>serviceAccountRef</code> — such as Vault Kubernetes auth or Conjur JWT auth — where ESO creates a short-lived token for the referenced ServiceAccount and uses it to authenticate with the external secret provider.</p>
 <p>However, this means ESO can create tokens for <em>any</em> ServiceAccount within its scope. If the ESO service account is compromised, an attacker could leverage this permission to create tokens for other ServiceAccounts in the cluster (or in the namespace, when using scoped RBAC), effectively impersonating them and escalating privileges beyond ESO's intended scope.</p>

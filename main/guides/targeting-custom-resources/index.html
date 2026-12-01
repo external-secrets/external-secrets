@@ -5260,9 +5260,18 @@ described below.</p>
 <p>Custom resources are not encrypted at rest by Kubernetes. Only use this feature when you need to populate resources that do not contain sensitive credentials, or when the target resource is encrypted by other means.</p>
 </div>
 <p>This feature must be explicitly enabled in your deployment using the <code>--unsafe-allow-generic-targets</code> flag.</p>
+<div class="admonition warning">
+<p class="admonition-title">Not for Secrets</p>
+<p><code>spec.target.manifest</code> cannot name the core <code>v1</code> <code>Secret</code> kind; both the admission webhook
+and the controller reject it. To sync into a Secret, leave <code>spec.target.manifest</code> unset and
+use the default Secret target, which applies the Secret-specific validations this path does
+not. A <code>Secret</code> kind in a custom API group is a different resource and remains supported.
+This is a breaking change: see
+<a href="../ownership-deletion-policy/">Ownership and Deletion Policy</a> for the migration.</p>
+</div>
 <div class="admonition note">
 <p class="admonition-title">Namespaced Resources Only</p>
-<p>With this feature you can only target namespaced resources - and resources can only be managed by an ExternalSecret in the same namespace as the resource.</p>
+<p>With this feature you can only target namespaced resources - and resources can only be managed by an ExternalSecret in the same namespace as the resource. Templates cannot change the resource's namespace, name, <code>apiVersion</code> or <code>kind</code>: the namespace is the ExternalSecret's, the name is <code>spec.target.name</code> (or the ExternalSecret's name when omitted), and <code>apiVersion</code> and <code>kind</code> are the ones in <code>spec.target.manifest</code>. A template that sets any of them is ignored, not rejected; <a href="../ownership-deletion-policy/#validations">Validations</a> lists which attempts are reported.</p>
 </div>
 <div class="admonition note">
 <p class="admonition-title">Performance</p>
@@ -5427,8 +5436,7 @@ templated as a literal:
 will not work. A property like <code>property: url</code> MUST be defined.</p>
 </div>
 <h2 id="drift-detection">Drift Detection</h2>
-<p>The operator automatically detects and corrects manual changes to managed custom resources. If you modify a ConfigMap or custom resource that is managed by an ExternalSecret, the operator will restore it to the desired state immediately.
-This is achieved with informers watching the relevant GVK of the Resource.</p>
+<p>The operator detects manual changes to a target ConfigMap or custom resource using an informer for that resource's GVK. Whether it corrects the change immediately or waits for a refresh depends on <code>spec.target.creationPolicy</code>; see the <a href="../ownership-deletion-policy/#behavior-matrix">behavior matrix</a>.</p>
 <h2 id="metadata-and-labels">Metadata and Labels</h2>
 <p>You can add labels and annotations to your target resources using the template metadata:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">external-secrets.io/v1</span>
@@ -5469,7 +5477,7 @@ This is achieved with informers watching the relevant GVK of the Resource.</p>
 <span class="w">    </span><span class="nt">remoteRef</span><span class="p">:</span>
 <span class="w">      </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">features/beta-api</span>
 </code></pre></div>
-<p>The operator automatically adds the <code>externalsecrets.external-secrets.io/managed: "true"</code> label to track which resources it manages.</p>
+<p>The operator automatically adds labels to track which resources it manages (See also <a href="../ownership-deletion-policy/">behavior matrix</a>)</p>
 <h2 id="rbac-requirements">RBAC Requirements</h2>
 <p>When using custom resource targets, ensure the External Secrets Operator has appropriate RBAC permissions to create and manage those resources. The Helm chart provides configuration options to enable these permissions:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">genericTargets</span><span class="p">:</span>
