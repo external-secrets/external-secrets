@@ -94,9 +94,10 @@ type Reconciler struct {
 
 // storeInfo holds the identifying attributes of a secret store for per-store processing.
 type storeInfo struct {
-	Name   string
-	Kind   string
-	Labels map[string]string
+	Name                   string
+	Kind                   string
+	Labels                 map[string]string
+	DefaultRemoteNamespace string
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -525,7 +526,12 @@ func (r *Reconciler) PushSecretToProviders(
 	out := make(esapi.SyncedPushSecretsMap)
 	var err error
 	for ref, store := range stores {
-		si := storeInfo{Name: store.GetName(), Kind: ref.Kind, Labels: store.GetLabels()}
+		si := storeInfo{
+			Name:                   store.GetName(),
+			Kind:                   ref.Kind,
+			Labels:                 store.GetLabels(),
+			DefaultRemoteNamespace: kubernetesDefaultNamespace(store),
+		}
 		out, err = r.handlePushSecretDataForStore(ctx, ps, secret, out, mgr, si)
 		if err != nil {
 			return out, err
@@ -560,12 +566,12 @@ func (r *Reconciler) handlePushSecretDataForStore(
 		return out, fmt.Errorf("failed to filter dataTo: %w", err)
 	}
 
-	dataToEntries, bundleOverrides, err := r.expandDataTo(storeSecret, filteredDataTo)
+	dataToEntries, bundleOverrides, err := r.expandDataTo(storeSecret, filteredDataTo, si.DefaultRemoteNamespace)
 	if err != nil {
 		return out, fmt.Errorf("failed to expand dataTo: %w", err)
 	}
 
-	allData, err := mergeDataEntries(dataToEntries, ps.Spec.Data, storeSecret)
+	allData, err := mergeDataEntries(dataToEntries, ps.Spec.Data, storeSecret, si.DefaultRemoteNamespace)
 	if err != nil {
 		return out, fmt.Errorf("failed to merge data entries: %w", err)
 	}
@@ -958,6 +964,14 @@ func remoteNamespaceFromMetadata(meta *apiextensionsv1.JSON) string {
 	return parsed.Spec.RemoteNamespace
 }
 
+func kubernetesDefaultNamespace(store esv1.GenericStore) string {
+	spec := store.GetSpec()
+	if spec.Provider == nil || spec.Provider.Kubernetes == nil {
+		return ""
+	}
+	return spec.Provider.Kubernetes.RemoteNamespace
+}
+
 // expandDataTo expands dataTo entries into individual PushSecretData entries.
 //
 // Two modes are supported per dataTo entry:
@@ -973,7 +987,7 @@ func remoteNamespaceFromMetadata(meta *apiextensionsv1.JSON) string {
 //
 // Returns the expanded entries, a bundleOverrides map (remoteKey -> filtered data),
 // and any error.
-func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecretDataTo) ([]esapi.PushSecretData, map[string]map[string][]byte, error) {
+func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecretDataTo, storeDefaultNS string) ([]esapi.PushSecretData, map[string]map[string][]byte, error) {
 	if len(dataToList) == 0 {
 		return nil, nil, nil
 	}
@@ -993,7 +1007,7 @@ func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecr
 		}
 
 		ns := remoteNamespaceFromMetadata(dataTo.Metadata)
-		if err := registerRemoteKeys(overallRemoteKeys, keyMap, ns, i); err != nil {
+		if err := registerRemoteKeys(overallRemoteKeys, keyMap, ns, storeDefaultNS, i); err != nil {
 			return nil, nil, err
 		}
 
@@ -1012,11 +1026,15 @@ func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecr
 // ns qualifies the dedup key when present, allowing the same remote key name in
 // different namespaces (as used by the Kubernetes provider's remoteNamespace
 // metadata field) to coexist without triggering a duplicate error.
-func registerRemoteKeys(seen, keyMap map[string]string, ns string, index int) error {
+func registerRemoteKeys(seen, keyMap map[string]string, ns, storeDefaultNS string, index int) error {
 	for sourceKey, remoteKey := range keyMap {
+		effectiveNS := ns
+		if effectiveNS == "" {
+			effectiveNS = storeDefaultNS
+		}
 		dedupKey := remoteKey
-		if ns != "" {
-			dedupKey = ns + "/" + remoteKey
+		if effectiveNS != "" {
+			dedupKey = effectiveNS + "/" + remoteKey
 		}
 		if existingSource, exists := seen[dedupKey]; exists {
 			return fmt.Errorf("dataTo[%d]: duplicate remote key %q from source key %q (conflicts with %s)", index, remoteKey, sourceKey, existingSource)
@@ -1315,7 +1333,7 @@ func resolveOriginalKey(data esapi.PushSecretData, secret *v1.Secret) string {
 // validateRemoteKeyUniqueness ensures no two entries push to the same remote location.
 // The remote location is defined by (namespace, remoteKey, property) tuple, where
 // namespace comes from PushSecretMetadata when present.
-func validateRemoteKeyUniqueness(entries []esapi.PushSecretData) error {
+func validateRemoteKeyUniqueness(entries []esapi.PushSecretData, storeDefaultNS string) error {
 	type remoteLocation struct {
 		namespace string
 		remoteKey string
@@ -1325,8 +1343,12 @@ func validateRemoteKeyUniqueness(entries []esapi.PushSecretData) error {
 	seen := make(map[remoteLocation]string) // location -> source key (for error message)
 
 	for _, data := range entries {
+		ns := remoteNamespaceFromMetadata(data.GetMetadata())
+		if ns == "" {
+			ns = storeDefaultNS
+		}
 		loc := remoteLocation{
-			namespace: remoteNamespaceFromMetadata(data.GetMetadata()),
+			namespace: ns,
 			remoteKey: data.GetRemoteKey(),
 			property:  data.GetProperty(),
 		}
@@ -1350,10 +1372,10 @@ func validateRemoteKeyUniqueness(entries []esapi.PushSecretData) error {
 
 // mergeDataEntries combines dataTo and explicit data entries.
 // It resolves source key conflicts (explicit wins) and validates no duplicate remote destinations.
-func mergeDataEntries(dataToEntries, explicitData []esapi.PushSecretData, secret *v1.Secret) ([]esapi.PushSecretData, error) {
+func mergeDataEntries(dataToEntries, explicitData []esapi.PushSecretData, secret *v1.Secret, storeDefaultNS string) ([]esapi.PushSecretData, error) {
 	merged := resolveSourceKeyConflicts(dataToEntries, explicitData, secret)
 
-	if err := validateRemoteKeyUniqueness(merged); err != nil {
+	if err := validateRemoteKeyUniqueness(merged, storeDefaultNS); err != nil {
 		return nil, err
 	}
 

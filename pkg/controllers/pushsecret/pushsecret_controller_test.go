@@ -80,6 +80,22 @@ func init() {
 	psmetrics.SetUpMetrics()
 }
 
+// marshalMetadata builds a *apiextensionsv1.JSON blob encoding a PushSecretMetadata
+// with the given remoteNamespace, for use in unit tests that need metadata fixtures.
+func marshalMetadata(remoteNamespace string) *apiextensionsv1.JSON {
+	raw, err := json.Marshal(map[string]interface{}{
+		"apiVersion": "kubernetes.external-secrets.io/v1alpha1",
+		"kind":       "PushSecretMetadata",
+		"spec": map[string]string{
+			"remoteNamespace": remoteNamespace,
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return &apiextensionsv1.JSON{Raw: raw}
+}
+
 func checkCondition(status v1alpha1.PushSecretStatus, cond v1alpha1.PushSecretStatusCondition) bool {
 	for _, condition := range status.Conditions {
 		if condition.Message == cond.Message &&
@@ -2823,7 +2839,7 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "remote-b"}}},
 			}
 
-			err := validateRemoteKeyUniqueness(entries)
+			err := validateRemoteKeyUniqueness(entries, "")
 
 			Expect(err).ToNot(HaveOccurred())
 		})
@@ -2834,7 +2850,7 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared"}}},
 			}
 
-			err := validateRemoteKeyUniqueness(entries)
+			err := validateRemoteKeyUniqueness(entries, "")
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(testDuplicateRemoteKeyErr))
@@ -2846,7 +2862,7 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared", Property: "field2"}}},
 			}
 
-			err := validateRemoteKeyUniqueness(entries)
+			err := validateRemoteKeyUniqueness(entries, "")
 
 			Expect(err).ToNot(HaveOccurred())
 		})
@@ -2857,10 +2873,37 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared", Property: "field"}}},
 			}
 
-			err := validateRemoteKeyUniqueness(entries)
+			err := validateRemoteKeyUniqueness(entries, "")
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(testDuplicateRemoteKeyErr))
+		})
+
+		It("should reject entries where one omits remoteNamespace and another sets it to store default", func() {
+			storeNS := "store-default"
+			metaWithNS := marshalMetadata(storeNS)
+			entries := []v1alpha1.PushSecretData{
+				{Match: v1alpha1.PushSecretMatch{SecretKey: "a", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared"}}},
+				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared"}}, Metadata: metaWithNS},
+			}
+
+			err := validateRemoteKeyUniqueness(entries, storeNS)
+
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(testDuplicateRemoteKeyErr))
+		})
+
+		It("should allow same remote key when namespaces differ from store default", func() {
+			storeNS := "store-default"
+			metaOther := marshalMetadata("other-ns")
+			entries := []v1alpha1.PushSecretData{
+				{Match: v1alpha1.PushSecretMatch{SecretKey: "a", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared"}}},
+				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared"}}, Metadata: metaOther},
+			}
+
+			err := validateRemoteKeyUniqueness(entries, storeNS)
+
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 
@@ -2897,7 +2940,7 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "b"}}},
 			}
 
-			result, err := mergeDataEntries(dataTo, explicit, secret)
+			result, err := mergeDataEntries(dataTo, explicit, secret, "")
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result).To(HaveLen(2))
@@ -2940,7 +2983,7 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "key", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "explicit-path"}}},
 			}
 
-			result, err := mergeDataEntries(dataTo, explicit, secret)
+			result, err := mergeDataEntries(dataTo, explicit, secret, "")
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result).To(HaveLen(1))
@@ -2956,7 +2999,7 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 				{Match: v1alpha1.PushSecretMatch{SecretKey: "b", RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "shared"}}},
 			}
 
-			_, err := mergeDataEntries(dataTo, explicit, secret)
+			_, err := mergeDataEntries(dataTo, explicit, secret, "")
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(testDuplicateRemoteKeyErr))
@@ -2966,26 +3009,32 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 	Describe("registerRemoteKeys", func() {
 		It("should allow the same remote key name in different namespaces", func() {
 			seen := make(map[string]string)
-			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", 0)).To(Succeed())
-			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-2", 1)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", "", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-2", "", 1)).To(Succeed())
 		})
 
 		It("should reject duplicate remote keys within the same namespace", func() {
 			seen := make(map[string]string)
-			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", 0)).To(Succeed())
-			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", "", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{bundleSourceKey: "my-secret"}, "ns-1", "", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
 		})
 
 		It("should reject duplicate remote keys when no namespace is set", func() {
 			seen := make(map[string]string)
-			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", 0)).To(Succeed())
-			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
+			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", "", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", "", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
 		})
 
 		It("should allow different remote keys without a namespace", func() {
 			seen := make(map[string]string)
-			Expect(registerRemoteKeys(seen, map[string]string{"a": "key-a"}, "", 0)).To(Succeed())
-			Expect(registerRemoteKeys(seen, map[string]string{"b": "key-b"}, "", 1)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{"a": "key-a"}, "", "", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{"b": "key-b"}, "", "", 1)).To(Succeed())
+		})
+
+		It("should reject entries where explicit ns matches store default", func() {
+			seen := make(map[string]string)
+			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "", "store-ns", 0)).To(Succeed())
+			Expect(registerRemoteKeys(seen, map[string]string{"src": "my-secret"}, "store-ns", "store-ns", 1)).To(MatchError(ContainSubstring(testDuplicateRemoteKeyErr)))
 		})
 	})
 
