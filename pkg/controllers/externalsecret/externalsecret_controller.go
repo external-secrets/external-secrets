@@ -872,9 +872,8 @@ func (r *Reconciler) applyOwnership(es *esv1.ExternalSecret, target client.Objec
 }
 
 // isControlledByExternalSecret reports whether the target's controller owner reference names
-// this ExternalSecret. It is read-only: unlike applyOwnership it never writes a reference, so
-// it cannot manufacture the ownership it is asked to confirm.
-//
+// this ExternalSecret as oppposed to labels.
+// It is read-only and a central function by design
 // Identity is the API group, the kind and the name. The UID is deliberately ignored, so an
 // ExternalSecret that was deleted and recreated under the same name can still delete the
 // target it owns without having to re-adopt it first. The API version is ignored too, because
@@ -974,14 +973,6 @@ func (r *Reconciler) deleteOrphanedSecrets(ctx context.Context, log logr.Logger,
 			continue
 		}
 
-		// The owner label selects candidates; it does not authorize the delete. It is an
-		// ordinary label holding a hash of namespace/name, so anything that can write a
-		// Secret can compute and set it, and ESO would then delete an object it never
-		// created on behalf of someone who may hold only update permission. Confirm the
-		// controller owner reference instead, exactly as the other deletion paths do.
-		// This costs no extra API call: PartialObjectMetadata carries ownerReferences, and
-		// applyOwnership writes the label and the reference together under Owner, so a
-		// Secret ESO genuinely orphaned still matches.
 		if !isControlledByExternalSecret(externalSecret, &secretPartial) {
 			log.Info("skipping an orphan candidate this ExternalSecret does not control",
 				"secret", secretPartial.GetName(), "namespace", externalSecret.Namespace)
