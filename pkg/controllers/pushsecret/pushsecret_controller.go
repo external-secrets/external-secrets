@@ -53,6 +53,7 @@ import (
 	"github.com/external-secrets/external-secrets/pkg/controllers/pushsecret/psmetrics"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
 	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
+	k8sprovider "github.com/external-secrets/external-secrets/providers/v1/kubernetes"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/metadata"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
@@ -947,15 +948,10 @@ func dataToMatchesStore(dataTo esapi.PushSecretDataTo, storeName, storeKind stri
 	return refKind == storeKind && selector.Matches(labels.Set(storeLabels)), nil
 }
 
-// remoteNamespaceSpec is a minimal struct for parsing the remoteNamespace field from PushSecretMetadata.
-type remoteNamespaceSpec struct {
-	RemoteNamespace string `json:"remoteNamespace,omitempty"`
-}
-
 // remoteNamespaceFromMetadata parses the remoteNamespace from a dataTo metadata
 // field. Returns an empty string when no metadata is present or the field is unset.
 func remoteNamespaceFromMetadata(meta *apiextensionsv1.JSON) string {
-	parsed, err := metadata.ParseMetadataParameters[remoteNamespaceSpec](meta)
+	parsed, err := metadata.ParseMetadataParameters[k8sprovider.PushSecretMetadataSpec](meta)
 	if err != nil || parsed == nil {
 		return ""
 	}
