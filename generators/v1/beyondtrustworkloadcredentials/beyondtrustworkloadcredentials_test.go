@@ -35,7 +35,7 @@ import (
 type args struct {
 	jsonSpec     *apiextensions.JSON
 	kube         kclient.Client
-	btsClientFn  func(server, token, serviceName string) (btwcutil.Client, error)
+	btsClientFn  func(server string, token btwcutil.TokenSource, serviceName string) (btwcutil.Client, error)
 	generateMock func(ctx context.Context, name string, folderPath *string) (*btwcutil.GeneratedSecret, error)
 }
 
@@ -142,7 +142,7 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 						"token": []byte("test-token"),
 					},
 				}).Build(),
-				btsClientFn: func(server, token, serviceName string) (btwcutil.Client, error) {
+				btsClientFn: func(server string, token btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
 					client := &fake.BeyondtrustWorkloadCredentialsClient{}
 					client.WithValues(context.Background(), nil, nil, nil, nil, nil, nil)
 					return client, nil
@@ -177,7 +177,11 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 					Name:      "eso-wlc",
 					Namespace: namespace,
 				}).Build(),
-				btsClientFn: func(server, token, serviceName string) (btwcutil.Client, error) {
+				btsClientFn: func(server string, tokens btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
+					token, err := tokens.Token(context.Background())
+					if err != nil {
+						return nil, err
+					}
 					if token != "fake-token" || serviceName != "eso-cluster" {
 						return nil, fmt.Errorf("unexpected credentials: token=%q serviceName=%q", token, serviceName)
 					}
@@ -214,7 +218,7 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 						"token": []byte("test-token"),
 					},
 				}).Build(),
-				btsClientFn: func(server, token, serviceName string) (btwcutil.Client, error) {
+				btsClientFn: func(server string, token btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
 					client := &fake.BeyondtrustWorkloadCredentialsClient{}
 					client.WithValues(context.Background(), nil, nil, nil, nil, nil, nil)
 					return client, nil
@@ -250,7 +254,7 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 						"token": []byte("test-token"),
 					},
 				}).Build(),
-				btsClientFn: func(server, token, serviceName string) (btwcutil.Client, error) {
+				btsClientFn: func(server string, token btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
 					client := &fake.BeyondtrustWorkloadCredentialsClient{}
 					client.WithValues(context.Background(), nil, nil, nil, nil, nil, nil)
 					return client, nil
@@ -267,7 +271,7 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			// Create client factory function with mock setup
-			newClientFn := func(server, token, serviceName string) (btwcutil.Client, error) {
+			newClientFn := func(server string, token btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
 				client := &fake.BeyondtrustWorkloadCredentialsClient{}
 				client.WithValues(context.Background(), nil, nil, nil, nil, nil, nil)
 
@@ -282,7 +286,7 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 			if tc.args.btsClientFn != nil {
 				// If a custom client function is provided, wrap it to add the generate mock
 				customFn := tc.args.btsClientFn
-				newClientFn = func(server, token, serviceName string) (btwcutil.Client, error) {
+				newClientFn = func(server string, token btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
 					client, err := customFn(server, token, serviceName)
 					if err != nil {
 						return nil, err

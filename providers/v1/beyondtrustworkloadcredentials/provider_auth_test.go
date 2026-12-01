@@ -19,11 +19,14 @@ package beyondtrustworkloadcredentials
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -234,7 +237,11 @@ func TestNewClientOIDC(t *testing.T) {
 
 			var gotServer, gotToken, gotServiceName string
 			p := &Provider{
-				NewBeyondtrustWorkloadCredentialsClient: func(server, token, serviceName string) (btwcutil.Client, error) {
+				NewBeyondtrustWorkloadCredentialsClient: func(server string, tokens btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
+					token, err := tokens.Token(context.Background())
+					if err != nil {
+						t.Fatalf("Token() unexpected error: %v", err)
+					}
 					gotServer, gotToken, gotServiceName = server, token, serviceName
 					return &fake.BeyondtrustWorkloadCredentialsClient{}, nil
 				},
@@ -276,7 +283,11 @@ func TestNewClientAPIKeyHasNoServiceName(t *testing.T) {
 
 	var gotToken, gotServiceName string
 	p := &Provider{
-		NewBeyondtrustWorkloadCredentialsClient: func(_, token, serviceName string) (btwcutil.Client, error) {
+		NewBeyondtrustWorkloadCredentialsClient: func(_ string, tokens btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
+			token, err := tokens.Token(context.Background())
+			if err != nil {
+				t.Fatalf("Token() unexpected error: %v", err)
+			}
 			gotToken, gotServiceName = token, serviceName
 			return &fake.BeyondtrustWorkloadCredentialsClient{}, nil
 		},
@@ -302,7 +313,7 @@ func TestNewClientOIDCTokenRequestFails(t *testing.T) {
 		}).Build()
 
 	p := &Provider{
-		NewBeyondtrustWorkloadCredentialsClient: func(_, _, _ string) (btwcutil.Client, error) {
+		NewBeyondtrustWorkloadCredentialsClient: func(_ string, _ btwcutil.TokenSource, _ string) (btwcutil.Client, error) {
 			t.Fatal("client factory must not be called when the token request fails")
 			return nil, nil
 		},
@@ -313,5 +324,102 @@ func TestNewClientOIDCTokenRequestFails(t *testing.T) {
 	want := "failed to load credentials: failed to create token for service account " + testNamespace + "/" + testSAName + ": forbidden"
 	if err == nil || err.Error() != want {
 		t.Errorf("NewClient() error = %v, want %q", err, want)
+	}
+}
+
+func TestServiceAccountTokenSourceRefresh(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start
+	var mints int
+	var failMint bool
+	kube := clientfake.NewClientBuilder().
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceCreate: func(_ context.Context, _ kclient.Client, _ string, _, subResource kclient.Object, _ ...kclient.SubResourceCreateOption) error {
+				if failMint {
+					return errors.New("forbidden")
+				}
+				mints++
+				req := subResource.(*authenticationv1.TokenRequest)
+				req.Status.Token = fmt.Sprintf("sa-jwt-%d", mints)
+				req.Status.ExpirationTimestamp = metav1.NewTime(now.Add(time.Duration(*req.Spec.ExpirationSeconds) * time.Second))
+				return nil
+			},
+		}).Build()
+
+	src, err := newServiceAccountTokenSource(kube, esv1.SecretStoreKind, testNamespace, esmeta.ServiceAccountSelector{Name: testSAName}, testSiteID)
+	if err != nil {
+		t.Fatalf("newServiceAccountTokenSource() unexpected error: %v", err)
+	}
+	src.now = func() time.Time { return now }
+
+	steps := []struct {
+		name      string
+		at        time.Duration
+		fail      bool
+		wantToken string
+		wantErr   bool
+	}{
+		{name: "first call mints a token", at: 0, wantToken: "sa-jwt-1"},
+		{name: "token is reused while fresh", at: 5 * time.Minute, wantToken: "sa-jwt-1"},
+		{name: "token is reused just outside the refresh margin", at: 8*time.Minute + 59*time.Second, wantToken: "sa-jwt-1"},
+		{name: "token is replaced inside the refresh margin", at: 9 * time.Minute, wantToken: "sa-jwt-2"},
+		{name: "replacement is reused", at: 15 * time.Minute, wantToken: "sa-jwt-2"},
+		{name: "refresh failure is returned", at: 18 * time.Minute, fail: true, wantErr: true},
+		{name: "next call retries the refresh", at: 18*time.Minute + time.Second, wantToken: "sa-jwt-3"},
+	}
+	for _, step := range steps {
+		now = start.Add(step.at)
+		failMint = step.fail
+		got, err := src.Token(context.Background())
+		if step.wantErr {
+			if err == nil {
+				t.Errorf("%s: Token() error = nil, want an error", step.name)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: Token() unexpected error: %v", step.name, err)
+		}
+		if got != step.wantToken {
+			t.Errorf("%s: Token() = %q, want %q", step.name, got, step.wantToken)
+		}
+	}
+}
+
+func TestServiceAccountTokenSourceWithoutExpirationTimestamp(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start
+	var mints int
+	kube := clientfake.NewClientBuilder().
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceCreate: func(_ context.Context, _ kclient.Client, _ string, _, subResource kclient.Object, _ ...kclient.SubResourceCreateOption) error {
+				mints++
+				subResource.(*authenticationv1.TokenRequest).Status.Token = fmt.Sprintf("sa-jwt-%d", mints)
+				return nil
+			},
+		}).Build()
+
+	src, err := newServiceAccountTokenSource(kube, esv1.SecretStoreKind, testNamespace, esmeta.ServiceAccountSelector{Name: testSAName}, testSiteID)
+	if err != nil {
+		t.Fatalf("newServiceAccountTokenSource() unexpected error: %v", err)
+	}
+	src.now = func() time.Time { return now }
+
+	for _, step := range []struct {
+		at        time.Duration
+		wantToken string
+	}{
+		{at: 0, wantToken: "sa-jwt-1"},
+		{at: 8 * time.Minute, wantToken: "sa-jwt-1"},
+		{at: 9 * time.Minute, wantToken: "sa-jwt-2"},
+	} {
+		now = start.Add(step.at)
+		got, err := src.Token(context.Background())
+		if err != nil {
+			t.Fatalf("at %s: Token() unexpected error: %v", step.at, err)
+		}
+		if got != step.wantToken {
+			t.Errorf("at %s: Token() = %q, want %q (expiry falls back to the requested lifetime)", step.at, got, step.wantToken)
+		}
 	}
 }

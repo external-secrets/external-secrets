@@ -18,9 +18,13 @@ package httpclient
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	btwcutil "github.com/external-secrets/external-secrets/providers/v1/beyondtrustworkloadcredentials/util"
 )
 
 func TestSetHeadersServiceName(t *testing.T) {
@@ -43,7 +47,7 @@ func TestSetHeadersServiceName(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			c, err := NewClient(srv.URL, "the-token", tt.serviceName)
+			c, err := NewClient(srv.URL, btwcutil.StaticToken("the-token"), tt.serviceName)
 			if err != nil {
 				t.Fatalf("NewClient() unexpected error: %v", err)
 			}
@@ -62,5 +66,68 @@ func TestSetHeadersServiceName(t *testing.T) {
 				t.Errorf("%s = %q, want %q", serviceNameHeader, v, tt.wantServiceName)
 			}
 		})
+	}
+}
+
+// countingTokens returns a new token on every call, or err when set.
+type countingTokens struct {
+	calls int
+	err   error
+}
+
+func (c *countingTokens) Token(context.Context) (string, error) {
+	if c.err != nil {
+		return "", c.err
+	}
+	c.calls++
+	return fmt.Sprintf("token-%d", c.calls), nil
+}
+
+func TestTokenIsFetchedPerRequest(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	tokens := &countingTokens{}
+	c, err := NewClient(srv.URL, tokens, "eso-cluster")
+	if err != nil {
+		t.Fatalf("NewClient() unexpected error: %v", err)
+	}
+	for range 2 {
+		if err := c.CheckSession(context.Background()); err != nil {
+			t.Fatalf("CheckSession() unexpected error: %v", err)
+		}
+	}
+
+	want := []string{"Bearer token-1", "Bearer token-2"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("Authorization headers = %q, want %q", got, want)
+	}
+}
+
+func TestTokenErrorFailsRequestWithoutSendingIt(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	tokenErr := errors.New("forbidden")
+	c, err := NewClient(srv.URL, &countingTokens{err: tokenErr}, "eso-cluster")
+	if err != nil {
+		t.Fatalf("NewClient() unexpected error: %v", err)
+	}
+	if err := c.CheckSession(context.Background()); !errors.Is(err, tokenErr) {
+		t.Errorf("CheckSession() error = %v, want %v", err, tokenErr)
+	}
+	if _, err := c.GetSecret(context.Background(), "name", nil); !errors.Is(err, tokenErr) {
+		t.Errorf("GetSecret() error = %v, want %v", err, tokenErr)
+	}
+	if requests != 0 {
+		t.Errorf("server received %d requests, want 0", requests)
 	}
 }

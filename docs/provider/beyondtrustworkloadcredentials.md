@@ -298,7 +298,7 @@ auth:
 
 ### OIDC (Workload Identity)
 
-With OIDC authentication no long-lived credential is stored in the cluster. On every reconcile, the operator requests a short-lived token (10 minutes) for a Kubernetes ServiceAccount through the [TokenRequest API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/). It sends that token to BeyondTrust Workload Credentials as a Bearer token, with the service name in the `X-BT-Service-Name` header.
+With OIDC authentication no long-lived credential is stored in the cluster. On every reconcile, the operator requests a short-lived token (10 minutes) for a Kubernetes ServiceAccount through the [TokenRequest API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/), and requests a new one shortly before it expires if a sync runs longer. It sends that token to BeyondTrust Workload Credentials as a Bearer token, with the service name in the `X-BT-Service-Name` header.
 
 To set it up:
 

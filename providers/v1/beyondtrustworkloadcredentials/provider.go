@@ -23,6 +23,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -37,9 +39,13 @@ import (
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 )
 
-// serviceAccountTokenExpirationSeconds is the lifetime requested for OIDC ServiceAccount tokens (the TokenRequest minimum).
-// A fresh token is requested every time a client is constructed.
-const serviceAccountTokenExpirationSeconds = 600
+const (
+	// serviceAccountTokenExpirationSeconds is the lifetime requested for OIDC ServiceAccount tokens (the TokenRequest minimum).
+	serviceAccountTokenExpirationSeconds = 600
+	// serviceAccountTokenRefreshMargin is how long before expiry a cached OIDC token is replaced, so a token never
+	// expires mid-request (requests time out after 30s) even when one sync outlives a single token.
+	serviceAccountTokenRefreshMargin = 60 * time.Second
+)
 
 // serviceNamePattern matches the service names accepted by BeyondTrust Workload Credentials.
 var serviceNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -73,7 +79,7 @@ var (
 type Provider struct {
 	// NewBeyondtrustWorkloadCredentialsClient is a function that returns a new BeyondTrust Secrets client.
 	// This is used for testing to inject a fake client.
-	NewBeyondtrustWorkloadCredentialsClient func(server, token, serviceName string) (btwcutil.Client, error)
+	NewBeyondtrustWorkloadCredentialsClient func(server string, tokens btwcutil.TokenSource, serviceName string) (btwcutil.Client, error)
 }
 
 // https://github.com/external-secrets/external-secrets/issues/644
@@ -91,13 +97,13 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 	storeKind := store.GetKind()
 
 	// fetch server values from spec
-	serverURL, token, serviceName, err := fetchServerValuesFromSpec(ctx, BeyondtrustWorkloadCredentialsStoreSpec, kube, namespace, storeKind)
+	serverURL, tokens, serviceName, err := fetchServerValuesFromSpec(ctx, BeyondtrustWorkloadCredentialsStoreSpec, kube, namespace, storeKind)
 	if err != nil {
 		return nil, err
 	}
 
 	// create BeyondtrustWorkloadCredentials client
-	BeyondtrustWorkloadCredentialsClient, err := p.newClient(ctx, serverURL, token, serviceName, BeyondtrustWorkloadCredentialsStoreSpec, kube, namespace, storeKind)
+	BeyondtrustWorkloadCredentialsClient, err := p.newClient(ctx, serverURL, tokens, serviceName, BeyondtrustWorkloadCredentialsStoreSpec, kube, namespace, storeKind)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create BeyondtrustWorkloadCredentials client: %w", err)
 	}
@@ -113,7 +119,9 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 // newClient is a shared helper creates the appropriate BeyondtrustWorkloadCredentials client based on the provided spec.
 func (p *Provider) newClient(
 	ctx context.Context,
-	serverURL, token, serviceName string,
+	serverURL string,
+	tokens btwcutil.TokenSource,
+	serviceName string,
 	btSpec *esv1.BeyondtrustWorkloadCredentialsProvider,
 	kube kclient.Client,
 	namespace, storeKind string,
@@ -135,12 +143,12 @@ func (p *Provider) newClient(
 	}
 
 	if len(caCert) > 0 {
-		return httpclient.NewBeyondtrustWorkloadCredentialsClientWithCustomCA(serverURL, token, serviceName, caCert)
+		return httpclient.NewBeyondtrustWorkloadCredentialsClientWithCustomCA(serverURL, tokens, serviceName, caCert)
 	}
 	if p.NewBeyondtrustWorkloadCredentialsClient != nil {
-		return p.NewBeyondtrustWorkloadCredentialsClient(serverURL, token, serviceName)
+		return p.NewBeyondtrustWorkloadCredentialsClient(serverURL, tokens, serviceName)
 	}
-	return httpclient.NewBeyondtrustWorkloadCredentialsClient(serverURL, token, serviceName)
+	return httpclient.NewBeyondtrustWorkloadCredentialsClient(serverURL, tokens, serviceName)
 }
 
 // NewGeneratorClient creates a new BeyondtrustWorkloadCredentials client for the generator controller.
@@ -149,12 +157,12 @@ func (p *Provider) NewGeneratorClient(ctx context.Context, kube kclient.Client, 
 		return nil, ErrNoStore
 	}
 
-	serverURL, token, serviceName, err := fetchServerValuesFromSpec(ctx, btSpec, kube, namespace, "")
+	serverURL, tokens, serviceName, err := fetchServerValuesFromSpec(ctx, btSpec, kube, namespace, "")
 	if err != nil {
 		return nil, err
 	}
 
-	client, err := p.newClient(ctx, serverURL, token, serviceName, btSpec, kube, namespace, "")
+	client, err := p.newClient(ctx, serverURL, tokens, serviceName, btSpec, kube, namespace, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create BeyondtrustWorkloadCredentials client: %w", err)
 	}
@@ -230,48 +238,66 @@ func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
 	return esv1.SecretStoreReadOnly
 }
 
-// loadCredentialsFromSpec returns the Bearer token and, for OIDC authentication, the service name to present.
-func loadCredentialsFromSpec(ctx context.Context, spec *esv1.BeyondtrustWorkloadCredentialsProvider, kube kclient.Client, namespace, storeKind, siteID string) (string, string, error) {
+// loadCredentialsFromSpec returns the source of the Bearer token and, for OIDC authentication, the service name to present.
+func loadCredentialsFromSpec(ctx context.Context, spec *esv1.BeyondtrustWorkloadCredentialsProvider, kube kclient.Client, namespace, storeKind, siteID string) (btwcutil.TokenSource, string, error) {
 	if spec == nil {
-		return "", "", ErrNoStore
+		return nil, "", ErrNoStore
 	}
 	if spec.Auth == nil || (spec.Auth.APIKey == nil) == (spec.Auth.OIDC == nil) {
-		return "", "", ErrNoAuth
+		return nil, "", ErrNoAuth
 	}
 
 	if spec.Auth.OIDC != nil {
 		oidc := spec.Auth.OIDC
 		if err := validateServiceName(oidc.ServiceName); err != nil {
-			return "", "", err
+			return nil, "", err
 		}
-		token, err := fetchServiceAccountToken(ctx, kube, storeKind, namespace, oidc.ServiceAccountRef, siteID)
+		tokens, err := newServiceAccountTokenSource(kube, storeKind, namespace, oidc.ServiceAccountRef, siteID)
 		if err != nil {
-			return "", "", err
+			return nil, "", err
 		}
-		return token, oidc.ServiceName, nil
+		// Mint the first token now so a misconfigured ServiceAccount fails client construction.
+		if _, err := tokens.Token(ctx); err != nil {
+			return nil, "", err
+		}
+		return tokens, oidc.ServiceName, nil
 	}
 
 	tokenRef := spec.Auth.APIKey.Token
 	if tokenRef.Name == "" {
-		return "", "", ErrNoTokenName
+		return nil, "", ErrNoTokenName
 	}
 	if tokenRef.Key == "" {
-		return "", "", ErrNoTokenKey
+		return nil, "", ErrNoTokenKey
 	}
 
 	apiKey, err := resolvers.SecretKeyRef(ctx, kube, storeKind, namespace, &tokenRef)
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
-	return apiKey, "", nil
+	return btwcutil.StaticToken(apiKey), "", nil
 }
 
-// fetchServiceAccountToken requests a short-lived token for the referenced ServiceAccount via the TokenRequest API.
+// serviceAccountTokenSource mints ServiceAccount tokens via the TokenRequest API and caches each one until shortly
+// before it expires, so a sync that outlives one token keeps working.
+type serviceAccountTokenSource struct {
+	kube      kclient.Client
+	name      string
+	namespace string
+	audiences []string
+	now       func() time.Time
+
+	mu     sync.Mutex
+	token  string
+	expiry time.Time
+}
+
+// newServiceAccountTokenSource builds a token source for the referenced ServiceAccount.
 // The ServiceAccount lives in the ExternalSecret namespace; a ClusterSecretStore may override it.
 // The token audience defaults to the site ID, which is what BeyondTrust Workload Credentials expects.
-func fetchServiceAccountToken(ctx context.Context, kube kclient.Client, storeKind, namespace string, saRef esmeta.ServiceAccountSelector, siteID string) (string, error) {
+func newServiceAccountTokenSource(kube kclient.Client, storeKind, namespace string, saRef esmeta.ServiceAccountSelector, siteID string) (*serviceAccountTokenSource, error) {
 	if saRef.Name == "" {
-		return "", ErrNoServiceAccount
+		return nil, ErrNoServiceAccount
 	}
 
 	saNamespace := namespace
@@ -284,22 +310,46 @@ func fetchServiceAccountToken(ctx context.Context, kube kclient.Client, storeKin
 		audiences = []string{siteID}
 	}
 
+	return &serviceAccountTokenSource{
+		kube:      kube,
+		name:      saRef.Name,
+		namespace: saNamespace,
+		audiences: audiences,
+		now:       time.Now,
+	}, nil
+}
+
+// Token returns the cached token, minting a new one when it is missing or about to expire.
+func (s *serviceAccountTokenSource) Token(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now()
+	if s.token != "" && now.Add(serviceAccountTokenRefreshMargin).Before(s.expiry) {
+		return s.token, nil
+	}
+
 	expirationSeconds := int64(serviceAccountTokenExpirationSeconds)
 	tokenRequest := &authenticationv1.TokenRequest{
 		Spec: authenticationv1.TokenRequestSpec{
-			Audiences:         audiences,
+			Audiences:         s.audiences,
 			ExpirationSeconds: &expirationSeconds,
 		},
 	}
 	sa := &corev1.ServiceAccount{
-		Name:      saRef.Name,
-		Namespace: saNamespace,
+		Name:      s.name,
+		Namespace: s.namespace,
 	}
-	if err := kube.SubResource("token").Create(ctx, sa, tokenRequest); err != nil {
-		return "", fmt.Errorf("failed to create token for service account %s/%s: %w", saNamespace, saRef.Name, err)
+	if err := s.kube.SubResource("token").Create(ctx, sa, tokenRequest); err != nil {
+		return "", fmt.Errorf("failed to create token for service account %s/%s: %w", s.namespace, s.name, err)
 	}
 
-	return tokenRequest.Status.Token, nil
+	s.token = tokenRequest.Status.Token
+	s.expiry = tokenRequest.Status.ExpirationTimestamp.Time
+	if s.expiry.IsZero() {
+		s.expiry = now.Add(time.Duration(expirationSeconds) * time.Second)
+	}
+	return s.token, nil
 }
 
 func loadURLFromSpec(spec *esv1.BeyondtrustWorkloadCredentialsProvider) (string, string, error) {
@@ -331,24 +381,24 @@ func loadURLFromSpec(spec *esv1.BeyondtrustWorkloadCredentialsProvider) (string,
 	return spec.Server.APIURL, spec.Server.SiteID, nil
 }
 
-// fetchServerValuesFromSpec returns the site server URL, the Bearer token, and the service name (OIDC only).
-func fetchServerValuesFromSpec(ctx context.Context, spec *esv1.BeyondtrustWorkloadCredentialsProvider, kube kclient.Client, namespace, storeKind string) (string, string, string, error) {
+// fetchServerValuesFromSpec returns the site server URL, the Bearer token source, and the service name (OIDC only).
+func fetchServerValuesFromSpec(ctx context.Context, spec *esv1.BeyondtrustWorkloadCredentialsProvider, kube kclient.Client, namespace, storeKind string) (string, btwcutil.TokenSource, string, error) {
 	if spec == nil {
-		return "", "", "", ErrNoStore
+		return "", nil, "", ErrNoStore
 	}
 
 	// The site ID is loaded first because it is the default OIDC token audience.
 	baseURL, siteID, err := loadURLFromSpec(spec)
 	if err != nil {
-		return "", "", "", fmt.Errorf("failed to load server URL configuration: %w", err)
+		return "", nil, "", fmt.Errorf("failed to load server URL configuration: %w", err)
 	}
 
-	token, serviceName, err := loadCredentialsFromSpec(ctx, spec, kube, namespace, storeKind, siteID)
+	tokens, serviceName, err := loadCredentialsFromSpec(ctx, spec, kube, namespace, storeKind, siteID)
 	if err != nil {
-		return "", "", "", fmt.Errorf("failed to load credentials: %w", err)
+		return "", nil, "", fmt.Errorf("failed to load credentials: %w", err)
 	}
 
-	return siteServerURL(baseURL, siteID), token, serviceName, nil
+	return siteServerURL(baseURL, siteID), tokens, serviceName, nil
 }
 
 // siteServerURL is the root of the site's Workload Credentials API: {apiUrl}/{siteId}/wlc.
