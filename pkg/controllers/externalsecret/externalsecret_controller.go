@@ -181,7 +181,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	syncCallsError := esmetrics.GetCounterVec(esmetrics.SyncCallsErrorKey)
 
 	// use closures to dynamically update resourceLabels
+	// deleted is set when the ExternalSecret no longer exists so the deferred
+	// updates do not recreate the series that were just removed.
+	deleted := false
 	defer func() {
+		if deleted {
+			return
+		}
 		esmetrics.GetGaugeVec(esmetrics.ExternalSecretReconcileDurationKey).With(resourceLabels).Set(float64(time.Since(start)))
 		esmetrics.GetCounterVec(esmetrics.SyncCallsKey).With(resourceLabels).Inc()
 	}()
@@ -190,14 +196,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	err = r.Get(ctx, req.NamespacedName, externalSecret)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			// NOTE: this does not actually set the condition on the ExternalSecret, because it does not exist
-			//       this is a hack to disable metrics for deleted ExternalSecrets, see:
-			//       https://github.com/external-secrets/external-secrets/pull/612
-			conditionSynced := NewExternalSecretCondition(esv1.ExternalSecretDeleted, v1.ConditionFalse, esv1.ConditionReasonSecretDeleted, "Secret was deleted")
-			SetExternalSecretCondition(&esv1.ExternalSecret{
-				Name:      req.Name,
-				Namespace: req.Namespace,
-			}, *conditionSynced)
+			// Remove every metric series for the deleted ExternalSecret rather
+			// than leaving a Deleted condition marker behind. The marker kept
+			// one series per deleted object on /metrics until the controller
+			// restarted (issue #7361).
+			deleted = true
+			esmetrics.DeleteExternalSecretMetrics(req.Name, req.Namespace)
 
 			return ctrl.Result{}, nil
 		}
