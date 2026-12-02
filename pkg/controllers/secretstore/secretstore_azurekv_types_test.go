@@ -32,6 +32,7 @@ import (
 	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	"k8s.io/apimachinery/pkg/util/yaml"
 
+	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 )
 
@@ -101,7 +102,7 @@ func azureKVSchema(t *testing.T, crd *apiextensionsv1.CustomResourceDefinition) 
 // the CEL rules see matches what the API server sees after the resource is
 // decoded. This is what makes the has() checks behave correctly for fields
 // dropped by omitempty.
-func marshalAzureKVProvider(t *testing.T, p *AzureKVProvider) map[string]any {
+func marshalAzureKVProvider(t *testing.T, p *esapi.AzureKVProvider) map[string]any {
 	t.Helper()
 	data, err := json.Marshal(p)
 	require.NoError(t, err)
@@ -123,18 +124,18 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 	validator, structural := azureKVProviderCELValidator(t)
 	require.NotNil(t, validator)
 
-	valid := func() *AzureKVProvider {
-		return &AzureKVProvider{
-			AuthType:               new(AzureWorkloadIdentity),
+	valid := func() *esapi.AzureKVProvider {
+		return &esapi.AzureKVProvider{
+			AuthType:               new(esapi.AzureWorkloadIdentity),
 			UseAzureSDK:            new(true),
-			WorkloadIdentityMethod: AzureWorkloadIdentityMethodIdentityBinding,
+			WorkloadIdentityMethod: esapi.AzureWorkloadIdentityMethodIdentityBinding,
 			VaultURL:               new("https://vault.azure.net"),
 		}
 	}
 
 	tests := []struct {
 		name       string
-		provider   *AzureKVProvider
+		provider   *esapi.AzureKVProvider
 		wantErrMsg string
 	}{
 		{
@@ -143,7 +144,7 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 		},
 		{
 			name: "identity binding without useAzureSDK is rejected",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
 				p.UseAzureSDK = nil
 				return p
@@ -152,7 +153,7 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 		},
 		{
 			name: "identity binding with useAzureSDK=false is rejected",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
 				p.UseAzureSDK = new(false)
 				return p
@@ -161,7 +162,7 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 		},
 		{
 			name: "identity binding without authType is rejected",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
 				p.AuthType = nil
 				return p
@@ -170,16 +171,16 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 		},
 		{
 			name: "identity binding with service principal auth is rejected",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
-				p.AuthType = new(AzureServicePrincipal)
+				p.AuthType = new(esapi.AzureServicePrincipal)
 				return p
 			}(),
 			wantErrMsg: "IdentityBinding requires authType: WorkloadIdentity",
 		},
 		{
 			name: "identity binding with serviceAccountRef is rejected",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
 				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
 				return p
@@ -188,22 +189,22 @@ func TestAzureKVProviderCELValidation(t *testing.T) {
 		},
 		{
 			name: "non-identity-binding method ignores the constraints",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
-				p.WorkloadIdentityMethod = AzureWorkloadIdentityMethodDefault
+				p.WorkloadIdentityMethod = esapi.AzureWorkloadIdentityMethodDefault
 				p.UseAzureSDK = new(false)
-				p.AuthType = new(AzureServicePrincipal)
+				p.AuthType = new(esapi.AzureServicePrincipal)
 				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
 				return p
 			}(),
 		},
 		{
 			name: "omitted method (empty value) ignores the constraints",
-			provider: func() *AzureKVProvider {
+			provider: func() *esapi.AzureKVProvider {
 				p := valid()
 				p.WorkloadIdentityMethod = ""
 				p.UseAzureSDK = new(false)
-				p.AuthType = new(AzureServicePrincipal)
+				p.AuthType = new(esapi.AzureServicePrincipal)
 				p.ServiceAccountRef = &esmeta.ServiceAccountSelector{Name: "eso-keyvault"}
 				return p
 			}(),
