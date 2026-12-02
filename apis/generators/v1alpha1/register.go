@@ -71,6 +71,8 @@ var (
 	GrafanaKind = reflect.TypeFor[Grafana]().Name()
 	// MFAKind is the kind name for MFA resource.
 	MFAKind = reflect.TypeFor[MFA]().Name()
+	// JSONWebKeyKind is the kind name for JSONWebKey resource.
+	JSONWebKeyKind = reflect.TypeFor[JSONWebKey]().Name()
 	// ClusterGeneratorKind is the kind name for ClusterGenerator resource.
 	ClusterGeneratorKind = reflect.TypeFor[ClusterGenerator]().Name()
 	// CloudsmithAccessTokenKind is the kind name for CloudsmithAccessToken resource.
@@ -115,4 +117,5 @@ func init() {
 	SchemeBuilder.Register(&Webhook{}, &WebhookList{})
 	SchemeBuilder.Register(&Grafana{}, &GrafanaList{})
 	SchemeBuilder.Register(&MFA{}, &MFAList{})
+	SchemeBuilder.Register(&JSONWebKey{}, &JSONWebKeyList{})
 }

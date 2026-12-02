@@ -15,6 +15,7 @@ replace (
 	github.com/external-secrets/external-secrets/generators/v1/github => ./generators/v1/github
 	github.com/external-secrets/external-secrets/generators/v1/gitlab => ./generators/v1/gitlab
 	github.com/external-secrets/external-secrets/generators/v1/grafana => ./generators/v1/grafana
+	github.com/external-secrets/external-secrets/generators/v1/jsonwebkey => ./generators/v1/jsonwebkey
 	github.com/external-secrets/external-secrets/generators/v1/mfa => ./generators/v1/mfa
 	github.com/external-secrets/external-secrets/generators/v1/password => ./generators/v1/password
 	github.com/external-secrets/external-secrets/generators/v1/quay => ./generators/v1/quay
@@ -79,6 +80,7 @@ require (
 	github.com/external-secrets/external-secrets/generators/v1/github v0.0.0-20261109082346-f2947730475c
 	github.com/external-secrets/external-secrets/generators/v1/gitlab v0.0.0-20261109082346-f2947730475c
 	github.com/external-secrets/external-secrets/generators/v1/grafana v0.0.0-20261109082346-f2947730475c
+	github.com/external-secrets/external-secrets/generators/v1/jsonwebkey v0.0.0-00010101000000-000000000000
 	github.com/external-secrets/external-secrets/generators/v1/mfa v0.0.0-20261109082346-f2947730475c
 	github.com/external-secrets/external-secrets/generators/v1/password v0.0.0-20261109082346-f2947730475c
 	github.com/external-secrets/external-secrets/generators/v1/quay v0.0.0-20261109082346-f2947730475c

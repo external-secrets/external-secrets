@@ -1,0 +1,21 @@
+{% raw %}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: token-key-pem
+spec:
+  refreshPolicy: CreatedOnce
+  target:
+    name: token-key-pem
+    template:
+      engineVersion: v2
+      data:
+        private.pem: "{{ .jwk | jwkPrivateKeyPem }}"
+        public.pem: "{{ .publicJwk | jwkPublicKeyPem }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: JSONWebKey
+          name: token-key-1
+{% endraw %}

@@ -27,6 +27,7 @@ import (
 	githubgen "github.com/external-secrets/external-secrets/generators/v1/github"
 	gitlabgen "github.com/external-secrets/external-secrets/generators/v1/gitlab"
 	grafana "github.com/external-secrets/external-secrets/generators/v1/grafana"
+	jsonwebkey "github.com/external-secrets/external-secrets/generators/v1/jsonwebkey"
 	mfa "github.com/external-secrets/external-secrets/generators/v1/mfa"
 	password "github.com/external-secrets/external-secrets/generators/v1/password"
 	quay "github.com/external-secrets/external-secrets/generators/v1/quay"
@@ -48,6 +49,7 @@ func init() {
 	genv1alpha1.Register(githubgen.Kind(), githubgen.NewGenerator())
 	genv1alpha1.Register(gitlabgen.Kind(), gitlabgen.NewGenerator())
 	genv1alpha1.Register(grafana.Kind(), grafana.NewGenerator())
+	genv1alpha1.Register(jsonwebkey.Kind(), jsonwebkey.NewGenerator())
 	genv1alpha1.Register(mfa.Kind(), mfa.NewGenerator())
 	genv1alpha1.Register(password.Kind(), password.NewGenerator())
 	genv1alpha1.Register(quay.Kind(), quay.NewGenerator())
