@@ -45,6 +45,7 @@ type ECRAuthorizationTokenSpec struct {
 // AWSAuth tells the controller how to do authentication with aws.
 // Only one of secretRef or jwt can be specified.
 // if none is specified the controller will load credentials using the aws sdk defaults.
+// +kubebuilder:validation:XValidation:rule="!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))",message="secretRef cannot be combined with jwt.oidcToken"
 type AWSAuth struct {
 	// +optional
 	SecretRef *AWSAuthSecretRef `json:"secretRef,omitempty"`
@@ -87,12 +88,16 @@ type AWSJWTAuth struct {
 type AWSOIDCTokenAuth struct {
 	// SecretRef references a key in a Secret that holds the JWT.
 	// The token is read from the Secret every time credentials are refreshed.
+	// The Secret is always read from the namespace the generator runs in; for a
+	// ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.
 	// +required
+	// +kubebuilder:validation:XValidation:rule="has(self.name) && has(self.key)",message="secretRef.name and secretRef.key are required"
 	SecretRef esmeta.SecretKeySelector `json:"secretRef"`
 
 	// RoleArn is the ARN of the IAM role to assume with the JWT.
 	// +required
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
 	RoleArn string `json:"roleArn"`
 }
 

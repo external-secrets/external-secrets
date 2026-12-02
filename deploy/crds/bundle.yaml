@@ -2837,6 +2837,7 @@ spec:
                                   properties:
                                     roleArn:
                                       description: RoleArn is the ARN of the IAM role to assume with the JWT.
+                                      maxLength: 2048
                                       minLength: 1
                                       type: string
                                     secretRef:
@@ -2867,6 +2868,9 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                           type: string
                                       type: object
+                                      x-kubernetes-validations:
+                                        - message: secretRef.name and secretRef.key are required
+                                          rule: has(self.name) && has(self.key)
                                   required:
                                     - roleArn
                                     - secretRef
@@ -2988,6 +2992,9 @@ spec:
                                   type: object
                               type: object
                           type: object
+                          x-kubernetes-validations:
+                            - message: secretRef cannot be combined with jwt.oidcToken
+                              rule: '!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))'
                         customSessionTags:
                           additionalProperties:
                             type: string
@@ -16687,6 +16694,7 @@ spec:
                                   properties:
                                     roleArn:
                                       description: RoleArn is the ARN of the IAM role to assume with the JWT.
+                                      maxLength: 2048
                                       minLength: 1
                                       type: string
                                     secretRef:
@@ -16717,6 +16725,9 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                           type: string
                                       type: object
+                                      x-kubernetes-validations:
+                                        - message: secretRef.name and secretRef.key are required
+                                          rule: has(self.name) && has(self.key)
                                   required:
                                     - roleArn
                                     - secretRef
@@ -16838,6 +16849,9 @@ spec:
                                   type: object
                               type: object
                           type: object
+                          x-kubernetes-validations:
+                            - message: secretRef cannot be combined with jwt.oidcToken
+                              rule: '!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))'
                         customSessionTags:
                           additionalProperties:
                             type: string
@@ -28913,12 +28927,15 @@ spec:
                                   properties:
                                     roleArn:
                                       description: RoleArn is the ARN of the IAM role to assume with the JWT.
+                                      maxLength: 2048
                                       minLength: 1
                                       type: string
                                     secretRef:
                                       description: |-
                                         SecretRef references a key in a Secret that holds the JWT.
                                         The token is read from the Secret every time credentials are refreshed.
+                                        The Secret is always read from the namespace the generator runs in; for a
+                                        ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.
                                       properties:
                                         key:
                                           description: |-
@@ -28943,6 +28960,9 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                           type: string
                                       type: object
+                                      x-kubernetes-validations:
+                                        - message: secretRef.name and secretRef.key are required
+                                          rule: has(self.name) && has(self.key)
                                   required:
                                     - roleArn
                                     - secretRef
@@ -29064,6 +29084,9 @@ spec:
                                   type: object
                               type: object
                           type: object
+                          x-kubernetes-validations:
+                            - message: secretRef cannot be combined with jwt.oidcToken
+                              rule: '!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))'
                         region:
                           description: Region specifies the region to operate in.
                           type: string
@@ -29829,12 +29852,15 @@ spec:
                                   properties:
                                     roleArn:
                                       description: RoleArn is the ARN of the IAM role to assume with the JWT.
+                                      maxLength: 2048
                                       minLength: 1
                                       type: string
                                     secretRef:
                                       description: |-
                                         SecretRef references a key in a Secret that holds the JWT.
                                         The token is read from the Secret every time credentials are refreshed.
+                                        The Secret is always read from the namespace the generator runs in; for a
+                                        ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.
                                       properties:
                                         key:
                                           description: |-
@@ -29859,6 +29885,9 @@ spec:
                                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                           type: string
                                       type: object
+                                      x-kubernetes-validations:
+                                        - message: secretRef.name and secretRef.key are required
+                                          rule: has(self.name) && has(self.key)
                                   required:
                                     - roleArn
                                     - secretRef
@@ -29980,6 +30009,9 @@ spec:
                                   type: object
                               type: object
                           type: object
+                          x-kubernetes-validations:
+                            - message: secretRef cannot be combined with jwt.oidcToken
+                              rule: '!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))'
                         region:
                           description: Region specifies the region to operate in.
                           type: string
@@ -31250,12 +31282,15 @@ spec:
                           properties:
                             roleArn:
                               description: RoleArn is the ARN of the IAM role to assume with the JWT.
+                              maxLength: 2048
                               minLength: 1
                               type: string
                             secretRef:
                               description: |-
                                 SecretRef references a key in a Secret that holds the JWT.
                                 The token is read from the Secret every time credentials are refreshed.
+                                The Secret is always read from the namespace the generator runs in; for a
+                                ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.
                               properties:
                                 key:
                                   description: |-
@@ -31280,6 +31315,9 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
+                              x-kubernetes-validations:
+                                - message: secretRef.name and secretRef.key are required
+                                  rule: has(self.name) && has(self.key)
                           required:
                             - roleArn
                             - secretRef
@@ -31401,6 +31439,9 @@ spec:
                           type: object
                       type: object
                   type: object
+                  x-kubernetes-validations:
+                    - message: secretRef cannot be combined with jwt.oidcToken
+                      rule: '!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))'
                 region:
                   description: Region specifies the region to operate in.
                   type: string
@@ -32765,12 +32806,15 @@ spec:
                           properties:
                             roleArn:
                               description: RoleArn is the ARN of the IAM role to assume with the JWT.
+                              maxLength: 2048
                               minLength: 1
                               type: string
                             secretRef:
                               description: |-
                                 SecretRef references a key in a Secret that holds the JWT.
                                 The token is read from the Secret every time credentials are refreshed.
+                                The Secret is always read from the namespace the generator runs in; for a
+                                ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.
                               properties:
                                 key:
                                   description: |-
@@ -32795,6 +32839,9 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
+                              x-kubernetes-validations:
+                                - message: secretRef.name and secretRef.key are required
+                                  rule: has(self.name) && has(self.key)
                           required:
                             - roleArn
                             - secretRef
@@ -32916,6 +32963,9 @@ spec:
                           type: object
                       type: object
                   type: object
+                  x-kubernetes-validations:
+                    - message: secretRef cannot be combined with jwt.oidcToken
+                      rule: '!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))'
                 region:
                   description: Region specifies the region to operate in.
                   type: string

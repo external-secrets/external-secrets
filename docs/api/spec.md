@@ -27606,7 +27606,9 @@ External Secrets meta/v1.SecretKeySelector
 </td>
 <td>
 <p>SecretRef references a key in a Secret that holds the JWT.
-The token is read from the Secret every time credentials are refreshed.</p>
+The token is read from the Secret every time credentials are refreshed.
+The Secret is always read from the namespace the generator runs in; for a
+ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.</p>
 </td>
 </tr>
 <tr>

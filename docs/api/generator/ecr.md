@@ -17,7 +17,7 @@ You can choose from these authentication mechanisms:
 
 * static credentials using `spec.auth.secretRef`
 * point to an IRSA Service Account with `spec.auth.jwt.serviceAccountRef`
-* a JWT stored in a Secret in the generator's namespace with `spec.auth.jwt.oidcToken`, see [JWT from a Secret](../../provider/aws-access.md#jwt-from-a-secret-custom-oidc-identity-provider)
+* a JWT stored in a Secret with `spec.auth.jwt.oidcToken`. The Secret is read from the namespace the generator runs in (for a `ClusterGenerator`, the namespace of the `ExternalSecret`), see [JWT from a Secret](../../provider/aws-access.md#jwt-from-a-secret-custom-oidc-identity-provider)
 * use credentials from the [SDK default credentials chain](https://docs.aws.amazon.com/sdk-for-java/v1/developer-guide/credentials.html#credentials-default) from the controller environment (includes [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) when the External Secrets controller ServiceAccount is associated with a Pod Identity)
 
 If `spec.role` is set, ESO assumes that role using whatever controller credentials are already available (Pod Identity, IRSA on the controller ServiceAccount, or static keys). You do **not** need `spec.auth.jwt` for Pod Identity.
