@@ -400,7 +400,7 @@ func TestNewSession(t *testing.T) {
 			expectedSecretKey: "4444",
 		},
 		{
-			name:      "jwt auth via secret ref",
+			name:      "jwt auth via oidc token",
 			namespace: esNamespaceKey,
 			secrets: []v1.Secret{
 				{
@@ -416,8 +416,10 @@ func TestNewSession(t *testing.T) {
 						AWS: &esv1.AWSProvider{
 							Auth: esv1.AWSAuth{
 								JWTAuth: &esv1.AWSJWTAuth{
-									SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
-									RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									OIDCToken: &esv1.AWSOIDCTokenAuth{
+										SecretRef: esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
+										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									},
 								},
 							},
 						},
@@ -429,7 +431,7 @@ func TestNewSession(t *testing.T) {
 			expectedSecretKey: "6666",
 		},
 		{
-			name:      "jwt auth via secret ref in cluster secret store",
+			name:      "jwt auth via oidc token in cluster secret store",
 			namespace: esNamespaceKey,
 			secrets: []v1.Secret{
 				{
@@ -447,8 +449,10 @@ func TestNewSession(t *testing.T) {
 						AWS: &esv1.AWSProvider{
 							Auth: esv1.AWSAuth{
 								JWTAuth: &esv1.AWSJWTAuth{
-									SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token", Namespace: aws.String(platformTeamNsKey)},
-									RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									OIDCToken: &esv1.AWSOIDCTokenAuth{
+										SecretRef: esmeta.SecretKeySelector{Name: "oidc-token", Key: "token", Namespace: aws.String(platformTeamNsKey)},
+										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									},
 								},
 							},
 						},
@@ -460,7 +464,7 @@ func TestNewSession(t *testing.T) {
 			expectedSecretKey: "6666",
 		},
 		{
-			name:      "jwt auth via secret ref + assume role chains on top of web identity credentials",
+			name:      "jwt auth via oidc token + assume role chains on top of web identity credentials",
 			namespace: esNamespaceKey,
 			secrets: []v1.Secret{
 				{
@@ -496,8 +500,10 @@ func TestNewSession(t *testing.T) {
 							Role: "arn:aws:iam::222222222222:role/target",
 							Auth: esv1.AWSAuth{
 								JWTAuth: &esv1.AWSJWTAuth{
-									SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
-									RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									OIDCToken: &esv1.AWSOIDCTokenAuth{
+										SecretRef: esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
+										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									},
 								},
 							},
 						},
@@ -509,16 +515,56 @@ func TestNewSession(t *testing.T) {
 			expectedSecretKey: "8888",
 		},
 		{
-			name:      "jwt auth via secret ref without roleArn",
+			name:      "jwt auth via oidc token + additional roles + assume role with external id",
 			namespace: esNamespaceKey,
-			expectErr: errJWTSecretRefRequiresRoleArn,
+			secrets: []v1.Secret{
+				{
+					Name:      "oidc-token",
+					Namespace: esNamespaceKey,
+					Data:      map[string][]byte{"token": []byte("my-oidc-jwt")},
+				},
+			},
+			webIdentity: fakeWebIdentityProvider(t, "arn:aws:iam::123456789012:role/oidc", "my-oidc-jwt", "5555", "6666"),
+			stsProvider: chainedAssumeRoler(t, []assumeRoleHop{
+				{baseKeyID: "5555", role: "arn:aws:iam::111111111111:role/hop", keyID: "AAAA", secretKey: "BBBB"},
+				{baseKeyID: "AAAA", role: "arn:aws:iam::222222222222:role/target", externalID: "12345678", keyID: "7777", secretKey: "8888"},
+			}),
+			store: &esv1.SecretStore{
+				Spec: esv1.SecretStoreSpec{
+					Provider: &esv1.SecretStoreProvider{
+						AWS: &esv1.AWSProvider{
+							AdditionalRoles: []string{"arn:aws:iam::111111111111:role/hop"},
+							Role:            "arn:aws:iam::222222222222:role/target",
+							ExternalID:      "12345678",
+							Auth: esv1.AWSAuth{
+								JWTAuth: &esv1.AWSJWTAuth{
+									OIDCToken: &esv1.AWSOIDCTokenAuth{
+										SecretRef: esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
+										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectProvider:    true,
+			expectedKeyID:     "7777",
+			expectedSecretKey: "8888",
+		},
+		{
+			name:      "jwt auth via oidc token without roleArn",
+			namespace: esNamespaceKey,
+			expectErr: errOIDCTokenRequiresRoleArn,
 			store: &esv1.SecretStore{
 				Spec: esv1.SecretStoreSpec{
 					Provider: &esv1.SecretStoreProvider{
 						AWS: &esv1.AWSProvider{
 							Auth: esv1.AWSAuth{
 								JWTAuth: &esv1.AWSJWTAuth{
-									SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
+									OIDCToken: &esv1.AWSOIDCTokenAuth{
+										SecretRef: esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
+									},
 								},
 							},
 						},
@@ -761,7 +807,9 @@ func ErrorContains(out error, want string) bool {
 }
 
 func TestNewGeneratorSession_DefaultCredentialChain(t *testing.T) {
-	cfg, err := NewGeneratorSession(context.Background(), esv1.AWSAuth{}, "", "us-east-1", clientfake.NewClientBuilder().Build(), "test-ns", DefaultSTSProvider, DefaultJWTProvider)
+	cfg, err := NewGeneratorSession(
+		context.Background(), esv1.AWSAuth{}, "", "us-east-1", clientfake.NewClientBuilder().Build(), "test-ns",
+		DefaultSTSProvider, DefaultJWTProvider, DefaultWebIdentityProvider)
 	assert.NoError(t, err)
 	assert.NotNil(t, cfg)
 	assert.Equal(t, "us-east-1", cfg.Region)
@@ -809,7 +857,7 @@ func TestNewGeneratorSession_CredentialProviderPriority(t *testing.T) {
 				}, nil
 			},
 		}, nil
-	})
+	}, DefaultWebIdentityProvider)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, cfg)
@@ -838,7 +886,7 @@ func TestNewGeneratorSession_OnlySecretRef(t *testing.T) {
 			AccessKeyID:     esmeta.SecretKeySelector{Name: "aws-creds", Key: "access-key"},
 			SecretAccessKey: esmeta.SecretKeySelector{Name: "aws-creds", Key: "secret-key"},
 		},
-	}, "", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, DefaultJWTProvider)
+	}, "", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, DefaultJWTProvider, DefaultWebIdentityProvider)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, cfg)
@@ -864,7 +912,7 @@ func TestNewGeneratorSession_RegionConfiguration(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := NewGeneratorSession(ctx, esv1.AWSAuth{}, "", tc.region, k8sClient, "test-ns", DefaultSTSProvider, DefaultJWTProvider)
+			cfg, err := NewGeneratorSession(ctx, esv1.AWSAuth{}, "", tc.region, k8sClient, "test-ns", DefaultSTSProvider, DefaultJWTProvider, DefaultWebIdentityProvider)
 			assert.NoError(t, err)
 			assert.NotNil(t, cfg)
 			if tc.expectedRegion != "" {
@@ -910,6 +958,7 @@ func TestNewGeneratorSession_AssumeRoleWithDefaultCredentials(t *testing.T) {
 			}
 		},
 		DefaultJWTProvider,
+		DefaultWebIdentityProvider,
 	)
 
 	assert.NoError(t, err)
@@ -928,7 +977,9 @@ func TestNewGeneratorSession_DefaultCredentialChainFallback(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "ENV_SECRET_KEY")
 	t.Setenv("AWS_SESSION_TOKEN", "ENV_SESSION_TOKEN")
 
-	cfg, err := NewGeneratorSession(context.Background(), esv1.AWSAuth{}, "", "us-east-1", clientfake.NewClientBuilder().Build(), "test-ns", DefaultSTSProvider, DefaultJWTProvider)
+	cfg, err := NewGeneratorSession(
+		context.Background(), esv1.AWSAuth{}, "", "us-east-1", clientfake.NewClientBuilder().Build(), "test-ns",
+		DefaultSTSProvider, DefaultJWTProvider, DefaultWebIdentityProvider)
 	assert.NoError(t, err)
 	assert.NotNil(t, cfg)
 
@@ -936,6 +987,45 @@ func TestNewGeneratorSession_DefaultCredentialChainFallback(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotEmpty(t, creds.AccessKeyID)
 	assert.NotEmpty(t, creds.SecretAccessKey)
+}
+
+type assumeRoleHop struct {
+	baseKeyID  string
+	role       string
+	externalID string
+	keyID      string
+	secretKey  string
+}
+
+// chainedAssumeRoler returns an STSProvider for successive role assumptions.
+// Each hop asserts that its STS client is built from the previous hop's credentials.
+func chainedAssumeRoler(t *testing.T, hops []assumeRoleHop) STSProvider {
+	t.Helper()
+	call := 0
+	return func(cfg *aws.Config) STSprovider {
+		if !assert.Less(t, call, len(hops), "unexpected role assumption") {
+			return nil
+		}
+		hop := hops[call]
+		call++
+		creds, err := cfg.Credentials.Retrieve(context.Background())
+		assert.NoError(t, err)
+		assert.Equal(t, hop.baseKeyID, creds.AccessKeyID)
+		return &fakesess.AssumeRoler{
+			AssumeRoleFunc: func(input *sts.AssumeRoleInput) (*sts.AssumeRoleOutput, error) {
+				assert.Equal(t, hop.role, aws.ToString(input.RoleArn))
+				assert.Equal(t, hop.externalID, aws.ToString(input.ExternalId))
+				return &sts.AssumeRoleOutput{
+					Credentials: &ststypes.Credentials{
+						AccessKeyId:     aws.String(hop.keyID),
+						SecretAccessKey: aws.String(hop.secretKey),
+						Expiration:      aws.Time(time.Now().Add(time.Hour)),
+						SessionToken:    aws.String("session"),
+					},
+				}, nil
+			},
+		}
+	}
 }
 
 // fakeWebIdentityProvider asserts the role ARN and the token read from the
@@ -983,11 +1073,9 @@ func TestDefaultWebIdentityProvider(t *testing.T) {
 		},
 	}
 
-	creds, err := credsFromJWTSecretRef(esv1.AWSAuth{
-		JWTAuth: &esv1.AWSJWTAuth{
-			SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
-			RoleArn:   "arn:aws:iam::123456789012:role/oidc",
-		},
+	creds, err := credsFromOIDCToken(esv1.AWSOIDCTokenAuth{
+		SecretRef: esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
+		RoleArn:   "arn:aws:iam::123456789012:role/oidc",
 	}, "eu-west-1", "", kube, "test-ns", func(roleArn, _ string, tokenFetcher stscreds.IdentityTokenRetriever) (aws.CredentialsProvider, error) {
 		return stscreds.NewWebIdentityRoleProvider(stsClient, roleArn, tokenFetcher, func(o *stscreds.WebIdentityRoleOptions) {
 			o.RoleSessionName = "external-secrets-provider-aws"
@@ -1002,34 +1090,78 @@ func TestDefaultWebIdentityProvider(t *testing.T) {
 	assert.Equal(t, "WEBID_SECRET", got.SecretAccessKey)
 }
 
-func TestNewGeneratorSession_JWTSecretRef(t *testing.T) {
+func TestNewGeneratorSession_OIDCToken(t *testing.T) {
 	ctx := context.Background()
+	const roleArn = "arn:aws:iam::123456789012:role/oidc"
 	k8sClient := clientfake.NewClientBuilder().Build()
+	assert.NoError(t, k8sClient.Create(ctx, &v1.Secret{
+		Name: "oidc-token", Namespace: "test-ns",
+		Data: map[string][]byte{"token": []byte("generator-jwt")},
+	}))
+	assert.NoError(t, k8sClient.Create(ctx, &v1.Secret{
+		Name: "oidc-token", Namespace: "other-ns",
+		Data: map[string][]byte{"token": []byte("other-jwt")},
+	}))
+	oidcAuth := func(ref esmeta.SecretKeySelector, roleArn string) esv1.AWSAuth {
+		return esv1.AWSAuth{JWTAuth: &esv1.AWSJWTAuth{OIDCToken: &esv1.AWSOIDCTokenAuth{SecretRef: ref, RoleArn: roleArn}}}
+	}
+	noJWTProvider := func(_, _, _ string, _ []string, _ string) (aws.CredentialsProvider, error) {
+		t.Fatal("service account jwt provider must not be called for jwt.oidcToken")
+		return nil, nil
+	}
 
 	t.Run("requires roleArn", func(t *testing.T) {
-		_, err := NewGeneratorSession(ctx, esv1.AWSAuth{
-			JWTAuth: &esv1.AWSJWTAuth{
-				SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
-			},
-		}, "", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, DefaultJWTProvider)
-		assert.ErrorContains(t, err, errJWTSecretRefRequiresRoleArn)
+		_, err := NewGeneratorSession(ctx, oidcAuth(esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"}, ""),
+			"", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, noJWTProvider, DefaultWebIdentityProvider)
+		assert.ErrorContains(t, err, errOIDCTokenRequiresRoleArn)
 	})
 
-	t.Run("does not use service account flow", func(t *testing.T) {
-		cfg, err := NewGeneratorSession(ctx, esv1.AWSAuth{
-			JWTAuth: &esv1.AWSJWTAuth{
-				SecretRef: &esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"},
-				RoleArn:   "arn:aws:iam::123456789012:role/oidc",
-			},
-		}, "", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, func(_, _, _ string, _ []string, _ string) (aws.CredentialsProvider, error) {
-			t.Fatal("service account jwt provider must not be called for jwt.secretRef")
-			return nil, nil
-		})
+	t.Run("uses web identity provider by default", func(t *testing.T) {
+		cfg, err := NewGeneratorSession(ctx, oidcAuth(esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"}, roleArn),
+			"", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, noJWTProvider, DefaultWebIdentityProvider)
 		assert.NoError(t, err)
-		assert.NotNil(t, cfg)
 		cache, ok := cfg.Credentials.(*aws.CredentialsCache)
 		assert.True(t, ok)
 		assert.True(t, cache.IsCredentialsProvider(&stscreds.WebIdentityRoleProvider{}))
+	})
+
+	t.Run("reads token from secret in generator namespace", func(t *testing.T) {
+		cfg, err := NewGeneratorSession(ctx, oidcAuth(esmeta.SecretKeySelector{Name: "oidc-token", Key: "token"}, roleArn),
+			"", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, noJWTProvider,
+			fakeWebIdentityProvider(t, roleArn, "generator-jwt", "5555", "6666"))
+		assert.NoError(t, err)
+		creds, err := cfg.Credentials.Retrieve(ctx)
+		assert.NoError(t, err)
+		assert.Equal(t, "5555", creds.AccessKeyID)
+	})
+
+	t.Run("ignores namespace on secret ref", func(t *testing.T) {
+		cfg, err := NewGeneratorSession(ctx, oidcAuth(esmeta.SecretKeySelector{Name: "oidc-token", Key: "token", Namespace: new("other-ns")}, roleArn),
+			"", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, noJWTProvider,
+			fakeWebIdentityProvider(t, roleArn, "generator-jwt", "5555", "6666"))
+		assert.NoError(t, err)
+		_, err = cfg.Credentials.Retrieve(ctx)
+		assert.NoError(t, err)
+	})
+
+	t.Run("missing secret", func(t *testing.T) {
+		cfg, err := NewGeneratorSession(ctx, oidcAuth(esmeta.SecretKeySelector{Name: "missing", Key: "token"}, roleArn),
+			"", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, noJWTProvider,
+			fakeWebIdentityProvider(t, roleArn, "", "5555", "6666"))
+		assert.NoError(t, err)
+		_, err = cfg.Credentials.Retrieve(ctx)
+		assert.ErrorContains(t, err, "could not fetch JWT secret")
+		assert.ErrorContains(t, err, "missing")
+	})
+
+	t.Run("missing key", func(t *testing.T) {
+		cfg, err := NewGeneratorSession(ctx, oidcAuth(esmeta.SecretKeySelector{Name: "oidc-token", Key: "nope"}, roleArn),
+			"", "us-east-1", k8sClient, "test-ns", DefaultSTSProvider, noJWTProvider,
+			fakeWebIdentityProvider(t, roleArn, "", "5555", "6666"))
+		assert.NoError(t, err)
+		_, err = cfg.Credentials.Retrieve(ctx)
+		assert.ErrorContains(t, err, "could not fetch JWT secret")
+		assert.ErrorContains(t, err, "nope")
 	})
 }
 

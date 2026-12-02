@@ -70,22 +70,30 @@ type AWSAuthSecretRef struct {
 
 // AWSJWTAuth provides configuration to authenticate against AWS using service account tokens
 // or a JWT stored in a Kubernetes Secret.
-// Only one of serviceAccountRef or secretRef can be specified.
+// Only one of serviceAccountRef or oidcToken can be specified.
+// +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:MaxProperties=1
 type AWSJWTAuth struct {
 	ServiceAccountRef *esmeta.ServiceAccountSelector `json:"serviceAccountRef,omitempty"`
 
-	// SecretRef references a key in a Secret that holds a JWT, e.g. one issued
+	// OIDCToken authenticates with a JWT read from a Secret, e.g. one issued
 	// by an OIDC identity provider other than the cluster's service account issuer.
-	// The token is exchanged for AWS credentials using sts:AssumeRoleWithWebIdentity.
-	// Requires roleArn to be set.
 	// +optional
-	SecretRef *esmeta.SecretKeySelector `json:"secretRef,omitempty"`
+	OIDCToken *AWSOIDCTokenAuth `json:"oidcToken,omitempty"`
+}
 
-	// RoleArn is the ARN of the IAM role to assume with the JWT referenced by secretRef.
-	// Required when secretRef is set. Not supported with serviceAccountRef,
-	// which takes the role from the eks.amazonaws.com/role-arn annotation.
-	// +optional
-	RoleArn string `json:"roleArn,omitempty"`
+// AWSOIDCTokenAuth exchanges a JWT stored in a Kubernetes Secret for AWS credentials
+// using sts:AssumeRoleWithWebIdentity.
+type AWSOIDCTokenAuth struct {
+	// SecretRef references a key in a Secret that holds the JWT.
+	// The token is read from the Secret every time credentials are refreshed.
+	// +required
+	SecretRef esmeta.SecretKeySelector `json:"secretRef"`
+
+	// RoleArn is the ARN of the IAM role to assume with the JWT.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	RoleArn string `json:"roleArn"`
 }
 
 // ECRAuthorizationToken uses the GetAuthorizationToken API to retrieve an authorization token.

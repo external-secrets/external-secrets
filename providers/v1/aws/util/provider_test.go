@@ -26,12 +26,12 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 )
 
-func TestIsReferentSpecJWTSecretRef(t *testing.T) {
+func TestIsReferentSpecJWTOIDCToken(t *testing.T) {
 	assert.True(t, IsReferentSpec(esv1.AWSAuth{
-		JWTAuth: &esv1.AWSJWTAuth{SecretRef: &esmeta.SecretKeySelector{Name: "jwt", Key: "token"}},
+		JWTAuth: &esv1.AWSJWTAuth{OIDCToken: &esv1.AWSOIDCTokenAuth{SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token"}}},
 	}))
 	assert.False(t, IsReferentSpec(esv1.AWSAuth{
-		JWTAuth: &esv1.AWSJWTAuth{SecretRef: &esmeta.SecretKeySelector{Name: "jwt", Key: "token", Namespace: new("ns")}},
+		JWTAuth: &esv1.AWSJWTAuth{OIDCToken: &esv1.AWSOIDCTokenAuth{SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token", Namespace: new("ns")}}},
 	}))
 }
 

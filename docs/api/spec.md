@@ -136,7 +136,7 @@ see: <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_te
 <p>
 <p>AWSJWTAuth stores reference to Authenticate against AWS using service account tokens
 or a JWT stored in a Kubernetes Secret.
-Only one of serviceAccountRef or secretRef can be specified.</p>
+Only one of serviceAccountRef or oidcToken can be specified.</p>
 </p>
 <table>
 <thead>
@@ -160,6 +160,41 @@ External Secrets meta/v1.ServiceAccountSelector
 </tr>
 <tr>
 <td>
+<code>oidcToken</code></br>
+<em>
+<a href="#external-secrets.io/v1.AWSOIDCTokenAuth">
+AWSOIDCTokenAuth
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>OIDCToken authenticates with a JWT read from a Secret, e.g. one issued
+by an OIDC identity provider other than the cluster&rsquo;s service account issuer.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="external-secrets.io/v1.AWSOIDCTokenAuth">AWSOIDCTokenAuth
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1.AWSJWTAuth">AWSJWTAuth</a>)
+</p>
+<p>
+<p>AWSOIDCTokenAuth exchanges a JWT stored in a Kubernetes Secret for AWS credentials
+using sts:AssumeRoleWithWebIdentity.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
 <code>secretRef</code></br>
 <em>
 <a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#SecretKeySelector">
@@ -168,12 +203,8 @@ External Secrets meta/v1.SecretKeySelector
 </em>
 </td>
 <td>
-<em>(Optional)</em>
-<p>SecretRef references a key in a Secret that holds a JWT, e.g. one issued
-by an OIDC identity provider other than the cluster&rsquo;s service account issuer.
-The token is read from the Secret every time credentials are refreshed and
-exchanged for AWS credentials using sts:AssumeRoleWithWebIdentity.
-Requires roleArn to be set.</p>
+<p>SecretRef references a key in a Secret that holds the JWT.
+The token is read from the Secret every time credentials are refreshed.</p>
 </td>
 </tr>
 <tr>
@@ -184,10 +215,7 @@ string
 </em>
 </td>
 <td>
-<em>(Optional)</em>
-<p>RoleArn is the ARN of the IAM role to assume with the JWT referenced by secretRef.
-Required when secretRef is set. Not supported with serviceAccountRef,
-which takes the role from the eks.amazonaws.com/role-arn annotation.</p>
+<p>RoleArn is the ARN of the IAM role to assume with the JWT.</p>
 </td>
 </tr>
 </tbody>
@@ -27395,7 +27423,7 @@ see: <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_te
 <p>
 <p>AWSJWTAuth provides configuration to authenticate against AWS using service account tokens
 or a JWT stored in a Kubernetes Secret.
-Only one of serviceAccountRef or secretRef can be specified.</p>
+Only one of serviceAccountRef or oidcToken can be specified.</p>
 </p>
 <table>
 <thead>
@@ -27419,6 +27447,41 @@ External Secrets meta/v1.ServiceAccountSelector
 </tr>
 <tr>
 <td>
+<code>oidcToken</code></br>
+<em>
+<a href="#generators.external-secrets.io/v1alpha1.AWSOIDCTokenAuth">
+AWSOIDCTokenAuth
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>OIDCToken authenticates with a JWT read from a Secret, e.g. one issued
+by an OIDC identity provider other than the cluster&rsquo;s service account issuer.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="generators.external-secrets.io/v1alpha1.AWSOIDCTokenAuth">AWSOIDCTokenAuth
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#generators.external-secrets.io/v1alpha1.AWSJWTAuth">AWSJWTAuth</a>)
+</p>
+<p>
+<p>AWSOIDCTokenAuth exchanges a JWT stored in a Kubernetes Secret for AWS credentials
+using sts:AssumeRoleWithWebIdentity.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
 <code>secretRef</code></br>
 <em>
 <a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#SecretKeySelector">
@@ -27427,11 +27490,8 @@ External Secrets meta/v1.SecretKeySelector
 </em>
 </td>
 <td>
-<em>(Optional)</em>
-<p>SecretRef references a key in a Secret that holds a JWT, e.g. one issued
-by an OIDC identity provider other than the cluster&rsquo;s service account issuer.
-The token is exchanged for AWS credentials using sts:AssumeRoleWithWebIdentity.
-Requires roleArn to be set.</p>
+<p>SecretRef references a key in a Secret that holds the JWT.
+The token is read from the Secret every time credentials are refreshed.</p>
 </td>
 </tr>
 <tr>
@@ -27442,10 +27502,7 @@ string
 </em>
 </td>
 <td>
-<em>(Optional)</em>
-<p>RoleArn is the ARN of the IAM role to assume with the JWT referenced by secretRef.
-Required when secretRef is set. Not supported with serviceAccountRef,
-which takes the role from the eks.amazonaws.com/role-arn annotation.</p>
+<p>RoleArn is the ARN of the IAM role to assume with the JWT.</p>
 </td>
 </tr>
 </tbody>

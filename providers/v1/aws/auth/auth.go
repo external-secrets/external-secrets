@@ -63,7 +63,7 @@ const (
 	errFetchSTSecret   = "could not fetch SessionToken secret: %w"
 	errFetchJWTSecret  = "could not fetch JWT secret: %w"
 
-	errJWTSecretRefRequiresRoleArn = "jwt.roleArn is required when using jwt.secretRef"
+	errOIDCTokenRequiresRoleArn = "jwt.oidcToken.roleArn is required"
 )
 
 // Opts define options for New function.
@@ -73,7 +73,7 @@ type Opts struct {
 	Namespace   string
 	AssumeRoler STSProvider
 	JWTProvider jwtProviderFactory
-	// WebIdentityProvider is used for jwt.secretRef auth.
+	// WebIdentityProvider is used for jwt.oidcToken auth.
 	// Defaults to DefaultWebIdentityProvider when nil.
 	WebIdentityProvider WebIdentityProviderFactory
 }
@@ -170,8 +170,8 @@ func setAssumeRoleOptionFn(sessExtID string, sessTags []stsTypes.Tag, sessTransi
 
 func constructCredsProvider(ctx context.Context, prov *esv1.AWSProvider, isClusterKind bool, opts Opts) (aws.CredentialsProvider, error) {
 	switch {
-	case prov.Auth.JWTAuth != nil && prov.Auth.JWTAuth.SecretRef != nil:
-		return credsFromJWTSecretRef(prov.Auth, prov.Region, opts.Store.GetKind(), opts.Kube, opts.Namespace, opts.WebIdentityProvider)
+	case prov.Auth.JWTAuth != nil && prov.Auth.JWTAuth.OIDCToken != nil:
+		return credsFromOIDCToken(*prov.Auth.JWTAuth.OIDCToken, prov.Region, opts.Store.GetKind(), opts.Kube, opts.Namespace, opts.WebIdentityProvider)
 	case prov.Auth.JWTAuth != nil:
 		return credsFromServiceAccount(ctx, prov.Auth, prov.Region, isClusterKind, opts.Kube, opts.Namespace, opts.JWTProvider)
 	case prov.Auth.SecretRef != nil:
@@ -195,6 +195,7 @@ func NewGeneratorSession(
 	namespace string,
 	assumeRoler STSProvider,
 	jwtProvider jwtProviderFactory,
+	webIdentityProvider WebIdentityProviderFactory,
 ) (*aws.Config, error) {
 	var (
 		credsProvider aws.CredentialsProvider
@@ -203,8 +204,8 @@ func NewGeneratorSession(
 
 	// use credentials via service account token
 	jwtAuth := auth.JWTAuth
-	if jwtAuth != nil && jwtAuth.SecretRef != nil {
-		credsProvider, err = credsFromJWTSecretRef(auth, region, "", kube, namespace, DefaultWebIdentityProvider)
+	if jwtAuth != nil && jwtAuth.OIDCToken != nil {
+		credsProvider, err = credsFromOIDCToken(*jwtAuth.OIDCToken, region, "", kube, namespace, webIdentityProvider)
 		if err != nil {
 			return nil, err
 		}
@@ -351,22 +352,22 @@ func DefaultJWTProvider(name, namespace, roleArn string, aud []string, region st
 	return DefaultWebIdentityProvider(roleArn, region, tokenFetcher)
 }
 
-// credsFromJWTSecretRef reads a JWT from a Kubernetes Secret and exchanges it for
-// temporary credentials using sts:AssumeRoleWithWebIdentity on jwt.roleArn.
+// credsFromOIDCToken reads a JWT from a Kubernetes Secret and exchanges it for
+// temporary credentials using sts:AssumeRoleWithWebIdentity on jwt.oidcToken.roleArn.
 // This allows using JWTs from identity providers other than the cluster's
 // service account issuer.
 // The namespace of the external secret is used if the ClusterSecretStore does not specify a namespace (referentAuth).
 // If the ClusterSecretStore defines a namespace it will take precedence.
-func credsFromJWTSecretRef(
-	auth esv1.AWSAuth,
+func credsFromOIDCToken(
+	oidcToken esv1.AWSOIDCTokenAuth,
 	region, storeKind string,
 	kube client.Client,
 	namespace string,
 	webIdentityProvider WebIdentityProviderFactory,
 ) (aws.CredentialsProvider, error) {
-	roleArn := auth.JWTAuth.RoleArn
+	roleArn := oidcToken.RoleArn
 	if roleArn == "" {
-		return nil, errors.New(errJWTSecretRefRequiresRoleArn)
+		return nil, errors.New(errOIDCTokenRequiresRoleArn)
 	}
 	if webIdentityProvider == nil {
 		webIdentityProvider = DefaultWebIdentityProvider
@@ -375,7 +376,7 @@ func credsFromJWTSecretRef(
 		kube:      kube,
 		storeKind: storeKind,
 		namespace: namespace,
-		ref:       *auth.JWTAuth.SecretRef,
+		ref:       oidcToken.SecretRef,
 	}
 
 	log.V(1).Info("using jwt credentials from secret", "role", roleArn, "region", region)

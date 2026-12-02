@@ -418,8 +418,10 @@ func TestValidateStore(t *testing.T) {
 								Service: esv1.AWSServiceSecretsManager,
 								Auth: esv1.AWSAuth{
 									JWTAuth: &esv1.AWSJWTAuth{
-										SecretRef: &esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
-										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										OIDCToken: &esv1.AWSOIDCTokenAuth{
+											SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
+											RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										},
 									},
 								},
 							},
@@ -441,8 +443,10 @@ func TestValidateStore(t *testing.T) {
 								Service: esv1.AWSServiceSecretsManager,
 								Auth: esv1.AWSAuth{
 									JWTAuth: &esv1.AWSJWTAuth{
-										SecretRef: &esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
-										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										OIDCToken: &esv1.AWSOIDCTokenAuth{
+											SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
+											RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										},
 									},
 								},
 							},
@@ -463,7 +467,9 @@ func TestValidateStore(t *testing.T) {
 								Service: esv1.AWSServiceSecretsManager,
 								Auth: esv1.AWSAuth{
 									JWTAuth: &esv1.AWSJWTAuth{
-										SecretRef: &esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
+										OIDCToken: &esv1.AWSOIDCTokenAuth{
+											SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
+										},
 									},
 								},
 							},
@@ -484,8 +490,10 @@ func TestValidateStore(t *testing.T) {
 								Service: esv1.AWSServiceSecretsManager,
 								Auth: esv1.AWSAuth{
 									JWTAuth: &esv1.AWSJWTAuth{
-										SecretRef: &esmeta.SecretKeySelector{Name: "jwt", Key: "token", Namespace: new("unacceptable")},
-										RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										OIDCToken: &esv1.AWSOIDCTokenAuth{
+											SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token", Namespace: new("unacceptable")},
+											RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										},
 									},
 								},
 							},
@@ -495,7 +503,7 @@ func TestValidateStore(t *testing.T) {
 			},
 		},
 		{
-			name:    "invalid jwt auth: both service account ref and secret ref",
+			name:    "invalid jwt auth: both service account ref and oidc token",
 			wantErr: true,
 			args: args{
 				store: &esv1.SecretStore{
@@ -507,8 +515,10 @@ func TestValidateStore(t *testing.T) {
 								Auth: esv1.AWSAuth{
 									JWTAuth: &esv1.AWSJWTAuth{
 										ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "foobar"},
-										SecretRef:         &esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
-										RoleArn:           "arn:aws:iam::123456789012:role/oidc",
+										OIDCToken: &esv1.AWSOIDCTokenAuth{
+											SecretRef: esmeta.SecretKeySelector{Name: "jwt", Key: "token"},
+											RoleArn:   "arn:aws:iam::123456789012:role/oidc",
+										},
 									},
 								},
 							},
@@ -518,7 +528,7 @@ func TestValidateStore(t *testing.T) {
 			},
 		},
 		{
-			name:    "invalid jwt auth: roleArn with service account ref",
+			name:    "invalid jwt auth: neither service account ref nor oidc token",
 			wantErr: true,
 			args: args{
 				store: &esv1.SecretStore{
@@ -528,10 +538,7 @@ func TestValidateStore(t *testing.T) {
 								Region:  validRegion,
 								Service: esv1.AWSServiceSecretsManager,
 								Auth: esv1.AWSAuth{
-									JWTAuth: &esv1.AWSJWTAuth{
-										ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "foobar"},
-										RoleArn:           "arn:aws:iam::123456789012:role/oidc",
-									},
+									JWTAuth: &esv1.AWSJWTAuth{},
 								},
 							},
 						},

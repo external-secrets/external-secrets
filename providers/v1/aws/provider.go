@@ -59,9 +59,9 @@ const (
 	errInvalidSecretsManager  = "invalid SecretsManager settings: %s"
 	acmClientCacheSize        = 100
 
-	errJWTAuthMultipleSources    = "invalid Auth.JWT: only one of serviceAccountRef or secretRef can be specified"
-	errJWTAuthRoleArnWithSA      = "invalid Auth.JWT: roleArn is only supported with secretRef, serviceAccountRef reads the role from the eks.amazonaws.com/role-arn annotation"
-	errJWTAuthSecretRefNoRoleArn = "invalid Auth.JWT: roleArn is required when using secretRef"
+	errJWTAuthMultipleSources = "invalid Auth.JWT: only one of serviceAccountRef or oidcToken can be specified"
+	errJWTAuthNoSource        = "invalid Auth.JWT: one of serviceAccountRef or oidcToken must be specified"
+	errJWTAuthOIDCNoRoleArn   = "invalid Auth.JWT.OIDCToken: roleArn is required"
 )
 
 // Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
@@ -115,26 +115,23 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 }
 
 func validateJWTAuth(store esv1.GenericStore, jwtAuth *esv1.AWSJWTAuth) error {
-	if jwtAuth.ServiceAccountRef != nil && jwtAuth.SecretRef != nil {
+	if jwtAuth.ServiceAccountRef != nil && jwtAuth.OIDCToken != nil {
 		return errors.New(errJWTAuthMultipleSources)
 	}
-	if jwtAuth.ServiceAccountRef == nil && jwtAuth.SecretRef == nil {
-		return errors.New("invalid Auth.JWT: one of serviceAccountRef or secretRef must be specified")
+	if jwtAuth.ServiceAccountRef == nil && jwtAuth.OIDCToken == nil {
+		return errors.New(errJWTAuthNoSource)
 	}
 	if jwtAuth.ServiceAccountRef != nil {
-		if jwtAuth.RoleArn != "" {
-			return errors.New(errJWTAuthRoleArnWithSA)
-		}
 		if err := esutils.ValidateReferentServiceAccountSelector(store, *jwtAuth.ServiceAccountRef); err != nil {
 			return fmt.Errorf("invalid Auth.JWT.ServiceAccountRef: %w", err)
 		}
 	}
-	if jwtAuth.SecretRef != nil {
-		if jwtAuth.RoleArn == "" {
-			return errors.New(errJWTAuthSecretRefNoRoleArn)
+	if jwtAuth.OIDCToken != nil {
+		if jwtAuth.OIDCToken.RoleArn == "" {
+			return errors.New(errJWTAuthOIDCNoRoleArn)
 		}
-		if err := esutils.ValidateReferentSecretSelector(store, *jwtAuth.SecretRef); err != nil {
-			return fmt.Errorf("invalid Auth.JWT.SecretRef: %w", err)
+		if err := esutils.ValidateReferentSecretSelector(store, jwtAuth.OIDCToken.SecretRef); err != nil {
+			return fmt.Errorf("invalid Auth.JWT.OIDCToken.SecretRef: %w", err)
 		}
 	}
 	return nil
