@@ -208,6 +208,32 @@ func TestExecuteTemplateIsBounded(t *testing.T) {
 	}
 }
 
+func TestGetTemplatePushDataIncludesRuntimeTemplateData(t *testing.T) {
+	webhook := &Webhook{
+		RuntimeTemplateData: map[string]map[string]string{
+			"serviceAccount": {
+				"token": "header.payload/signature",
+			},
+		},
+	}
+
+	raw, err := webhook.GetTemplatePushData(context.Background(), nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw["serviceAccount"]["token"] != "header.payload/signature" {
+		t.Fatalf("raw token = %q", raw["serviceAccount"]["token"])
+	}
+
+	escaped, err := webhook.GetTemplatePushData(context.Background(), nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if escaped["serviceAccount"]["token"] != "header.payload%2Fsignature" {
+		t.Fatalf("escaped token = %q", escaped["serviceAccount"]["token"])
+	}
+}
+
 func restoreResponseBodySize(t *testing.T) {
 	t.Helper()
 	original := maxResponseBodySize.Load()

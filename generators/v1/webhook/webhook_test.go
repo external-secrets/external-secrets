@@ -225,7 +225,7 @@ func TestWebhookServiceAccountToken(t *testing.T) {
 			return token, nil
 		},
 	}
-	kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, webhookLabelValue)).Build()
+	kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, "webhook")).Build()
 	result, _, err := generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, kube, namespace)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestWebhookServiceAccountTokenError(t *testing.T) {
 			return "", errors.New("token request failed")
 		},
 	}
-	kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, webhookLabelValue)).Build()
+	kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, "webhook")).Build()
 	_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, kube, namespace)
 	if err == nil || !strings.Contains(err.Error(), "failed to fetch service account token: token request failed") {
 		t.Fatalf("unexpected error: %v", err)
@@ -403,7 +403,7 @@ func TestWebhookGenerateConcurrentCalls(t *testing.T) {
 	}
 	serviceAccounts := make([]client.Object, calls)
 	for i := range calls {
-		serviceAccounts[i] = webhookServiceAccount(fmt.Sprintf("workload-%d", i), namespace, webhookLabelValue)
+		serviceAccounts[i] = webhookServiceAccount(fmt.Sprintf("workload-%d", i), namespace, "webhook")
 	}
 	kube := clientfake.NewClientBuilder().WithObjects(serviceAccounts...).Build()
 
@@ -441,7 +441,7 @@ func TestWebhookGenerateConcurrentCalls(t *testing.T) {
 func webhookServiceAccount(name, namespace, labelValue string) *corev1.ServiceAccount {
 	labels := map[string]string{}
 	if labelValue != "" {
-		labels[webhookLabelKey] = labelValue
+		labels["external-secrets.io/type"] = labelValue
 	}
 	return &corev1.ServiceAccount{
 		Name:      name,

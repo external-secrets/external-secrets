@@ -14,7 +14,7 @@ Webhook calls are expected to produce valid JSON objects. All keys within that J
 ## Service Account Tokens
 
 {% raw %}
-Service account token fetching is disabled by default. Start the controller with `--unsafe-allow-webhook-service-account-token-fetching` to enable it. Helm installations can set `extraArgs.unsafe-allow-webhook-service-account-token-fetching` to `true`. Be aware that with this option, anyone that can create a Webhook can call external APIs using service accounts created in that namespace.
+Service account token fetching is disabled by default. Start the controller with `--unsafe-allow-webhook-service-account-token-fetching` to enable it for Webhook generators and webhook SecretStores. Helm installations can set `extraArgs.unsafe-allow-webhook-service-account-token-fetching` to `true`. With this option, anyone that can create a Webhook can call external APIs using `external-secrets.io/type: webhook` labeled service accounts in that namespace.
 
 Set `serviceAccountRef` to request a short-lived Kubernetes service account token. The token is available to URL, header, and body templates as `{{ .serviceAccount.token }}`.
 The referenced ServiceAccount must have the label `external-secrets.io/type: webhook`.

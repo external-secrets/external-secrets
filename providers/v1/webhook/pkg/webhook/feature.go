@@ -78,7 +78,7 @@ func newWebhookFeature(errorHandling pflag.ErrorHandling) feature.Feature {
 		&configuredServiceAccountTokenFetching,
 		webhookServiceAccountTokenFlagName,
 		false,
-		"Allow Webhook generators to fetch service account tokens and send them to external endpoints.",
+		"Allow Webhook generators and SecretStores to fetch service account tokens and send them to external endpoints.",
 	)
 
 	return feature.Feature{

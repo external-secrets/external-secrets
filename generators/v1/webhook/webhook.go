@@ -22,81 +22,51 @@ import (
 	"encoding/json"
 	"fmt"
 
-	corev1 "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
-	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/webhook/pkg/webhook"
-	"github.com/external-secrets/external-secrets/runtime/esutils"
-)
-
-type serviceAccountTokenFetcher func(context.Context, esmeta.ServiceAccountSelector, string) (string, error)
-
-const (
-	webhookLabelKey   = "external-secrets.io/type"
-	webhookLabelValue = "webhook"
 )
 
 // Webhook represents a generator that calls external webhooks to generate secrets.
 // A single instance serves every Generate call, so it must not hold per-call state;
 // the func fields below are construction-time hooks, never written during a call.
 type Webhook struct {
-	fetchServiceAccountToken             serviceAccountTokenFetcher
+	fetchServiceAccountToken             webhook.ServiceAccountTokenFetcher
 	serviceAccountTokenFetchingIsEnabled func() bool
 }
 
 // Generate creates secrets by making webhook calls to external services.
 func (w *Webhook) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kclient client.Client, ns string) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	resource, provider, err := parseSpec(jsonSpec.Raw)
+	spec, err := parseSpec(jsonSpec.Raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse provider spec: %w", err)
 	}
 	wh := webhook.Webhook{
-		Kube:          kclient,
-		Namespace:     ns,
-		EnforceLabels: true,
-		ClusterScoped: false,
+		Kube:                                 kclient,
+		Namespace:                            ns,
+		EnforceLabels:                        true,
+		ClusterScoped:                        false,
+		FetchServiceAccountTokenFn:           w.fetchServiceAccountToken,
+		ServiceAccountTokenFetchingEnabledFn: w.serviceAccountTokenFetchingIsEnabled,
 	}
-	wh.HTTP, err = wh.GetHTTPClient(ctx, provider)
+	wh.HTTP, err = wh.GetHTTPClient(ctx, spec)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to prepare provider http client: %w", err)
 	}
-	if resource.Spec.ServiceAccountRef != nil {
-		isEnabled := w.serviceAccountTokenFetchingIsEnabled
-		if isEnabled == nil {
-			isEnabled = webhook.IsServiceAccountTokenFetchingEnabled
-		}
-		if !isEnabled() {
-			return nil, nil, fmt.Errorf("serviceAccountRef requires --unsafe-allow-webhook-service-account-token-fetching")
-		}
-		ref := *resource.Spec.ServiceAccountRef
+	if spec.ServiceAccountRef != nil {
+		ref := *spec.ServiceAccountRef
 		if ref.Namespace != nil && *ref.Namespace != ns {
 			return nil, nil, fmt.Errorf("serviceAccountRef.namespace %q must match the namespace %q of the referencing object", *ref.Namespace, ns)
 		}
-		serviceAccount := &corev1.ServiceAccount{}
-		if err := kclient.Get(ctx, client.ObjectKey{Name: ref.Name, Namespace: ns}, serviceAccount); err != nil {
-			return nil, nil, fmt.Errorf("failed to get service account %q: %w", client.ObjectKey{Name: ref.Name, Namespace: ns}, err)
-		}
-		if serviceAccount.Labels[webhookLabelKey] != webhookLabelValue {
-			return nil, nil, fmt.Errorf("service account %q must have label %q", client.ObjectKey{Name: ref.Name, Namespace: ns}, webhookLabelKey+"="+webhookLabelValue)
-		}
-		fetchToken := w.fetchServiceAccountToken
-		if fetchToken == nil {
-			fetchToken = esutils.FetchServiceAccountToken
-		}
-		token, err := fetchToken(ctx, ref, ns)
+		token, err := wh.FetchServiceAccountToken(ctx, ref, ns)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to fetch service account token: %w", err)
+			return nil, nil, err
 		}
-		wh.RuntimeTemplateData = map[string]map[string]string{
-			"serviceAccount": {
-				"token": token,
-			},
-		}
+		wh.SetServiceAccountToken(token)
 	}
-	data, err := wh.GetSecretMap(ctx, provider, nil)
+	data, err := wh.GetSecretMap(ctx, spec, nil)
 	return data, nil, err
 }
 
@@ -105,19 +75,19 @@ func (w *Webhook) Cleanup(_ context.Context, _ *apiextensions.JSON, _ genv1alpha
 	return nil
 }
 
-func parseSpec(data []byte) (*genv1alpha1.Webhook, *webhook.Spec, error) {
+func parseSpec(data []byte) (*webhook.Spec, error) {
 	var spec genv1alpha1.Webhook
 	err := json.Unmarshal(data, &spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	out := webhook.Spec{}
 	d, err := json.Marshal(spec.Spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	err = json.Unmarshal(d, &out)
-	return &spec, &out, err
+	return &out, err
 }
 
 // NewGenerator creates a new Generator instance.
