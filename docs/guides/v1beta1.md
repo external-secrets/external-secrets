@@ -1,7 +1,7 @@
 # Upgrading CRD versions
 
 !!! warning "Historical guide"
-    The `external-secrets.io/v1beta1` version of ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore is no longer served. Update manifests and clients to `external-secrets.io/v1` before upgrading. The CRDs retain v1beta1 as an unserved version for compatibility with existing `status.storedVersions` entries; the operator no longer includes v1beta1 API code. The Helm chart no longer offers an override to re-enable v1beta1 serving.
+    The `external-secrets.io/v1beta1` version of ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore is removed in release 3.0. Read the [migration guide for 3.0 release](migration-3.0.md) before upgrading.
 
 From version v0.5.0, `v1alpha1` version is deprecated, and `v1beta1` is in place. This guide will cover the main differences between the two versions, and a procedure on how to safely upgrade it.
 

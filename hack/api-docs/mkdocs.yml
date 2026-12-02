@@ -115,6 +115,7 @@ nav:
           - Multi Tenancy: guides/multi-tenancy.md
           - Security Best Practices: guides/security-best-practices.md
           - Threat Model: guides/threat-model.md
+          - Upgrade to 3.0: guides/migration-3.0.md
           - Upgrading to v1beta1: guides/v1beta1.md
           - Using Latest Image: guides/using-latest-image.md
           - Disable Cluster Features: guides/disable-cluster-features.md
