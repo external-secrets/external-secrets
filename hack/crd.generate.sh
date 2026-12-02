@@ -16,6 +16,12 @@ cd "${SCRIPT_DIR}"/../
   paths="./apis/..." \
   output:crd:artifacts:config="${CRD_DIR}/bases"
 
+# Keep v1beta1 unserved in CRDs while clusters may still list it in status.storedVersions.
+# Its frozen schema lives here instead of requiring the v1beta1 Go API package.
+for kind in clusterexternalsecrets clustersecretstores externalsecrets secretstores; do
+  cat "config/crds/legacy/external-secrets.io_${kind}_v1beta1.yaml" >> "${CRD_DIR}/bases/external-secrets.io_${kind}.yaml"
+done
+
 ## Update resources list from kustomization.yaml
 ls "${CRD_DIR}"/bases | grep -v "kustomization.yaml" | jq -R -s -c 'split("\n")[:-1]' | yq -p=json - > kustomize-files.yaml
 yq -i '.resources = (load("kustomize-files.yaml"))' "${CRD_DIR}"/bases/kustomization.yaml

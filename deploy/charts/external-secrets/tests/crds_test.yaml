@@ -5,6 +5,17 @@ tests:
   - it: should match snapshot of default values
     asserts:
       - matchSnapshot: {}
+  - it: should retain v1beta1 but never serve it, even with the removed override
+    set:
+      crds.unsafeServeV1Beta1: true
+    asserts:
+      - equal:
+          path: spec.versions[1].name
+          value: v1beta1
+      - equal:
+          path: spec.versions[1].served
+          value: false
+
   - it: should disable conversion webhook
     set:
       crds.conversion.enabled: false
