@@ -106,12 +106,32 @@ references resolve, and the backend accepts them. It answers `VALID` or
 middleware that keeps its configuration outside Kubernetes has no CRD layer,
 so `Validate` and its own store are its only checks.
 
+**`Validate` checks one configuration completely, whenever it can.** The
+core expects nothing less. A provider configuration is always namespaced, and
+when its credential references resolve to the same identity whoever calls, it
+is fully deterministic: validating it once tells the core what every call
+through it will find. That covers every configuration behind a `SecretStore`
+or a namespaced generator, and every configuration behind a
+`ClusterSecretStore` whose credential references carry their namespace.
+
+Referent authentication is the one exception, and it is kept exactly as v1
+has it, so that every v1 referent manifest migrates by moving its
+`spec.provider` block into its own CR: one configuration shared through a
+`ClusterSecretStore` (or a `ClusterGenerator`), whose credential references
+without a namespace resolve in each caller's namespace. Without a caller
+there is nothing to resolve them in, so the provider middleware checks
+everything else and answers `UNKNOWN`. The core reports `Ready=True` with
+reason `DeferredValidation` and applies no flood gate; each caller's
+credentials are checked when that caller uses the store, and failures surface
+on that caller's `ExternalSecret` or `PushSecret`.
+
 **Users see `Validate` where they see it today.** The store controller calls
 `Validate` on every reconcile and on `refreshInterval`, as it calls
 `client.Validate()` today, and writes the answer into the `SecretStore` or
 `ClusterSecretStore` status: `Ready=True` with reason `Valid`, `Ready=True`
-with `ValidationUnknown` for a referent `ClusterSecretStore`, or `Ready=False`
-with `ProviderValidationFailed` and the provider middleware's message.
+with `DeferredValidation` for a referent `ClusterSecretStore` (v1 calls it
+`ValidationUnknown`), or `Ready=False` with `ProviderValidationFailed` and the
+provider middleware's message.
 Warnings become events on the store. Nothing about this surface changes when
 a provider moves out of process; only the code that answers moves. Generators
 with `providerConfig` get the same surface on their own status, which
@@ -392,9 +412,9 @@ removed.
 - **V7. Fail closed on references, fail open on provider validation.** A store
   whose runtime config is missing or not `Ready` is `Ready=False`. A
   `ClusterSecretStore` whose configuration has credential references without a
-  namespace cannot be validated without a caller, so it reports
-  `ValidationUnknown` and stays usable. That is today's behaviour for referent
-  authentication.
+  namespace cannot have them checked without a caller, so it reports
+  `DeferredValidation` and stays usable. That is today's behaviour for referent
+  authentication, under a clearer name.
 - **V8. Deterministic defaults, in code the user can read.** Static defaults
   are CRD `default` markers. Defaults that depend on the enclosing object's
   kind (`runtimeRef.kind`) are applied by the controller when it resolves the

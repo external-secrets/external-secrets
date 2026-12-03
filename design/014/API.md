@@ -280,8 +280,12 @@ status:
   #                             client certificate or ServiceAccount token not accepted
   #   ProviderValidationFailed  Validate RPC returned FAILED_PRECONDITION / PERMISSION_DENIED;
   #                             message carries the provider middleware's text
-  #   ValidationUnknown         ClusterSecretStore whose provider CR has credential references
-  #                             without a namespace (referent): nothing to validate without a caller
+  #   DeferredValidation        Ready=True. A ClusterSecretStore whose provider CR has
+  #                             credential references without a namespace (referent): what they
+  #                             resolve to depends on the caller, so the provider middleware
+  #                             answers UNKNOWN and the core defers. No flood gating; each
+  #                             caller's credentials are checked when that caller uses the store.
+  #                             v1 calls this ValidationUnknown
   capabilities: ReadWrite            # projected from the provider middleware's capability strings
   conditions:
   - type: Ready
@@ -791,7 +795,7 @@ This is v1's referent-authentication rule moved one object down: one `ClusterSec
 
 ### Status on the store
 
-Unchanged fields, new reasons on the `Ready` condition for out-of-process stores: `ProviderRuntimeDisabled` (flag off), `RuntimeNotFound`, `RuntimeNotReady`, `ProviderConfigNotServed`, `ProviderUnreachable`, `ProviderAuthenticationFailed` (the provider middleware rejected the core's identity), `ProviderValidationFailed`, `ValidationUnknown` (a `ClusterSecretStore` whose provider CR has credential references without a namespace cannot be validated without a caller; this is today's behaviour for referent authentication and keeps the store usable). `status.capabilities` is projected from the provider middleware's capability strings.
+Unchanged fields, new reasons on the `Ready` condition for out-of-process stores: `ProviderRuntimeDisabled` (flag off), `RuntimeNotFound`, `RuntimeNotReady`, `ProviderConfigNotServed`, `ProviderUnreachable`, `ProviderAuthenticationFailed` (the provider middleware rejected the core's identity), `ProviderValidationFailed`, `DeferredValidation` (`Ready=True`: a `ClusterSecretStore` whose provider CR has credential references without a namespace cannot have those checked without a caller, so validation is deferred to each caller's use and the store stays usable, with no flood gating; v1 reports the same situation as `ValidationUnknown`). `status.capabilities` is projected from the provider middleware's capability strings.
 
 
 ### Out-of-process generators (`generators.external-secrets.io/v1alpha1`) *(new)*
@@ -848,7 +852,7 @@ status:
   # controller. With providerConfig, from Validate. Ready reasons are
   # the store reasons (see "Status on the store"): ProviderRuntimeDisabled,
   # RuntimeNotFound, RuntimeNotReady, ProviderConfigNotServed, ProviderUnreachable,
-  # ProviderAuthenticationFailed, ProviderValidationFailed, and ValidationUnknown for a
+  # ProviderAuthenticationFailed, ProviderValidationFailed, and DeferredValidation for a
   # ClusterGenerator, whose credentials resolve in the caller's namespace.
   # With inline fields: no Ready condition (nothing is validated, as today), and
   # Deprecated=True once a provider middleware serves this kind (see "Deprecating inline generators").
@@ -1121,7 +1125,7 @@ spec:
       key: /team-b/prod/db
 ```
 
-On the wire for team-b: `provider_config = {SecretsManager, aws-shared, external-secrets-system}`, `context.caller_namespace = team-b`, `context.credential_namespace = team-b`, `allow_explicit_credential_namespace = true`. The provider middleware loads the one CR and mints a token for `team-b/app-secrets`. Three hundred namespaces, one CR, one store. The store reports `Ready=True` with reason `ValidationUnknown`, as a referent `ClusterSecretStore` does today. Provider RBAC: `serviceaccounts/token` across the served namespaces (the chart's opt-in `ClusterRole`).
+On the wire for team-b: `provider_config = {SecretsManager, aws-shared, external-secrets-system}`, `context.caller_namespace = team-b`, `context.credential_namespace = team-b`, `allow_explicit_credential_namespace = true`. The provider middleware loads the one CR and mints a token for `team-b/app-secrets`. Three hundred namespaces, one CR, one store. The store reports `Ready=True` with reason `DeferredValidation`, where a referent `ClusterSecretStore` reports `ValidationUnknown` today. The v1 manifest of the same store migrates by moving its `spec.provider.aws` block into this CR, unchanged. Provider RBAC: `serviceaccounts/token` across the served namespaces (the chart's opt-in `ClusterRole`).
 
 **A non-referent `ClusterSecretStore`: one identity for every caller.**
 

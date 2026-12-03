@@ -99,11 +99,20 @@ Every operation is unary: one request, then one response or one error.
   - the backend accepts them, as far as that can be checked without reading
     a secret or generating anything.
 
-  The answer is `VALID`, or `UNKNOWN` when there is no caller whose namespace
-  the credentials could resolve in. That happens for a `ClusterSecretStore`
-  with referent authentication, which v1 also cannot validate, and for a
-  `ClusterGenerator`, whose credentials resolve in the caller's namespace. A
-  failure is an error code, never a result value: a missing or invalid
+  The core expects `Validate` to check one configuration *completely*, and it
+  can whenever the configuration's credentials do not depend on who calls:
+  every configuration behind a `SecretStore` or a namespaced generator, and
+  every configuration behind a `ClusterSecretStore` whose credential
+  references carry their namespace. The answer is then `VALID` or an error.
+  The one exception is referent authentication, kept exactly as v1 has it so
+  that every v1 manifest migrates by moving its `spec.provider` block into its
+  own CR: a configuration shared through a `ClusterSecretStore` or a
+  `ClusterGenerator`, whose references without a namespace resolve in each
+  caller's namespace. Without a caller there is nothing to resolve them in, so
+  the provider middleware checks everything else and answers `UNKNOWN`, and
+  the core reports `Ready=True` with reason `DeferredValidation`: no flood
+  gate, and each caller's credentials are checked when that caller uses the
+  store. A failure is an error code, never a result value: a missing or invalid
   configuration, or a missing referenced Secret or ServiceAccount, is
   `FailedPrecondition`; a credential or permission the backend or the
   Kubernetes API refuses is `PermissionDenied` (see "Errors"). Both leave the

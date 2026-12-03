@@ -386,8 +386,8 @@ What must change before any of it merges:
   `--experimental-enable-provider-runtime`. The core does not install, upgrade
   or scale provider workloads; their charts do.
 - **SecretStore features.** Readiness from the `Validate` RPC into
-  `status.conditions`, including `ValidationUnknown` for referent cluster
-  stores; capability projection and gating; flood gate; `refreshInterval`,
+  `status.conditions`, including `DeferredValidation` (v1's `ValidationUnknown`)
+  for referent cluster stores; capability projection and gating; flood gate; `refreshInterval`,
   `retrySettings` and the `controller` class; PushSecret finalizers;
   `ClusterSecretStore` conditions; metrics and events; every status write on
   ESO objects. `ExternalSecret`, `PushSecret`, `ClusterExternalSecret` and
