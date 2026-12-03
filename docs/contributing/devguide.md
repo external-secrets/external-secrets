@@ -107,6 +107,9 @@ See the Makefile for more details.
 The current supported `UPDATECLI_KIND` values are `gomodules`, `golang`,
 `github-actions`, `docker`, `tools`, `helm`, `python`, and `terraform`.
 
+The Python pipeline copies regenerated requirements back only after both
+`pip-compile` commands succeed. Temporary files are cleaned up on success or failure.
+
 ### Doing diff for a specific subsystem:
 
 `UPDATECLI_ACTION=diff` works with either form, for example:
@@ -121,10 +124,11 @@ The container pipeline keeps its image inventory and upstream tag policies in
 `.updatecli.d/docker.yaml`. Go container images are the exception: they are
 bumped by `.updatecli.d/golang.yaml` (`make update-deps-golang`), from the same
 Go release as the toolchain. Other direct image references keep their existing
-repositories and write digest-only pins (`image@sha256:...`), resolved from the
-newest release of the major line they already use (Alpine `3.x`, UBI `9.x`);
-distroless follows `static-debian13:latest`. Alpine 3, UBI 9 and distroless
-Debian 13 therefore stay on those distro lines.
+repositories and write digest-only pins (`image@sha256:...`). Alpine and UBI
+digests resolve from the newest full release tags within `3.x` and `9.x`,
+respectively, not `latest`. Distroless resolves from
+`gcr.io/distroless/static-debian13:latest` (Debian 13). These updates stay on
+the same distro lines.
 
 We do this for two reasons:
 
