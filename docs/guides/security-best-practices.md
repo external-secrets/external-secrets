@@ -125,6 +125,11 @@ To ensure a secure RBAC configuration, consider the following checklist:
 
 By carefully managing RBAC permissions and scoping the External Secrets Operator appropriately, you can enhance the security of your Kubernetes cluster.
 
+## Remove other access to your Secrets
+
+If you use External-Secrets operator to sync your secrets, your workloads might not need to write/delete secrets anymore! Think about restricting that right to other service accounts. Especially since someone with ES access can write/delete the Secrets.
+For deletion, remember that granting an access to the metadata of the Secrets is the equivalent of granting the deletion of the secrets (setting an ownerReference to delete).
+
 ### Scoping ServiceAccount Token Creation
 
 By default, the ESO controller Role/ClusterRole includes a blanket `serviceaccounts/token: create` permission. This permission is necessary for authentication methods that rely on `serviceAccountRef` — such as Vault Kubernetes auth or Conjur JWT auth — where ESO creates a short-lived token for the referenced ServiceAccount and uses it to authenticate with the external secret provider.
