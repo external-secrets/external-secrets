@@ -89,6 +89,9 @@ message ObjectReference {
   string name        = 4;
   string uid         = 5;
   int64  generation  = 6;
+  map<string, string> labels      = 7;
+  // Only keys starting with "provider.external-secrets.io/" (PROTOCOL.md P8).
+  map<string, string> annotations = 8;
 }
 
 message RequestContext {
@@ -96,9 +99,7 @@ message RequestContext {
   ObjectReference source                   = 2;
   string caller_namespace                  = 3;
   string controller_class                  = 4;
-  map<string, string> request_labels       = 5;
-  // Only keys starting with "provider.external-secrets.io/" (PROTOCOL.md P8).
-  map<string, string> request_annotations  = 6;
+  reserved 5, 6; // were request_labels, request_annotations; now on request and source
   map<string, string> attributes           = 7;
   string credential_namespace              = 8;
   bool   allow_explicit_credential_namespace = 9;
@@ -142,9 +143,7 @@ message ValidateResponse {
   ValidationResult result  = 1;
   repeated string warnings = 2;
   Resolved resolved        = 3;
-  // Set only for a configuration that advertises Generate.
-  repeated string outputs  = 4;
-  bool stateful            = 5;
+  reserved 4, 5; // were outputs, stateful; replaced by the Cleanup capability
 }
 // UNSPECIFIED is never a valid answer: the core treats it as INTERNAL, so a
 // provider that forgets to set the field does not report a store as valid.
@@ -226,10 +225,18 @@ message PushSecretRequest {
   ProviderConfigReference provider_config         = 1;
   RequestContext context                 = 2;
   PushSecretData data                    = 3;
-  map<string, bytes>  secret_data        = 4;
-  string secret_type                     = 5;
-  map<string, string> secret_labels      = 6;
-  map<string, string> secret_annotations = 7;
+  reserved 4 to 7; // were the loose secret_* fields; now one Secret
+  Secret secret                          = 8;
+}
+// The subset of a corev1.Secret that PushSecret needs. Labels and annotations
+// are verbatim data to push; the P8 annotation filter does not apply.
+message Secret {
+  string name                     = 1;
+  string namespace                = 2;
+  map<string, string> labels      = 3;
+  map<string, string> annotations = 4;
+  string type                     = 5;
+  map<string, bytes> data         = 6;
 }
 message PushSecretResponse {
   Resolved resolved = 1;
@@ -263,7 +270,7 @@ message GenerateRequest {
   ProviderConfigReference provider_config = 1;
   RequestContext context         = 2;
   // uid of the GeneratorState the core wrote before the call; the same on every
-  // retry. Always set.
+  // retry. Set only when the configuration advertises Cleanup.
   string operation_id            = 3;
 }
 message GenerateResponse {
@@ -405,13 +412,14 @@ provider_config { gvk_ref { api_version: "provider.external-secrets.io/v1alpha1"
                          namespace: "external-secrets-system" name: "aws-shared" } }
 context {
   request { api_version: "external-secrets.io/v1" kind: "ExternalSecret" namespace: "team-b"
-            name: "app-config" uid: "6f1c2d3e-0000-4000-8000-00000000000b" generation: 4 }
+            name: "app-config" uid: "6f1c2d3e-0000-4000-8000-00000000000b" generation: 4
+            labels { key: "app" value: "billing" }
+            labels { key: "team" value: "payments" }
+            annotations { key: "provider.external-secrets.io/purpose" value: "db" } }
   source  { api_version: "external-secrets.io/v1" kind: "ClusterSecretStore"
-            name: "aws-shared" uid: "9a8b7c6d-0000-4000-8000-0000000000aa" generation: 2 }
+            name: "aws-shared" uid: "9a8b7c6d-0000-4000-8000-0000000000aa" generation: 2
+            labels { key: "platform" value: "shared" } }
   caller_namespace: "team-b"
-  request_labels { key: "app" value: "billing" }
-  request_labels { key: "team" value: "payments" }
-  request_annotations { key: "provider.external-secrets.io/purpose" value: "db" }
   credential_namespace: "team-b"
   allow_explicit_credential_namespace: true
 }

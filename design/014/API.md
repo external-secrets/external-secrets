@@ -856,13 +856,6 @@ status:
   - type: Ready
     status: "True"
     reason: Valid
-  # outputs: the keys Generate returns for this configuration. Empty when they
-  #   depend on the backend.
-  outputs: [username, password]
-  # stateful: true when Generate returns state that Cleanup must revoke.
-  #   Informational: the core writes a GeneratorState before every Generate
-  #   regardless, because the configuration can change between validations.
-  stateful: true
 ```
 
 `ClusterGenerator` gets them, but does not get fully-featured cluster-scoped approach (e.g. no namespace restriction). The idea is to not implement every single feature from a ClusterSecretStore into the existing ClusterGenerator, and instead just provide a way for users to migrate away without changing the `ExternalSecret/PushSecret` manifests.
@@ -971,11 +964,14 @@ What the core does:
 - **`GeneratorState`.** `spec.resource` records the generator as it was at
   `Generate` time, and `spec.state` records the provider's opaque state.
   `Cleanup` is sent to the runtime and configuration recorded there. The core
-  writes the `GeneratorState` before every out-of-process `Generate` and uses
+  writes the `GeneratorState` before every out-of-process `Generate` on a
+  configuration that advertises `Cleanup`, and uses
   its uid as the operation id, so a lost response can be retried or cleaned up
   without minting twice ([PROTOCOL.md](./PROTOCOL.md) "Generating and cleaning
-  up"). The one schema change is that `GeneratorState.spec.state` becomes
-  optional.
+  up"). `GeneratorState` is the storage layer for that operation id. A
+  configuration without `Cleanup` gets no `GeneratorState` at all: nothing is
+  revoked, so there is nothing to store. The one schema change is that
+  `GeneratorState.spec.state` becomes optional.
 - **Behind the same flag**, `--experimental-enable-provider-runtime`. With the
   flag off, a generator that sets `providerConfig` is admitted but fails every
   call with `ProviderRuntimeDisabled`, and reports it in its status.

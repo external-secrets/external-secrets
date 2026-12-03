@@ -111,11 +111,6 @@ Every operation is unary: one request, then one response or one error.
   turns into events on the object. This is also an extension point for any
   other validation conditions - e.g. authN/authZ denied between ESO and the
   Provider, etc.
-
-  For a configuration that supports `Generate`, the answer also says what it
-  produces: the keys `Generate` returns (`outputs`, empty when they depend on
-  the backend) and whether its values need `Cleanup` (`stateful`). The
-  generator controller writes both into the generator's status.
 - **`Capabilities`** lists the operations one configuration supports. It is
   the only source of capabilities: a runtime may serve a read-only kind next
   to a read-write one, and a generate-only kind next to both, and credentials
@@ -148,8 +143,12 @@ Every operation is unary: one request, then one response or one error.
   The `GeneratorState` controller calls it when the values are rotated or the
   owner is deleted. Cleaning up something that is already gone succeeds.
 
-A configuration that advertises `Generate` must also serve `Cleanup`; there is
-no separate capability for it.
+`Cleanup` is a capability of its own. A configuration whose values need
+revoking (a Vault lease, a cloud access key) advertises `Generate` and
+`Cleanup`. One whose values need nothing (a password, a UUID) advertises only
+`Generate`, and then the core does not bother with state at all: it writes no
+`GeneratorState`, sends no `operationId`, ignores any `State` in the response,
+and never calls `Cleanup`.
 
 **What may go in `State`.** The core stores `State` verbatim in
 `GeneratorState.spec.state`, which is not a Secret: anyone who can read
@@ -171,8 +170,9 @@ metadata:
   with a key only the provider holds, and puts the reference or the ciphertext
   in `State`.
 
-The conformance suite checks that no generated value appears in `State`. A runtime that returns an empty state is never
-asked to clean up (a password generator, for example).
+The conformance suite checks that no generated value appears in `State`. A
+configuration that advertises `Cleanup` but returns an empty state for one
+generation is not asked to clean that one up.
 
 ### Properties of each operation
 
@@ -189,7 +189,7 @@ asked to clean up (a password generator, for example).
 | `DeleteSecret` | SecretStore | yes | no | `DeleteSecret` | if advertised |
 | `SecretExists` | SecretStore | yes | yes | `SecretExists` | if advertised |
 | `Generate` | SecretStore | yes | no | `Generate` | if advertised |
-| `Cleanup` | SecretStore | yes | yes | (`Generate`) | if `Generate` is advertised |
+| `Cleanup` | SecretStore | yes | yes | `Cleanup` | if advertised (only together with `Generate`) |
 
 The core calls an operation only when the configuration's kind is in the
 runtime config's `status.serves` and its `Capabilities` advertise the
@@ -432,8 +432,8 @@ the same kind of object the `ExternalSecret` referenced before the migration,
 but its spec now holds only a `runtimeRef` and a `providerConfig`, so the
 `ExternalSecret` did not change. Vault returns a lease with the credentials,
 and the lease is what `Cleanup` revokes. The generator controller has already
-called `Validate` for `db-creds`, so the generator is `Ready=True` with
-`outputs: [username, password]` and `stateful: true`.
+called `Validate` for `db-creds`, so the generator is `Ready=True`, and the
+configuration advertises `Generate` and `Cleanup`.
 
 ```mermaid
 sequenceDiagram
@@ -449,7 +449,7 @@ sequenceDiagram
     EC->>EC: providerConfig set: out of process
     EC->>K: get the runtime config it points at
     EC->>EC: generator Ready? from the runtime config's status:<br/>Ready? config kind in serves? Generate advertised?
-    EC->>K: create GeneratorState (resource, no state yet)<br/>its uid is the operation id
+    EC->>K: Cleanup advertised: create GeneratorState<br/>(resource, no state yet); its uid is the operation id
     Note over EC,P: over the runtime config's authenticated connection (see Authentication)
     EC->>P: SecretStore.Generate(providerConfig, context, operationId)
     P->>P: caller authenticated as the ESO core?<br/>context consistent? authorize (optional)
@@ -481,10 +481,13 @@ even after that configuration is edited or deleted, as long as the referenced
 credentials still exist. That is v1's guarantee. If `Cleanup` fails, the `GeneratorState` stays and the controller
 retries, as it does in v1.
 
-**Lost responses.** For every `Generate`, the core writes the
-`GeneratorState` *before* the call, and sends the object's
-`metadata.uid` as `operationId`. The id is durable: it survives a lost
-response, a timeout and a core restart.
+**Lost responses.** `GeneratorState` is the storage layer for the
+`operationId`. For every `Generate` on a configuration that advertises
+`Cleanup`, the core writes the `GeneratorState` *before* the call, and sends
+the object's `metadata.uid` as `operationId`. The id is durable: it survives a
+lost response, a timeout and a core restart. Without `Cleanup` there is
+nothing to revoke, so a lost response only means a retry, and none of this
+applies.
 
 - A `Generate` that fails, for example with `Unavailable` or
   `DeadlineExceeded`, leaves the `GeneratorState` without state. The next
@@ -502,10 +505,8 @@ response, a timeout and a core restart.
   `ExternalSecret` reconcile being serialized per object and the garbage
   collection grace period (`--generator-gc-grace-period`), this keeps a late
   `Generate` from creating a lease after its own cleanup.
-- When `Generate` returns an empty `State`, there is nothing to revoke, and the
-  core deletes the `GeneratorState` it wrote. The core does not skip the write
-  for a generator whose `status.stateful` is false, because the configuration
-  can change between two validations; `stateful` is informational.
+- When `Generate` returns an empty `State`, there is nothing to revoke for
+  that generation, and the core deletes the `GeneratorState` it wrote.
 
 ## Data model
 
@@ -553,6 +554,13 @@ type ObjectReference struct {
 	Name       string // required.
 	Uid        string // required.
 	Generation int64
+
+	// Labels holds all labels of the object.
+	Labels map[string]string
+
+	// Annotations holds only the annotations whose key starts with
+	// "provider.external-secrets.io/", with keys unchanged (P8).
+	Annotations map[string]string
 }
 ```
 
@@ -568,8 +576,8 @@ type RequestContext struct {
 	// or a PushSecret. A ClusterExternalSecret appears as the ExternalSecret it
 	// created. Nil for Validate and Capabilities, which have no caller. For
 	// Cleanup, it is the owner recorded in the GeneratorState, which may no longer
-	// exist. Only that reference is recorded, so on Cleanup RequestLabels and
-	// RequestAnnotations are empty: a provider must not authorize Cleanup on them.
+	// exist. Only that reference is recorded, so on Cleanup Request.Labels and
+	// Request.Annotations are empty: a provider must not authorize Cleanup on them.
 	Request *ObjectReference
 
 	// Source is the object the request resolved through: a SecretStore, a
@@ -585,13 +593,6 @@ type RequestContext struct {
 
 	// ControllerClass is the store's spec.controller. Empty for generators.
 	ControllerClass string
-
-	// RequestLabels holds all labels of Request.
-	RequestLabels map[string]string
-
-	// RequestAnnotations holds only the annotations of Request whose key starts
-	// with "provider.external-secrets.io/", with keys unchanged (P8).
-	RequestAnnotations map[string]string
 
 	// Attributes is reserved for future authorization inputs. Empty in
 	// milestone 1.
@@ -696,11 +697,6 @@ type ValidateRequest struct {
 type ValidateResponse struct {
 	Result   ValidationResult // VALID or UNKNOWN
 	Warnings []string         // turned into events on the store or generator
-
-	// Set only for a configuration that advertises Generate.
-	Outputs  []string // the keys Generate returns; empty when they depend on the backend
-	Stateful bool     // true when Generate returns state that Cleanup must revoke
-
 	Resolved *Resolved
 }
 
@@ -787,14 +783,22 @@ type PushSecretData struct {
 }
 
 type PushSecretRequest struct {
-	ProviderConfig       *ProviderConfigReference // required
-	Context           *RequestContext    // required
-	Data              *PushSecretData    // required
-	SecretData        map[string][]byte  // the rendered source Secret's data
-	SecretType        string
-	SecretLabels      map[string]string  // of the source Secret, verbatim
-	SecretAnnotations map[string]string  // of the source Secret, verbatim (not filtered:
-	                                     // this is data to push, not request metadata)
+	ProviderConfig *ProviderConfigReference // required
+	Context        *RequestContext          // required
+	Data           *PushSecretData          // required: which entry to push, and where
+	Secret         *Secret                  // required: the rendered source Secret
+}
+
+// Secret is the subset of a corev1.Secret that PushSecret needs, carried as one
+// object instead of loose fields. Labels and annotations are verbatim: they are
+// data to push, not request metadata, so the P8 annotation filter does not apply.
+type Secret struct {
+	Name        string
+	Namespace   string
+	Labels      map[string]string
+	Annotations map[string]string
+	Type        string            // e.g. Opaque, kubernetes.io/tls
+	Data        map[string][]byte
 }
 
 type PushSecretResponse struct {
@@ -838,20 +842,22 @@ type GenerateRequest struct {
 	Context     *RequestContext    // required; Source is the generator object
 
 	// OperationId identifies this generation across retries: the uid of the
-	// GeneratorState the core wrote before the call. Always set. A repeat with
-	// the same id must not leave a second live generation behind.
+	// GeneratorState the core wrote before the call. Set only when the
+	// configuration advertises Cleanup, and then the same on every retry. A
+	// repeat with the same id must not leave a second live generation behind.
 	OperationId string
 }
 
 type GenerateResponse struct {
 	Data map[string][]byte // the generated keys and values
 
-	// State is opaque to the core. The core stores it in the GeneratorState and
-	// sends it back unchanged on Cleanup. Empty means there is nothing to clean
-	// up; the core then deletes the GeneratorState it wrote for the call, and
-	// Cleanup is never called for it. It is stored in a Kubernetes object, so
-	// keep it small: an id, an expiry and the configuration fields Cleanup
-	// needs (obligation 7), never the generated secret or a credential.
+	// State is opaque to the core. When the configuration advertises Cleanup,
+	// the core stores it in the GeneratorState and sends it back unchanged on
+	// Cleanup; empty means there is nothing to clean up for this generation.
+	// Without Cleanup the core ignores it, so leave it empty. It is stored in a
+	// Kubernetes object, so keep it small: an id, an expiry and the
+	// configuration fields Cleanup needs (obligation 7), never the generated
+	// secret or a credential ("What may go in State").
 	State []byte
 
 	Resolved *Resolved
@@ -908,18 +914,20 @@ request:
       name: app-config
       uid: 6f1c2d3e-0000-4000-8000-00000000000b
       generation: 4
+      labels:
+        app: billing
+        team: payments
+      annotations:                                # kubectl.kubernetes.io/last-applied-configuration
+        provider.external-secrets.io/purpose: db  # and the rest were filtered out by the core
     source:
       apiVersion: external-secrets.io/v1
       kind: ClusterSecretStore
       name: aws-shared
       uid: 9a8b7c6d-0000-4000-8000-0000000000aa
       generation: 2
+      labels:
+        platform: shared
     callerNamespace: team-b
-    requestLabels:
-      app: billing
-      team: payments
-    requestAnnotations:                         # kubectl.kubernetes.io/last-applied-configuration
-      provider.external-secrets.io/purpose: db  # and the rest were filtered out by the core
     credentialNamespace: team-b                 # referent: the caller's namespace
     allowExplicitCredentialNamespace: true      # ClusterSecretStore
   remoteRef:
@@ -999,8 +1007,8 @@ expect on the wire and what to look up:
 | Which configuration | `ProviderConfigReference` (a reference, never the body) | the configuration object it names, from wherever the provider keeps it |
 | Who is asking | `RequestContext`: the requesting object, the store or generator it came through, the caller namespace, the credential namespace and whether an explicit one is allowed | nothing: the provider never reads `external-secrets.io` objects |
 | Backend credentials | nothing | whatever the configuration points at: a `Secret`, a ServiceAccount token, a workload identity, a database entry |
-| Operation input | the remote reference; for `PushSecret`, the rendered bytes and the push metadata | nothing: the provider never reads or writes the target or source Kubernetes `Secret` of a sync |
-| Per-call metadata | request id, deadline and, when reserved auth is used, a bearer token (P11); labels and the `provider.external-secrets.io/`-prefixed annotations of the requesting object (P8) | nothing |
+| Operation input | the remote reference; for `PushSecret`, the rendered source `Secret` (a subset: name, namespace, labels, annotations, type, data) and the push metadata | nothing: the provider never reads or writes the target or source Kubernetes `Secret` of a sync |
+| Per-call metadata | request id, deadline and, when reserved auth is used, a bearer token (P11); labels and the `provider.external-secrets.io/`-prefixed annotations of the requesting object and of the store or generator it came through (P8) | nothing |
 
 Two consequences, both deliberate:
 
@@ -1020,7 +1028,8 @@ Two consequences, both deliberate:
 
 Per-call data a user wants a provider to see travels as
 `provider.external-secrets.io/`-prefixed annotations on the requesting
-object. `RequestContext` is a message, so new fields are additive within a
+object, or on the store or generator for data that applies to every call
+through it. `RequestContext` is a message, so new fields are additive within a
 contract version (P5).
 
 ## Obligations
@@ -1045,12 +1054,17 @@ contract version (P5).
    matters: a `SecretStore` and a `ClusterSecretStore` can point at the same
    configuration with the same credential namespace, but only the cluster
    store may have built its client from credentials in another namespace.
-   Check the credential-namespace rule on a cache hit as well. Invalidate on change, and bound their lifetime so that a rotated
-   credential Secret or ServiceAccount token does not outlive its revocation.
+   Check the credential-namespace rule on a cache hit as well. Invalidate on
+   change, and bound their lifetime so that a rotated credential Secret or
+   ServiceAccount token does not outlive its revocation. The runtime library
+   `runtime/provider/cache` implements all of this, keyed on the contract's
+   fields; use it, and a contract change that affects the key is picked up by
+   updating the library rather than every provider middleware.
 5. Return `NotFound` for a missing remote secret, and for nothing else.
 6. Advertise capabilities honestly and answer `Unimplemented` for the rest.
-   Serve `Describe` and `Check` on every contract version you serve. Serve
-   `Cleanup` for every configuration that advertises `Generate`.
+   Serve `Describe` and `Check` on every contract version you serve.
+   Advertise `Cleanup` next to `Generate` whenever generated values need
+   revoking; without it the core keeps no state and never calls `Cleanup`.
 7. Make `Cleanup` idempotent, and make `State` a snapshot of everything it
    needs: the backend identifiers and the configuration fields, so that
    `Cleanup` still works after the configuration is edited or deleted.
@@ -1458,8 +1472,9 @@ Capabilities are a list of strings named after the operations a configuration
 supports. The core projects them onto the existing `ReadOnly` / `WriteOnly` /
 `ReadWrite` store status and gates calls on them. Unknown strings are ignored,
 so new ones can be added. Decided in #6620 and PR #6829 (README D12).
-`Generate` is a capability like the others; `Cleanup` comes with it and has
-no string of its own.
+`Generate` and `Cleanup` are capabilities like the others. `Cleanup` is only
+meaningful next to `Generate`, and its absence tells the core that generated
+values need no revoking, so it keeps no state for them.
 
 ### P5. Versioned as a whole, negotiated or pinned per runtime config
 
@@ -1529,9 +1544,9 @@ core would be convenient, but it would make the security of every provider
 depend on core policy, which is the wrong place for it.
 
 So that a provider can authorize without a second round trip, every request
-carries the origin of the call in `RequestContext`: the requesting object, the
-store or generator it resolved through, its labels, and its annotations under
-the `provider.external-secrets.io/` prefix. A provider that refuses returns
+carries the origin of the call in `RequestContext`: the requesting object and
+the store or generator it resolved through, each with its labels and its
+annotations under the `provider.external-secrets.io/` prefix. A provider that refuses returns
 `PermissionDenied`. By default, providers allow every request from the
 authenticated core.
 
@@ -1686,9 +1701,8 @@ one that keeps its inline fields runs in process as before.
 - **Out-of-process generators are validated and have a status.** In-process
   generators have no status, so a misconfigured one only surfaces on the
   `ExternalSecret` that uses it. A generator with `providerConfig` behaves
-  like a store instead: the generator controller calls `Validate`,
-  sets `Ready`, and records the configuration's outputs and whether it is
-  stateful, so a broken generator is visible before anything uses it.
+  like a store instead: the generator controller calls `Validate` and sets
+  `Ready`, so a broken generator is visible before anything uses it.
 
 Rejected: a new `Generator` / `ClusterGenerator` pair in
 `external-secrets.io/v1` holding only `runtimeRef` and `providerConfig`. It
@@ -1717,7 +1731,7 @@ follows:
 - Messages are named after what they are (`RemoteRef`, `Find`), not after Go
   types.
 - The PoC's separate generator service is folded into the SecretStore service
-  as `Generate` and `Cleanup`, gated by the `Generate` capability. The
+  as `Generate` and `Cleanup`, each gated by its own capability. The
   existing generator kinds give it a core code path through `runtimeRef` and
   `providerConfig`, `Validate` gives generators a status, and generator calls
   carry `RequestContext` like store calls.

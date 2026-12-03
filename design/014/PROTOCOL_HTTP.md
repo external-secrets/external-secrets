@@ -77,7 +77,7 @@ hand-written provider does not need the protobuf specification.
 | `string` | string | `"team-a"` |
 | `bool` | `true` / `false` | |
 | `int64` (`generation`, `providerGeneration`) | **string** of decimal digits; receivers must also accept a number | `"7"` |
-| `bytes` (`value`, `secretData` values, `metadata`) | **standard base64** with padding; receivers must also accept unpadded and URL-safe | `"czNjcjN0LXA0c3M="` |
+| `bytes` (`value`, `secret.data` values, `metadata`) | **standard base64** with padding; receivers must also accept unpadded and URL-safe | `"czNjcjN0LXA0c3M="` |
 | enum | value name as string; receivers must also accept the number | `"VALIDATION_RESULT_VALID"` |
 | `repeated T` | array | `["team-b"]` |
 | `map<string, T>` | object | `{"team": "payments"}` |
@@ -224,18 +224,19 @@ curl $CERTS \
       "namespace": "team-b",
       "name": "app-config",
       "uid": "6f1c2d3e-0000-4000-8000-00000000000b",
-      "generation": "4"
+      "generation": "4",
+      "labels": { "app": "billing", "team": "payments" },
+      "annotations": { "provider.external-secrets.io/purpose": "db" }
     },
     "source": {
       "apiVersion": "external-secrets.io/v1",
       "kind": "ClusterSecretStore",
       "name": "aws-shared",
       "uid": "9a8b7c6d-0000-4000-8000-0000000000aa",
-      "generation": "2"
+      "generation": "2",
+      "labels": { "platform": "shared" }
     },
     "callerNamespace": "team-b",
-    "requestLabels": { "app": "billing", "team": "payments" },
-    "requestAnnotations": { "provider.external-secrets.io/purpose": "db" },
     "credentialNamespace": "team-b",
     "allowExplicitCredentialNamespace": true
   },

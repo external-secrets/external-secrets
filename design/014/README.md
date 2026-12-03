@@ -86,6 +86,16 @@ We must not fork or branch the existing provider source code for the out-of-proc
 
 `ExternalSecret` and `PushSecret` do not change. Adopting an out-of-process provider is an edit to the `SecretStore`, and `esoctl migrate store` performs that edit mechanically.
 
+#### Out-of-process providers perform like in-process ones at scale
+
+Moving a provider out of process must not change how reconciles behave under
+load. The performance tests run 10,000 `ExternalSecret`s with
+`refreshInterval: 10s` against one provider middleware and measure the impact
+of opening and closing connections on reconcile latency and throughput. The
+result must match the in-process baseline: no connection is destroyed and
+re-created per call, even if meeting that needs a pool of connections between
+the ESO core and the provider middleware rather than one.
+
 #### No new cluster-level install dependency by default
 
 The default install path must not require cert-manager or any other operator. Certificates are issued by the existing cert-controller deployment; cert-manager remains an option.
@@ -217,7 +227,11 @@ What must change before any of it merges:
   per (provider CR UID, generation, credential namespace, whether an explicit
   namespace is allowed), checks the
   credential-namespace rule before serving a cache hit, and invalidates on
-  change. The caching contract is not written yet; when it is, it must account
+  change. That cache is a runtime library (`runtime/provider/cache`), not code
+  each provider writes: the SDK uses it, and any provider middleware can. It
+  derives its keys from the contract's own fields, so when the contract
+  changes what a key must include, the library changes once and provider
+  middlewares get caching without tracking interface updates. The caching contract is not written yet; when it is, it must account
   for credential Secrets and ServiceAccount tokens that rotate without changing
   the CR generation (the v1 cache has the same gap, issue #6626): bounded
   client lifetime or invalidation on referenced-object change. Providers whose
@@ -253,7 +267,9 @@ What must change before any of it merges:
   required. The IPC composition needs none of this: the provider ships as a
   sidecar of the controller.
 - **D10. Small core plumbing.** One client connection per `RuntimeConfig`
-  generation held in a cache; per-call deadline from the runtime config; retries only
+  generation held in a cache, kept open across calls and re-dialed only on
+  change or after `spec.maxConnectionAge`; a pool per runtime config if the
+  performance requirement above shows one connection is not enough; per-call deadline from the runtime config; retries only
   for idempotent reads on `Unavailable`. The client manager stays in
   `pkg/controllers/secretstore`; it gains one dispatch branch.
 - **D11. Flag-gated and inert until enabled.** All core behaviour is behind
@@ -364,8 +380,8 @@ What must change before any of it merges:
   ESO objects. `ExternalSecret`, `PushSecret`, `ClusterExternalSecret` and
   in-process generators are unchanged and stay in the core.
 - **Generator features.** One generic generator controller for every
-  generator kind, `ClusterGenerator` included: readiness, outputs and
-  statefulness from `Validate` into the status of
+  generator kind, `ClusterGenerator` included: readiness from `Validate`
+  into the status of
   generators that set `providerConfig`, and the `Deprecated` condition with a
   warning event on inline generators once a provider serves their kind;
   `Generate` and `Cleanup` calls when the spec has `providerConfig`;
