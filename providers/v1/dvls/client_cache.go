@@ -21,6 +21,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"time"
@@ -43,6 +44,7 @@ var (
 	// loginTimeout bounds a shared login, so a server that never answers does not hold every store waiting on it.
 	loginTimeout = 30 * time.Second
 	// callTimeout bounds each call on a cached client, so a DVLS that never answers does not hold the reconciliation.
+	// go-dvls does not cancel the wait for another call's session renewal, so a call can last up to twice this.
 	callTimeout = time.Minute
 	// keySecret changes with each process, so a cache key cannot confirm a guessed secret.
 	keySecret = []byte(rand.Text())
@@ -55,10 +57,10 @@ type sharedClient struct {
 	cached bool
 }
 
-// checkSession reports whether DVLS answers. An expired session is renewed by the next request.
+// checkSession sends an authenticated request, so an expired session is renewed and rejected credentials fail the check.
 func (s *sharedClient) checkSession(ctx context.Context) error {
 	_, err := run(ctx, s.cached, func(callCtx context.Context) (dvls.Server, error) {
-		return s.client.GetPublicServerInfoWithContext(callCtx)
+		return s.client.GetPrivateServerInfoWithContext(callCtx)
 	})
 	return err
 }
@@ -77,7 +79,10 @@ func run[T any](ctx context.Context, cached bool, call func(context.Context) (T,
 // application credentials share one client, and a rotated secret yields a new key.
 func credentialsKey(serverURL, appID, appSecret string) cache.Key {
 	mac := hmac.New(sha256.New, keySecret)
-	mac.Write([]byte(serverURL + "\x00" + appID + "\x00" + appSecret))
+	for _, field := range []string{serverURL, appID, appSecret} {
+		mac.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+		mac.Write([]byte(field))
+	}
 	return cache.Key{Name: hex.EncodeToString(mac.Sum(nil))}
 }
 

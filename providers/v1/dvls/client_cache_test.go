@@ -132,6 +132,12 @@ func (f *fakeDVLS) handle(w http.ResponseWriter, r *http.Request) {
 		f.handleSessionCheck(w, r)
 	case "/api/public-instance-information":
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": dvls.SaveResultSuccess, "data": map[string]string{"version": "test"}})
+	case "/api/private-instance-information":
+		if !f.validTokens[r.Header.Get("tokenId")] {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": dvls.SaveResultSuccess, "data": map[string]string{"version": "test"}})
 	case "/api/v1/vault":
 		f.handleVaultList(w, r)
 	default:
@@ -248,7 +254,8 @@ func (f *fakeDVLS) holdNext(kind requestKind, n int) {
 	f.held[kind] = n
 }
 
-// waitIfHeld counts login requests and holds a request if asked. It reports false when the client gave up first.
+// waitIfHeld counts login requests and holds a request if asked. It reports false when the client gave up first,
+// which the server only notices for a request without a body: a held POST or PUT stays held until the cleanup.
 func (f *fakeDVLS) waitIfHeld(r *http.Request) bool {
 	kind := kindOf(r)
 	f.mu.Lock()
@@ -907,7 +914,7 @@ func TestClientCache_ValidationReportsAnUnavailableServer(t *testing.T) {
 	}
 }
 
-func TestClientCache_ExpiredSessionIsRenewedByTheNextRequestAfterValidation(t *testing.T) {
+func TestClientCache_ValidationRenewsAnExpiredSession(t *testing.T) {
 	withCache(t, true, defaultCacheSize)
 	f := newFakeDVLS(t)
 	kube := newKube(t, credentialSecret(testNamespace, testAppSecret))
@@ -919,10 +926,35 @@ func TestClientCache_ExpiredSessionIsRenewedByTheNextRequestAfterValidation(t *t
 	result, err := client.Validate()
 	require.NoError(t, err)
 	assert.Equal(t, esv1.ValidationResultReady, result)
-	assert.Equal(t, 1, f.loginCount())
+	assert.Equal(t, 2, f.loginCount())
 
 	reconcile(t, store, kube, testNamespace)
-	assert.Equal(t, 2, f.loginCount())
+	assert.Equal(t, 2, f.loginCount(), "the session renewed by the validation must serve the next request")
+	assert.Zero(t, f.staleTokenLogin)
+}
+
+func TestClientCache_ValidationReportsRejectedCredentials(t *testing.T) {
+	// A store that pins a vault by UUID, or none, sends no request when its client comes from the cache.
+	for name, vault := range map[string]string{"vault UUID": cacheTestVaultID, "no vault": ""} {
+		t.Run(name, func(t *testing.T) {
+			withCache(t, true, defaultCacheSize)
+			f := newFakeDVLS(t)
+			kube := newKube(t, credentialSecret(testNamespace, testAppSecret))
+			store := clusterStore(f.srv.URL, "store", "1", new(testNamespace))
+			store.Spec.Provider.DVLS.Vault = vault
+			reconcile(t, store, kube, testNamespace)
+			f.expireSessions()
+			f.mu.Lock()
+			f.failNextLogins = 1
+			f.mu.Unlock()
+
+			client, err := (&Provider{}).NewClient(context.Background(), store, kube, testNamespace)
+			require.NoError(t, err)
+			result, err := client.Validate()
+			require.ErrorContains(t, err, "failed to refresh login token", "a disabled application must not leave the store ready")
+			assert.Equal(t, esv1.ValidationResultError, result)
+		})
+	}
 }
 
 func TestClientCache_DisabledValidationSendsNoRequest(t *testing.T) {
@@ -962,6 +994,32 @@ func TestClientCache_ValidationGivesUpOnItsDeadline(t *testing.T) {
 	}
 	require.ErrorContains(t, err, context.DeadlineExceeded.Error())
 	assert.Equal(t, esv1.ValidationResultError, result)
+}
+
+func TestClientCache_CanceledCallerStopsTheCall(t *testing.T) {
+	withCache(t, true, defaultCacheSize)
+	f := newFakeDVLS(t)
+	kube := newKube(t, credentialSecret(testNamespace, testAppSecret))
+	store := clusterStore(f.srv.URL, "store", "1", new(testNamespace))
+	clients, err := newStoreClients(context.Background(), kube, store.GetKind(), testNamespace, store.Spec.Provider.DVLS)
+	require.NoError(t, err)
+	f.holdNext(apiRequest, 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := clients.vaults.List(ctx)
+		done <- err
+	}()
+	f.waitForHeldRequest(t)
+	cancel()
+
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, context.Canceled.Error())
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call did not stop when its caller was canceled")
+	}
 }
 
 func TestRun_OnlyCachedCallsGetADeadline(t *testing.T) {

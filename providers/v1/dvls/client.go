@@ -104,14 +104,14 @@ func (r *realCredentialClient) GetEntries(ctx context.Context, vaultID string, o
 	})
 }
 
-// Update is never retried: go-dvls reads the entry back after writing it, so a retry could repeat a write that succeeded.
+// Update is sent again only by go-dvls, after a 401 that DVLS returns before applying the write.
 func (r *realCredentialClient) Update(ctx context.Context, entry dvls.Entry) (dvls.Entry, error) {
 	return run(ctx, r.cached, func(callCtx context.Context) (dvls.Entry, error) {
 		return r.cred.UpdateWithContext(callCtx, entry)
 	})
 }
 
-// DeleteByID is never retried, like Update: only reads are sent again.
+// DeleteByID is sent again only by go-dvls, like Update, after a 401 that DVLS returns before deleting.
 func (r *realCredentialClient) DeleteByID(ctx context.Context, vaultID, entryID string) error {
 	_, err := run(ctx, r.cached, func(callCtx context.Context) (struct{}, error) {
 		return struct{}{}, r.cred.DeleteByIdWithContext(callCtx, vaultID, entryID)
@@ -295,7 +295,7 @@ func (c *Client) SecretExists(ctx context.Context, ref esv1.PushSecretRemoteRef)
 }
 
 // Validate checks if the client is properly configured. A cached client also checks its
-// session, so the store stops being ready when DVLS does not answer.
+// session, so the store stops being ready when DVLS does not answer or rejects the credentials.
 func (c *Client) Validate() (esv1.ValidationResult, error) {
 	if c.cred == nil {
 		return esv1.ValidationResultError, errors.New("DVLS client is not initialized")
