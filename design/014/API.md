@@ -302,7 +302,7 @@ CEL rules (all expressible in CRD schema; no webhook needed):
 | `ClusterSecretStore` root | `!has(self.spec.runtimeRef) \|\| !has(self.spec.runtimeRef.kind) \|\| self.spec.runtimeRef.kind != 'RuntimeConfig'` | `ClusterSecretStore` may only reference a `ClusterRuntimeConfig` |
 | `ClusterSecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.namespace)` | `spec.providerConfig.gvkRef.namespace` is required on `ClusterSecretStore` |
 
-Differences from #6710: `providerConfig.gvkRef.namespace` is forbidden on `SecretStore` instead of "must equal metadata.namespace" (CEL cannot read `metadata.namespace`; forbidding the field is both expressible and simpler); no mutating webhook defaulter for `runtimeRef.kind` (the controller applies the scope-matching default deterministically, to be detailed on further documents); no `AuthenticationScope` type.
+Differences from #6710: `providerConfig.gvkRef.namespace` is forbidden on `SecretStore` instead of "must equal metadata.namespace" (CEL cannot read `metadata.namespace`; forbidding the field is both expressible and simpler); no mutating webhook defaulter for `runtimeRef.kind` (the controller applies the scope-matching default deterministically, see [VALIDATION.md](./VALIDATION.md) V8); no `AuthenticationScope` type.
 
 ### `RuntimeConfig` (namespaced) and `ClusterRuntimeConfig` (cluster) (`external-secrets.io/v1alpha1`) *(updated: composable transport)*
 
@@ -1212,7 +1212,7 @@ Rejected: a "compatibility mode" where a `v1` store keeps `spec.provider` and ad
 1. How do we handle provider authentication? Should it be configured on the outer layer or provider-specific CR?
    **Answer:** on the provider CR. Authentication is provider-specific (IRSA, Workload Identity, token, ...), so its schema belongs to the provider. The core contributes only the namespace resolution rules above and passes the resolved namespace in `RequestContext`.
 2. What happens when a provider middleware needs to expose custom status conditions?
-   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status (to be detailed on further documents). The store's `Ready` condition carries the provider middleware's `Validate` result message.
+   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status ([VALIDATION.md](./VALIDATION.md) "Who writes what"). The store's `Ready` condition carries the provider middleware's `Validate` result message.
 3. How do we version provider-specific APIs independently from ESO Core?
    **Answer:** they are separate CRDs in separate groups, shipped by the provider chart, with types in the provider module. The core references them by `apiVersion/kind/name` strings only.
 4. Can we provide a middle-ground solution that combines benefits of both approaches?
