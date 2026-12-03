@@ -23,6 +23,7 @@ import (
 	"maps"
 
 	v1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -82,6 +83,10 @@ func (r *Reconciler) ApplyTemplate(ctx context.Context, es *esv1.ExternalSecret,
 		maps.Insert(secret.Data, maps.All(dataMap))
 		return nil
 	}
+
+	log := r.Log.WithValues("ExternalSecret", client.ObjectKeyFromObject(es))
+	log.V(1).Info("template render started")
+	defer log.V(1).Info("template render finished")
 
 	// set the secret type if it is defined in the template, otherwise keep the existing type
 	if es.Spec.Target.Template.Type != "" {
@@ -147,21 +152,10 @@ func setMetadata(secret *v1.Secret, es *esv1.ExternalSecret) error {
 		secret.Annotations = make(map[string]string)
 	}
 
-	// remove any existing labels managed by this external secret
-	// this is to ensure that we don't have any stale labels
-	labelKeys, err := templating.GetManagedLabelKeys(secret, es.Name)
-	if err != nil {
+	// remove any existing labels and annotations managed by this external secret,
+	// so stale ones do not survive being dropped from the template
+	if err := templating.ClearOwnedMetadata(secret, es.Name, secret.Labels, secret.Annotations); err != nil {
 		return err
-	}
-	for _, key := range labelKeys {
-		delete(secret.ObjectMeta.Labels, key)
-	}
-	annotationKeys, err := templating.GetManagedAnnotationKeys(secret, es.Name)
-	if err != nil {
-		return err
-	}
-	for _, key := range annotationKeys {
-		delete(secret.ObjectMeta.Annotations, key)
 	}
 
 	// if no template is defined, copy labels and annotations from the ExternalSecret
