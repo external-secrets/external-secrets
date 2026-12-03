@@ -252,6 +252,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	default:
 	}
 
+	// do not push secrets for a PushSecret that is being deleted
+	if !ps.ObjectMeta.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
 	timeSinceLastRefresh := 0 * time.Second
 	if !ps.Status.RefreshTime.IsZero() {
 		timeSinceLastRefresh = time.Since(ps.Status.RefreshTime.Time)
@@ -271,9 +276,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		isSecretSelector := ps.Spec.Selector.Secret != nil && ps.Spec.Selector.Secret.Name != ""
 		if apierrors.IsNotFound(err) && isSecretSelector &&
-			ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete &&
-			len(ps.Status.SyncedPushSecrets) > 0 {
-			return ctrl.Result{}, r.handleSourceSecretDeleted(ctx, &ps, mgr)
+			ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
+			// Nothing watches the source Secret, so keep polling at the refresh
+			// interval to push it again once it is recreated.
+			if len(ps.Status.SyncedPushSecrets) > 0 {
+				if err := r.handleSourceSecretDeleted(ctx, &ps, mgr); err != nil {
+					return ctrl.Result{}, err
+				}
+				return ctrl.Result{RequeueAfter: refreshInt}, nil
+			}
+			if cond := GetPushSecretCondition(ps.Status.Conditions, esapi.PushSecretReady); cond != nil && cond.Reason == esapi.ReasonSourceDeleted {
+				return ctrl.Result{RequeueAfter: refreshInt}, nil
+			}
 		}
 		r.markAsFailed(errFailedGetSecret, err, &ps, nil)
 		return ctrl.Result{}, err
@@ -1219,6 +1233,8 @@ func rewriteWithKeyMapping(rewrites []esapi.PushSecretRewrite, data map[string][
 // returns a function that applies it to a key. This avoids re-compiling the
 // same regexp or re-parsing the same template for every key.
 func compileRewrite(op esapi.PushSecretRewrite) (func(string) (string, error), error) {
+	// compileRewrite runs once per rewrite operation, so this is a budget per operation.
+	budget := esutils.MaxRewrittenKeysBytes
 	switch {
 	case op.Regexp != nil:
 		re, err := regexp.Compile(op.Regexp.Source)
@@ -1227,7 +1243,7 @@ func compileRewrite(op esapi.PushSecretRewrite) (func(string) (string, error), e
 		}
 		target := op.Regexp.Target
 		return func(key string) (string, error) {
-			return re.ReplaceAllString(key, target), nil
+			return esutils.ReplaceKeyBounded(re, key, target, &budget)
 		}, nil
 	case op.Transform != nil:
 		tmpl, err := template.New("t").Funcs(estemplate.FuncMap()).Parse(op.Transform.Template)
@@ -1238,6 +1254,9 @@ func compileRewrite(op esapi.PushSecretRewrite) (func(string) (string, error), e
 			result, err := estemplate.ExecuteTemplate(tmpl, map[string]string{"value": key})
 			if err != nil {
 				return "", fmt.Errorf("template exec: %w", err)
+			}
+			if budget -= len(result); budget < 0 {
+				return "", fmt.Errorf("transform rewrite result exceeds %d bytes", esutils.MaxRewrittenKeysBytes)
 			}
 			return string(result), nil
 		}, nil
