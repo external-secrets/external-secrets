@@ -60,8 +60,8 @@ type Provider interface {
 	// or other type of message that is NOT a validation failure but should be noticed by the user.
 	ValidateStore(store GenericStore) (admission.Warnings, error)
 
-	// Capabilities returns the provider Capabilities (Read, Write, ReadWrite)
-	Capabilities() SecretStoreCapabilities
+	// Capabilities returns the provider full list of string Capabilities
+	Capabilities() SecretStoreFineCapabilities
 }
 
 // +kubebuilder:object:root=false

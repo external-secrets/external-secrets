@@ -30,8 +30,8 @@ type PP struct{}
 
 const shouldBeRegistered = "provider should be registered"
 
-func (p *PP) Capabilities() SecretStoreCapabilities {
-	return SecretStoreReadOnly
+func (p *PP) Capabilities() SecretStoreFineCapabilities {
+	return []string{"Describe"}
 }
 
 // New constructs a SecretsManager Provider.
