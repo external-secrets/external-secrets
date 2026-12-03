@@ -837,6 +837,61 @@ var _ = Describe("PushSecret controller", func() {
 		}
 	}
 
+	// A source Secret recreated after SourceDeleted must be pushed again on the next refresh
+	pushRecreatedSourceSecret := func(tc *testCase) {
+		deleteProviderSecretsOnSourceSecretDeleted(tc)
+		cleanupAssert := tc.assert
+		tc.assert = func(ps *v1alpha1.PushSecret, secret *v1.Secret) bool {
+			cleanupAssert(ps, secret)
+
+			updatedPS := &v1alpha1.PushSecret{}
+			psKey := types.NamespacedName{Name: PushSecretName, Namespace: PushSecretNamespace}
+			storeKey := fmt.Sprintf(storePrefixTemplate, PushSecretStore)
+
+			Eventually(func() bool {
+				By("waiting for the SourceDeleted condition")
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				cond := GetPushSecretCondition(updatedPS.Status.Conditions, v1alpha1.PushSecretReady)
+				return cond != nil && cond.Reason == v1alpha1.ReasonSourceDeleted
+			}, time.Second*10, time.Second).Should(BeTrue())
+
+			// The source stays missing for a few refresh intervals; the condition must hold.
+			Consistently(func() bool {
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				cond := GetPushSecretCondition(updatedPS.Status.Conditions, v1alpha1.PushSecretReady)
+				return cond != nil && cond.Reason == v1alpha1.ReasonSourceDeleted
+			}, time.Second*3, time.Second).Should(BeTrue())
+
+			By("recreating source Secret")
+			fakeProvider.Reset()
+			recreated := &v1.Secret{
+				Name:      secret.Name,
+				Namespace: secret.Namespace,
+				Data:      secret.Data,
+			}
+			Expect(k8sClient.Create(context.Background(), recreated)).Should(Succeed())
+
+			Eventually(func() bool {
+				By("checking the recreated Secret is pushed again")
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				if _, ok := updatedPS.Status.SyncedPushSecrets[storeKey][defaultPath]; !ok {
+					return false
+				}
+				_, pushed := fakeProvider.GetPushSecretData()[defaultPath]
+				cond := GetPushSecretCondition(updatedPS.Status.Conditions, v1alpha1.PushSecretReady)
+				return pushed && cond != nil && cond.Reason == v1alpha1.ReasonSynced
+			}, time.Second*10, time.Second).Should(BeTrue())
+
+			return true
+		}
+	}
+
 	failDelete := func(tc *testCase) {
 		fakeProvider.WithDeleteSecretFn(func() error {
 			return errors.New("Nope")
@@ -2373,6 +2428,7 @@ var _ = Describe("PushSecret controller", func() {
 		Entry("should not delete the remote key when switching from properties to a whole secret", syncAndSwitchPropertiesToWholeSecret),
 		Entry("should delete after DeletionPolicy changed from Delete to None", syncChangePolicyAndDeleteSuccessfully),
 		Entry("should cleanup provider secrets when source Secret is deleted", deleteProviderSecretsOnSourceSecretDeleted),
+		Entry("should push the source Secret again after it is recreated", pushRecreatedSourceSecret),
 		Entry("should track deletion tasks if Delete fails", failDelete),
 		Entry("should track deleted stores if Delete fails", failDeleteStore),
 		Entry("should delete all secrets if SecretStore changes", deleteWholeStore),
