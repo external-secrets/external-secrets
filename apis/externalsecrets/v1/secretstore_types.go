@@ -369,16 +369,18 @@ type SecretStoreStatusCondition struct {
 }
 
 // SecretStoreCapabilities defines the possible operations a SecretStore can do.
-type SecretStoreCapabilities string
+type SecretStoreFineCapabilities []string
+
+type SecretStoreCoarseCapabilities string
 
 // These are the valid capabilities of a secret store.
 const (
 	// SecretStoreReadOnly indicates that the store can only read secrets.
-	SecretStoreReadOnly SecretStoreCapabilities = "ReadOnly"
+	SecretStoreReadOnly SecretStoreCoarseCapabilities = "ReadOnly"
 	// SecretStoreWriteOnly indicates that the store can only write secrets.
-	SecretStoreWriteOnly SecretStoreCapabilities = "WriteOnly"
+	SecretStoreWriteOnly SecretStoreCoarseCapabilities = "WriteOnly"
 	// SecretStoreReadWrite indicates that the store can both read and write secrets.
-	SecretStoreReadWrite SecretStoreCapabilities = "ReadWrite"
+	SecretStoreReadWrite SecretStoreCoarseCapabilities = "ReadWrite"
 )
 
 // SecretStoreStatus defines the observed state of the SecretStore.
@@ -386,7 +388,9 @@ type SecretStoreStatus struct {
 	// +optional
 	Conditions []SecretStoreStatusCondition `json:"conditions,omitempty"`
 	// +optional
-	Capabilities SecretStoreCapabilities `json:"capabilities,omitempty"`
+	Capabilities SecretStoreCoarseCapabilities `json:"capabilities,omitempty"`
+	// +optional
+	FineCapabilities SecretStoreFineCapabilities `json:"finecapabilities,omitempty"`
 }
 
 // +kubebuilder:object:root=true

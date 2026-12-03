@@ -70,8 +70,8 @@ Build tags live in `pkg/register/<name>.go`.
 Defined at `apis/externalsecrets/v1/provider.go`. All eight methods are mandatory; `Close` may be a no-op.
 
 - Return `esv1.NoSecretErr` from `GetSecret` when the secret is missing. The reconciler depends on this for `deletionPolicy`.
-- Set `Capabilities()` honestly: `SecretStoreReadOnly`, `SecretStoreWriteOnly`, or `SecretStoreReadWrite`. Read-only
-  providers still implement Push/Delete but return a sentinel error! Do _NOT_ return `nil`!
+- Set `Capabilities()` to return all the implemented methods.
+- Read-only providers still implement Push/Delete but return a sentinel error! Do _NOT_ return `nil`!
 - `gjson` is the conventional path extractor for `ref.Property` on JSON payloads.
 
 ### Caching (skip unless construction is expensive)
