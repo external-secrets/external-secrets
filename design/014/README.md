@@ -22,6 +22,15 @@ This design document is split into separate sub-documents. Each sub-document ana
 
 ## Overview
 
+**Terminology.** A *provider middleware* is the out-of-process program the ESO
+core talks to: it serves the contract in [PROTOCOL.md](./PROTOCOL.md) and,
+behind it, runs a provider's code against the backend. The proof-of-concept
+branches and earlier drafts call it a "provider runtime" or simply a
+"provider". "Provider" alone in this design means the integration as a whole
+(its code, its configuration kinds, its chart). API and protocol names
+(`RuntimeConfig`, `providerConfig`, `SecretStoreProvider`, the `Provider*`
+reasons) are unchanged.
+
 - [API.md](./API.md) - API Design for Out-of-Process Providers
 - [PROTOCOL.md](./PROTOCOL.md) - The transport-neutral ESO ⇄ provider contract (issue #7215), with its bindings [PROTOCOL_GRPC.md](./PROTOCOL_GRPC.md) (gRPC) and [PROTOCOL_HTTP.md](./PROTOCOL_HTTP.md) (JSON over HTTP, Connect-compatible), and the rules for extending it (authentication, bindings, operations, new services)
 - [VALIDATION.md](./VALIDATION.md) - Who validates what, where, and who writes which object (issue #7214) ([STALE]: to be updated on follow up PRs)
@@ -56,7 +65,7 @@ Provider maintainers need the freedom to change their APIs. This is not possible
 
 #### The ESO core team cannot maintain everything
 
-With approximately 40 providers bundled in ESO, we've learned that the best people to maintain a provider are the people who know that provider, its behaviour and its SDK. The ESO core developers cannot be expected to be experts in every provider's SDK. Issue #6651 paused the acceptance of new in-tree providers until this design ships.
+With approximately 40 providers bundled in ESO, we've learned that the best people to maintain a provider are the people who know that provider, its behaviour and its SDK. The ESO core developers cannot be expected to be experts in every provider middleware's SDK. Issue #6651 paused the acceptance of new in-tree providers until this design ships.
 
 Furthermore, most of the time the core team does not have access to the Provider SaaS offerings and cannot verify their actual functionality, confirm bugs, or perform regression tests (automatic or manual).
 
@@ -66,7 +75,7 @@ Thus, a model where Provider Owners are responsible for the full lifecycle of a 
 
 #### A Provider must run in a separate Pod
 
-Each provider must run in a separate Pod to enable network isolation. When users run multiple providers, each can have its own network policy. This enforces the principle of least privilege at the network level. Core ESO does not need access to anything outside the cluster. All secrets flow through provider pods.
+Each provider middleware must run in a separate Pod to enable network isolation. When users run multiple providers, each can have its own network policy. This enforces the principle of least privilege at the network level. Core ESO does not need access to anything outside the cluster. All secrets flow through provider pods.
 
 Core ESO and providers must run with different RBAC permissions. We discourage sidecar deployments. ESO must provide a secure-by-default deployment that allows users to apply NetworkPolicies post-deployment and ensures that ESO Core and providers run with separate RBAC permissions to enforce least privilege.
 
@@ -88,7 +97,7 @@ We must not fork or branch the existing provider source code for the out-of-proc
 
 #### Out-of-process providers perform like in-process ones at scale
 
-Moving a provider out of process must not change how reconciles behave under
+Moving a provider middleware out of process must not change how reconciles behave under
 load. The performance tests run 10,000 `ExternalSecret`s with
 `refreshInterval: 10s` against one provider middleware and measure the impact
 of opening and closing connections on reconcile latency and throughput. The
@@ -136,10 +145,10 @@ What #6245/#6710 get right:
 - `ExternalSecret` and `PushSecret` are untouched. `SecretStore` stays the
   thing users reference. Migration is an edit to the store.
 - Transport (`RuntimeConfig.spec.endpoint`) is separated from provider
-  configuration (the provider's own CRD). This is the Gateway API pattern
+  configuration (the provider middleware's own CRD). This is the Gateway API pattern
   (`GatewayClass` → `Gateway` → `HTTPRoute`) and will be familiar.
 - `RuntimeConfig` and `ClusterRuntimeConfig` are privileged objects owned by
-  whoever installs ESO and its providers; store authors never write them.
+  whoever installs ESO and its provider middlewares; store authors never write them.
   `ClusterRuntimeConfig` is the normal case. The namespaced `RuntimeConfig`
   exists only for ESO installs scoped to one namespace (`Role`s only, no
   `ClusterRole`), which cannot read a cluster-scoped object.
@@ -157,12 +166,12 @@ What must change before any of it merges:
 | Problem in #6710 | Why it matters | Decision |
 | --- | --- | --- |
 | `cmd/controller/root.go` registers `apis/provider/fake/v2alpha1` in the core scheme; core RBAC grants `get/list/watch` on `provider.external-secrets.io/fakes`; `pkg/register/generators.go` imports `providers/v2/fake/generator` | Core knows about a specific provider. Every new provider would need a core change and a core RBAC change. Goal 1 is defeated | Core never imports, registers or has RBAC on provider CRDs (D3) |
-| `runtime/clientmanager` imports `providers/v2/adapter/store` and `providers/v2/common/grpc` | Violates design 015 (`runtime` may import `apis` and an allowlist only). Pulls provider modules into every provider's dependency graph | Proto becomes a root-level module; the client adapter lives in `runtime/provider/client`; the server SDK lives in `providers/v2/sdk` (D4) |
-| One Secret `external-secrets-provider-tls` per namespace holds the CA key, the server cert and the **client** cert; validity 10 years; namespace derived by parsing the address; cert-controller configured with `--provider-service-names` | A provider pod with `secrets get` in its namespace can read ESO's client identity and impersonate the core towards any sibling provider. The rotation story is "never". Discovery by flag list means the chart must know every provider at install time | Per-`RuntimeConfig` identity, three secrets with distinct readers, 90-day leafs, hot reload, composable transport (`Managed` or `External` mutual TLS, IPC, flagged dev modes), discovery is the `RuntimeConfig` object itself (D8, D9) |
+| `runtime/clientmanager` imports `providers/v2/adapter/store` and `providers/v2/common/grpc` | Violates design 015 (`runtime` may import `apis` and an allowlist only). Pulls provider modules into every provider middleware's dependency graph | Proto becomes a root-level module; the client adapter lives in `runtime/provider/client`; the server SDK lives in `providers/v2/sdk` (D4) |
+| One Secret `external-secrets-provider-tls` per namespace holds the CA key, the server cert and the **client** cert; validity 10 years; namespace derived by parsing the address; cert-controller configured with `--provider-service-names` | A provider middleware pod with `secrets get` in its namespace can read ESO's client identity and impersonate the core towards any sibling provider. The rotation story is "never". Discovery by flag list means the chart must know every provider middleware at install time | Per-`RuntimeConfig` identity, three secrets with distinct readers, 90-day leafs, hot reload, composable transport (`Managed` or `External` mutual TLS, IPC, flagged dev modes), discovery is the `RuntimeConfig` object itself (D8, D9) |
 | Helm `v2.enabled: true` by default; `--store-requeue-interval` default changed from 5m to 30s in the same PR; `+kubebuilder:validation:Format=""` added to unrelated aws/github/vault/grafana fields | Behaviour changes hidden in a "plumbing" PR | Everything behind `--experimental-enable-provider-runtime`, default off; no unrelated changes (D11) |
 | `providers/v2/fake/store` is an adapted copy of `providers/v1/fake` (340 + 629 test lines, about three quarters identical) | Two implementations to keep in sync, the exact thing the adapter pattern avoids | The v2 fake provider imports the v1 fake module (D5) |
 | `providers/v2/fake/main.go` is marked "generated by `providers/v2/hack/generate-provider-main.go`" but the generator is not in the PR | Unbuildable claim | Hand-written `main.go` on top of an `sdk.Run()` helper; a generator only once three or more providers exist ([PROVIDER_AUTOGEN.md](./PROVIDER_AUTOGEN.md)) |
-| Server adapter calls `provider.NewClient()` and `Close()` on every RPC | The provider process is a translation shim, not a runtime. #6245's own spec says "avoid creating and destroying a new backend client on every single RPC" | SDK caches clients per (provider CR UID, generation, credential namespace, explicit-namespace flag) (D7) |
+| Server adapter calls `provider.NewClient()` and `Close()` on every RPC | The provider middleware process is a translation shim, not a runtime. #6245's own spec says "avoid creating and destroying a new backend client on every single RPC" | SDK caches clients per (provider CR UID, generation, credential namespace, explicit-namespace flag) (D7) |
 | 395-line connection pool with health-check goroutines, 575-line client with per-call verbose logging | More code than the problem needs; gRPC `ClientConn` already multiplexes | One `ClientConn` per `RuntimeConfig` generation, in a small cache (D10) |
 | `GeneratorProvider` gRPC service and adapter exist, but no core path ever calls them (`GeneratorRef` has no runtime indirection) | Dead surface in the first milestone | Wired from the start: every existing generator kind gains `runtimeRef` and `providerConfig`, which gives the core a code path without changing any `ExternalSecret`, and generation is part of the one provider interface as `Generate` and `Cleanup` ([PROTOCOL.md](./PROTOCOL.md) P2, P12) |
 | `AuthenticationScope` type added to `apis` and unused | API noise | Dropped; scope rules are expressed by `providerConfig.gvkRef.namespace` rules in [API.md](./API.md) |
@@ -173,7 +182,7 @@ What must change before any of it merges:
   `spec.runtimeRef` and `spec.providerConfig`, mutually exclusive with
   `spec.provider`. `ExternalSecret` and `PushSecret` do not change.
   `RuntimeConfig` (namespaced) and `ClusterRuntimeConfig` (cluster) in
-  `external-secrets.io/v1alpha1` describe a provider runtime; #6245 and #6710
+  `external-secrets.io/v1alpha1` describe a provider middleware; #6245 and #6710
   call them `ProviderClass` and `ClusterProviderClass`. `providerConfig` is a
   union whose only member is `gvkRef` for now, so other ways to name a
   configuration can be added later. Generators get no new kind: every existing
@@ -188,12 +197,12 @@ What must change before any of it merges:
 - **D2. By-reference wire contract.** Requests carry the provider CR
   coordinates and a `RequestContext` (the requesting object, the store it
   resolved through, the caller namespace, labels and annotations), never the CR
-  body and never credentials. The provider reads its own CR and the Secrets or
+  body and never credentials. The provider middleware reads its own CR and the Secrets or
   ServiceAccounts it references. Referent authentication is decided by the core
   and sent as `credential_namespace` and `allow_explicit_credential_namespace`:
   `providerConfig.gvkRef.namespace` only says where the one shared CR lives (required on
   `ClusterSecretStore`, forbidden on `SecretStore`), and the references inside
-  the CR follow v1's rule, so one CR serves many namespaces. The provider is
+  the CR follow v1's rule, so one CR serves many namespaces. The provider middleware is
   the party that rejects an explicit namespace other than the CR's own through
   a `SecretStore`, since only it sees the CR; a namespace equal to the CR's is
   accepted, as in v1, so inline specs convert unchanged. Rationale in
@@ -223,12 +232,12 @@ What must change before any of it merges:
   `v1` clean subset (`providerConfig` + `runtimeRef`) is in use, exactly as the
   #6245 authors concluded. No "compatibility mode" that serialises
   `spec.provider` over the wire.
-- **D7. The provider process is a runtime.** The SDK caches backend clients
+- **D7. The provider middleware process is a runtime.** The SDK caches backend clients
   per (provider CR UID, generation, credential namespace, whether an explicit
   namespace is allowed), checks the
   credential-namespace rule before serving a cache hit, and invalidates on
   change. That cache is a runtime library (`runtime/provider/cache`), not code
-  each provider writes: the SDK uses it, and any provider middleware can. It
+  each provider middleware writes: the SDK uses it, and any provider middleware can. It
   derives its keys from the contract's own fields, so when the contract
   changes what a key must include, the library changes once and provider
   middlewares get caching without tracking interface updates. The caching contract is not written yet; when it is, it must account
@@ -236,8 +245,8 @@ What must change before any of it merges:
   the CR generation (the v1 cache has the same gap, issue #6626): bounded
   client lifetime or invalidation on referenced-object change. Providers whose
   SDK serialises access (GCPSM holds a package-wide mutex from `NewClient` to
-  `Close`) keep that serialisation inside the provider process, where it
-  belongs; running such a provider out of process lets operators add
+  `Close`) keep that serialisation inside the provider middleware process, where it
+  belongs; running such a provider middleware out of process lets operators add
   deployments for throughput, which the in-tree model cannot offer. Providers
   that need their own CR status run their own small controller; that is
   optional.
@@ -253,7 +262,7 @@ What must change before any of it merges:
   without server verification are development-only, require
   `--experimental-allow-insecure-provider-transport` and are reported with an
   `Insecure` condition. With the `Managed` issuer the client credential lives
-  only in the ESO namespace and the provider namespace receives the CA and the
+  only in the ESO namespace and the provider middleware namespace receives the CA and the
   server leaf only; leaf validity 90 days, CA 1 year, rotation with a 35-day
   lookahead, hot reload required in the SDK. Rationale: many clusters cannot
   run an in-cluster PKI, and some bootstrap theirs with secrets ESO delivers.
@@ -262,9 +271,9 @@ What must change before any of it merges:
 - **D9. No new install dependency by default.** `Managed` mode reuses the
   existing cert-controller deployment, so the default path adds one
   Deployment, one Service, one ServiceAccount and one Role per provider, plus
-  the provider's CRDs and a `RuntimeConfig`, all shipped by the provider's
+  the provider middleware's CRDs and a `RuntimeConfig`, all shipped by the provider middleware's
   chart. cert-manager is supported through the `External` issuer, not
-  required. The IPC composition needs none of this: the provider ships as a
+  required. The IPC composition needs none of this: the provider middleware ships as a
   sidecar of the controller.
 - **D10. Small core plumbing.** One client connection per `RuntimeConfig`
   generation held in a cache, kept open across calls and re-dialed only on
@@ -284,23 +293,23 @@ What must change before any of it merges:
 - **D13. Validation boundary.** Content-only rules live in CRD schema and CEL
   (owner: whoever owns the CRD). The ESO webhook never calls provider code or
   RPCs for v2 stores. The ESO controller validates references and policy and is
-  the only writer of ESO-owned status. The provider validates its own CR,
+  the only writer of ESO-owned status. The provider middleware validates its own CR,
   enforces the credential-namespace rule and reports through the RPC response.
   The full matrix is to be detailed on further documents.
 - **D14. Delivery.** A sequence of PRs of at most 500 hand-written lines each,
   every one leaving `main` releasable, per [ROADMAP.md](./ROADMAP.md) ([STALE]: to be updated on follow up PRs).
   Existing branches are mined, not rebased.
-- **D15. Authentication is the transport's, authorization is the provider's.**
+- **D15. Authentication is the transport's, authorization is the provider middleware's.**
   mTLS, a ServiceAccount token (reserved) or the container boundary for IPC
-  tells a provider the call comes from the core. Whether a given request may
-  touch a given secret is decided by the provider on the `RequestContext` it
+  tells a provider middleware the call comes from the core. Whether a given request may
+  touch a given secret is decided by the provider middleware on the `RequestContext` it
   receives, with rules it keeps wherever it likes (its own CRDs, a config file,
   an external policy engine). The core enforces only namespace boundaries, as
-  today; a core-side policy engine would make every provider's security depend
+  today; a core-side policy engine would make every provider middleware's security depend
   on core policy. [PROTOCOL.md](./PROTOCOL.md) P8 ([STALE]: to be updated on follow up PRs).
 ## Responsibilities
 
-### Provider (the out-of-process runtime and its chart)
+### Provider middleware (the out-of-process program and its chart)
 
 - **Authentication.** Serve TLS with the certificate of its runtime config: the server
   Secret that cert-controller fills (`Managed`) or one the operator issues
@@ -316,7 +325,7 @@ What must change before any of it merges:
   `PERMISSION_DENIED`; allow everything from the authenticated core by default.
   [PROTOCOL.md](./PROTOCOL.md) P8 ([STALE]: to be updated on follow up PRs).
 - **RBAC on install**, shipped by its chart; the rules below are an example and
-  each provider declares the set its backend needs: a `Role` on its own CRD kinds;
+  each provider middleware declares the set its backend needs: a `Role` on its own CRD kinds;
   `secrets get` and `serviceaccounts/token create` in the namespaces it serves,
   with the cross-namespace `ClusterRole` as an explicit opt-in for referent
   `ClusterSecretStore`s; the empty server-certificate Secret plus the `Role`
@@ -352,8 +361,8 @@ What must change before any of it merges:
   or a cluster runtime config; a `ClusterSecretStore` reaches a `ClusterRuntimeConfig`
   and a CR in a named namespace); RBAC on the runtime config objects. Compute
   `credential_namespace` and `allow_explicit_credential_namespace` per call and
-  send them; verify the provider's `Resolved` self-report and stop dispatch to
-  a runtime that violates it. Never evaluate provider-side policy.
+  send them; verify the provider middleware's `Resolved` self-report and stop dispatch to
+  a provider middleware that violates it. Never evaluate provider-side policy.
 - **Formatting the Secret.** Everything between provider bytes and the target
   object stays in the core: `data`/`dataFrom` key mapping, `extract` and
   `find` handling, decoding and conversion strategies, `rewrite`,
@@ -367,7 +376,7 @@ What must change before any of it merges:
   every `spec.refreshInterval`: health,
   `Runtime.Describe` into `status.serves`, `status.maintenance` and
   `status.protocolVersion`, v1's unmaintained and deprecated Warning events on
-  the stores and generators that use the runtime, the `Ready` and `Insecure` conditions,
+  the stores and generators that use the provider middleware, the `Ready` and `Insecure` conditions,
   `ContractViolation`; keep one connection per runtime config generation; issue
   certificates for `Managed` runtime configs; gate everything behind
   `--experimental-enable-provider-runtime`. The core does not install, upgrade
@@ -383,7 +392,7 @@ What must change before any of it merges:
   generator kind, `ClusterGenerator` included: readiness from `Validate`
   into the status of
   generators that set `providerConfig`, and the `Deprecated` condition with a
-  warning event on inline generators once a provider serves their kind;
+  warning event on inline generators once a provider middleware serves their kind;
   `Generate` and `Cleanup` calls when the spec has `providerConfig`;
   `GeneratorState` storage and garbage collection, unchanged; `esoctl migrate
   generator`. The flood gate applies to out-of-process generators.
@@ -425,7 +434,7 @@ What must change before any of it merges:
   `StorageClass`)? It removes one field for users at the cost of a lookup in the
   core. Proposed: not in milestone 1; revisit once `status.serves` is populated.
 - **Q2.** Cluster-wide credential reads by providers. For `ClusterSecretStore`
-  referent authentication the provider must read Secrets in the caller's
+  referent authentication the provider middleware must read Secrets in the caller's
   namespace. Proposed: the provider chart ships a namespaced `Role` by default
   and an opt-in `ClusterRole`; document the trade-off.
 - **Q3.** Where the SDK and proto eventually live. In-tree modules first (same
@@ -446,7 +455,7 @@ What must change before any of it merges:
   on the core side; its "Validation Boundary" section is consistent with
   this design's validation boundary, to be detailed on further documents.
 - **PR #7124 (governance)** decides *who* maintains a provider; this design
-  decides *how* a provider runs. Its "version 2 external by default" policy
+  decides *how* a provider middleware runs. Its "version 2 external by default" policy
   depends on this design shipping.
 - **Issue #7213 (templating)** is orthogonal: rendering stays in the core and
   the wire carries rendered bytes.

@@ -10,8 +10,8 @@ the two disagree, PROTOCOL.md is right.
 
 The audience is providers built without gRPC tooling: a small service in a
 language whose gRPC story is weak, a shell around an existing HTTP API, or a
-prototype someone wants to `curl`. Everything such a provider needs is an HTTP
-server and a JSON library. The bar this binding must clear is that a provider
+prototype someone wants to `curl`. Everything such a provider middleware needs is an HTTP
+server and a JSON library. The bar this binding must clear is that a provider middleware
 can implement it by hand, from this document alone, without generated code.
 
 ## Choice: Connect's unary JSON protocol
@@ -62,7 +62,7 @@ construction (P10).
 | HTTP version | HTTP/1.1 or HTTP/2, over TLS (ALPN `h2` or `http/1.1`), cleartext in `HTTP(dev)`, or a Unix socket |
 
 The core always sends `POST` with JSON. Connect's `GET` form for side-effect-free
-calls and its `application/proto` encoding are not used: a provider that can
+calls and its `application/proto` encoding are not used: a provider middleware that can
 produce protobuf should use the gRPC binding.
 
 ## JSON encoding
@@ -121,7 +121,7 @@ this body:
 - `details` is optional (P3). When present, `value` is the protobuf encoding of
   `ProviderError` as Connect specifies it, and the core reads it. `debug` is the
   same message in JSON, for humans and logs. The core does not read it.
-- A provider that cannot produce protobuf omits `details`. It loses only
+- A provider middleware that cannot produce protobuf omits `details`. It loses only
   structured detail: every core outcome depends on `code` alone.
 
 | Contract code | `code` | HTTP status |
@@ -151,13 +151,13 @@ framework default) is mapped from its status code, as Connect specifies:
 | 429, 502, 503, 504 | `Unavailable` |
 | anything else | `Unknown` |
 
-A `404` from a path the provider does not route therefore becomes
+A `404` from a path the provider middleware does not route therefore becomes
 `Unimplemented`. That is exactly what version negotiation (P5) expects when the
-core asks for a version the runtime does not serve.
+core asks for a version the provider middleware does not serve.
 
 A call that gets no HTTP response at all (connection refused, a TLS handshake
 failure, the deadline expiring) is `Unavailable` or `DeadlineExceeded`. The
-exception is a handshake the provider rejects because of the client
+exception is a handshake the provider middleware rejects because of the client
 certificate, which the core classifies as `Unauthenticated`
 ([PROTOCOL.md](./PROTOCOL.md) "Authentication").
 
@@ -165,12 +165,12 @@ certificate, which the core classifies as `Unauthenticated`
 
 - `X-Eso-Request-Id`: always set by the core.
 - `Connect-Timeout-Ms`: always set, from `RuntimeConfig.spec.timeout` (`30000` by
-  default). A provider should stop work after it. The core also enforces it on
+  default). A provider middleware should stop work after it. The core also enforces it on
   its side.
 - `Authorization: Bearer <projected token>`: only with
   `auth.serviceAccountToken` *(reserved)*. Never sent without TLS (CEL already
   forbids `auth` without TLS).
-- `Content-Encoding`: the core does not compress requests. A provider may gzip a
+- `Content-Encoding`: the core does not compress requests. A provider middleware may gzip a
   response when the request's `Accept-Encoding` allows it.
 - No other header is part of the contract (P11). Providers must not depend on
   `User-Agent` or on anything the core's HTTP library adds.
@@ -189,7 +189,7 @@ certificate, which the core classifies as `Unauthenticated`
 `POST /grpc.health.v1.Health/Check` with body `{}` or `{"service": ""}`. The
 response is `{"status": "SERVING"}` when healthy. Any other status, or an error,
 is handled as in the gRPC binding. This is the standard gRPC health service
-over Connect, so a provider built with a Connect library registers the stock
+over Connect, so a provider middleware built with a Connect library registers the stock
 health handler, and a hand-written one adds a single route.
 
 ## Examples

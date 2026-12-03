@@ -10,8 +10,8 @@ How would the equivalent of `ClusterSecretStore` look like?
 
 Out-of-process providers run in separate pods and communicate with ESO Core via gRPC. We need an API design that enables:
 
-- Service discovery: ESO Core must locate the provider's gRPC endpoint
-- Provider-specific configuration: Each provider needs its own configuration (credentials, endpoints, etc.)
+- Service discovery: ESO Core must locate the provider middleware's gRPC endpoint
+- Provider-specific configuration: Each provider middleware needs its own configuration (credentials, endpoints, etc.)
 - Cluster-scoped and namespace-scoped resources
 - Common provider behaviors (authentication scope, conditions, status)
 
@@ -111,7 +111,7 @@ spec:
 
 ### *(new)* Option 3: Store-centric runtime split *(implemented by PoC 2/3, #6245 and #6710; adopted)*
 
-`SecretStore` and `ClusterSecretStore` stay the objects that `ExternalSecret` and `PushSecret` reference. The store gains two optional references: *where* the provider runs (`runtimeRef`, a core-owned transport object) and *what* configuration it uses (`providerConfig`, a provider-owned CRD). The inline `spec.provider` union remains for in-process providers and is mutually exclusive with the new references.
+`SecretStore` and `ClusterSecretStore` stay the objects that `ExternalSecret` and `PushSecret` reference. The store gains two optional references: *where* the provider middleware runs (`runtimeRef`, a core-owned transport object) and *what* configuration it uses (`providerConfig`, a provider-owned CRD). The inline `spec.provider` union remains for in-process providers and is mutually exclusive with the new references.
 
 **Architecture:**
 ```
@@ -143,7 +143,7 @@ spec:
 - `ExternalSecret` and `PushSecret` manifests do not change at all. Migration is an edit to the store.
 - Everything that already lives on stores keeps working for out-of-process providers: `conditions`, `controller`, `refreshInterval`, `retrySettings`, flood gate, PushSecret finalizers, the `status.capabilities` projection.
 - One transport object per provider *deployment*, owned by the platform team; one configuration object per *store*, owned by the store author. Store authors touch two objects, the same count as today's "store + credentials Secret".
-- `ClusterRuntimeConfig` is the shared runtime, owned by the platform team. A namespaced `RuntimeConfig` covers ESO installs scoped to a single namespace. Both are privileged; store authors only reference them.
+- `ClusterRuntimeConfig` is the shared provider middleware, owned by the platform team. A namespaced `RuntimeConfig` covers ESO installs scoped to a single namespace. Both are privileged; store authors only reference them.
 - The provider-owned CRD is a real schema; the core never interprets its content.
 - It is the Gateway API pattern (`GatewayClass` → `Gateway` → route), so it is recognisable.
 
@@ -165,7 +165,7 @@ ESO Core discovers services by:
 
 ### *(new)* Option 3: The runtime object is the registration *(adopted)*
 
-`RuntimeConfig.spec.endpoint` (a TCP address, or a Unix socket for IPC) is the dial target (Option 1), and the existence of a `RuntimeConfig` is what makes a runtime known to ESO: the runtime config controller health-checks it, asks it what it serves (`Describe` RPC) and, with the `Managed` issuer, is what triggers certificate issuance. There is no label on the Service and no flag list on the controller. Label-based discovery (the 2025 recommendation in [mTLS.md](./mTLS.md)) conflated "please manage certificates for this Service" with "this runtime may be used by store X"; the runtime config object expresses both, and RBAC on the runtime config object decides who may register a runtime.
+`RuntimeConfig.spec.endpoint` (a TCP address, or a Unix socket for IPC) is the dial target (Option 1), and the existence of a `RuntimeConfig` is what makes a provider middleware known to ESO: the runtime config controller health-checks it, asks it what it serves (`Describe` RPC) and, with the `Managed` issuer, is what triggers certificate issuance. There is no label on the Service and no flag list on the controller. Label-based discovery (the 2025 recommendation in [mTLS.md](./mTLS.md)) conflated "please manage certificates for this Service" with "this provider middleware may be used by store X"; the runtime config object expresses both, and RBAC on the runtime config object decides who may register a runtime.
 
 ## Trade-offs
 
@@ -212,12 +212,12 @@ spec:
   # provider: optional at the schema level (it used to be required).
   #   CEL: exactly one of spec.provider or spec.providerConfig must be set.
   #   CEL: spec.runtimeRef must be empty when spec.provider is set.
-  #   Semantics unchanged: the provider runs inside the controller.
+  #   Semantics unchanged: the provider middleware runs inside the controller.
   # provider:
   #   aws: {...}
 
   # ---------------------------------------------- out-of-process provider (new)
-  # runtimeRef: WHERE the provider process is.
+  # runtimeRef: WHERE the provider middleware process is.
   #   optional at the schema level; CEL: required when spec.providerConfig is set.
   runtimeRef:
     # kind: optional. Enum: RuntimeConfig | ClusterRuntimeConfig.
@@ -225,14 +225,14 @@ spec:
     #     SecretStore        -> RuntimeConfig, resolved in metadata.namespace
     #     ClusterSecretStore -> ClusterRuntimeConfig
     #   CEL (ClusterSecretStore root): kind must not be RuntimeConfig.
-    #   A SecretStore may reference a ClusterRuntimeConfig explicitly (shared runtime).
+    #   A SecretStore may reference a ClusterRuntimeConfig explicitly (shared provider middleware).
     kind: RuntimeConfig
     # name: required. DNS-1123 subdomain, 1..253 characters.
     #   controller: the runtime config must exist and be Ready, else Ready=False with
     #   reason RuntimeNotFound / RuntimeNotReady.
     name: aws
 
-  # providerConfig: WHAT configuration the runtime loads. The core never reads the
+  # providerConfig: WHAT configuration the provider middleware loads. The core never reads the
   #   configuration itself; it forwards the reference over the wire.
   #   A union: exactly one member (MinProperties=1, MaxProperties=1). gvkRef is the
   #   only member in milestone 1. Other ways to name a configuration (keyRef, uuidRef,
@@ -267,7 +267,7 @@ spec:
       #                                  unless it equals the CR's own namespace
       # so one CR serves every namespace the store's conditions admit.
       # providerConfig validation happens on the ESO controller (CEL + runtime); the
-      # credential-reference rule is enforced by the provider (it alone sees the CR).
+      # credential-reference rule is enforced by the provider middleware (it alone sees the CR).
 
 status:
   # unchanged shape. New reason values on the Ready condition for providerConfig stores:
@@ -276,13 +276,13 @@ status:
   #   RuntimeNotReady           the runtime config is not Ready
   #   ProviderConfigNotServed   providerConfig.gvkRef kind not in RuntimeConfig.status.serves
   #   ProviderUnreachable       Validate RPC failed at transport level
-  #   ProviderAuthenticationFailed  the provider rejected the core's identity (Unauthenticated):
+  #   ProviderAuthenticationFailed  the provider middleware rejected the core's identity (Unauthenticated):
   #                             client certificate or ServiceAccount token not accepted
   #   ProviderValidationFailed  Validate RPC returned FAILED_PRECONDITION / PERMISSION_DENIED;
-  #                             message carries the provider's text
+  #                             message carries the provider middleware's text
   #   ValidationUnknown         ClusterSecretStore whose provider CR has credential references
   #                             without a namespace (referent): nothing to validate without a caller
-  capabilities: ReadWrite            # projected from the provider's capability strings
+  capabilities: ReadWrite            # projected from the provider middleware's capability strings
   conditions:
   - type: Ready
     status: "True"
@@ -306,7 +306,7 @@ Differences from #6710: `providerConfig.gvkRef.namespace` is forbidden on `Secre
 
 ### `RuntimeConfig` (namespaced) and `ClusterRuntimeConfig` (cluster) (`external-secrets.io/v1alpha1`) *(updated: composable transport)*
 
-Both share the same spec and status. A runtime config describes how the core reaches **one provider runtime**. Its transport is composed from four independent axes:
+Both share the same spec and status. A runtime config describes how the core reaches **one provider middleware**. Its transport is composed from four independent axes:
 
 | Axis | Field | Values | Default |
 | --- | --- | --- | --- |
@@ -320,7 +320,7 @@ Why composable rather than "mTLS or nothing": a large share of ESO users cannot 
 Annotated reference for `RuntimeConfig`; the rules that differ for `ClusterRuntimeConfig` follow it:
 
 ```yaml
-# external-secrets.io/v1alpha1 RuntimeConfig: how the ESO core reaches ONE provider runtime.
+# external-secrets.io/v1alpha1 RuntimeConfig: how the ESO core reaches ONE provider middleware.
 # ClusterRuntimeConfig has the same spec and status; the block after this one lists the
 # fields whose rules differ.
 #
@@ -346,7 +346,7 @@ spec:
     #   Secret is written there). Any other address needs tls.issuer External.
     address: provider-aws.team-a.svc:8443
     # socket: absolute path of a Unix domain socket reachable from the ESO controller pod
-    #   (IPC composition: the provider runs as a sidecar container, the socket lives on a
+    #   (IPC composition: the provider middleware runs as a sidecar container, the socket lives on a
     #   volume shared with the controller). CEL: TLS off and no auth. Not flagged
     #   insecure: there is no network path.
     #   CEL (RuntimeConfig root): forbidden on a namespaced RuntimeConfig. A socket targets
@@ -416,7 +416,7 @@ spec:
     #              ClusterRuntimeConfig: required (CEL).
     clientCertificate: {}
     # serviceAccountToken: RESERVED. A projected ServiceAccount token of the ESO controller,
-    #   sent as request metadata and validated by the provider with TokenReview. Needs no
+    #   sent as request metadata and validated by the provider middleware with TokenReview. Needs no
     #   PKI on the client side. May be combined with clientCertificate.
     #   controller: Ready=False with reason ProtocolNotSupported until implemented.
     # serviceAccountToken:
@@ -432,7 +432,7 @@ spec:
   #   --store-requeue-interval (default 5m), the same default as stores.
   refreshInterval: 5m
 
-  # maxConnectionAge: optional. The core re-dials its connection to this runtime once
+  # maxConnectionAge: optional. The core re-dials its connection to this provider middleware once
   #   the connection is older than this, so rotated certificates and credentials take
   #   effect even when nothing else changed. default: 1h. CEL: at least 1m.
   maxConnectionAge: 1h
@@ -446,7 +446,7 @@ status:
   # Ready reasons: Healthy | Unreachable | TLSConfigFailed | IncompatibleProtocol |
   #   ManagedCertificatesPending | InsecureTransportNotAllowed | ProtocolNotSupported |
   #   AuthenticationFailed | ContractViolation
-  #   AuthenticationFailed  the provider rejected the core's identity (Unauthenticated) on
+  #   AuthenticationFailed  the provider middleware rejected the core's identity (Unauthenticated) on
   #                         health or Describe: client certificate or ServiceAccount token
   #                         not accepted
   #   ContractViolation     a response's Resolved self-report broke the credential-namespace
@@ -465,8 +465,8 @@ status:
   # protocolVersion: the version every call uses: spec.protocolVersion when pinned,
   #   the negotiated one otherwise.
   protocolVersion: v1alpha1
-  # maintenance: the provider's maintenance status from Describe: Maintained |
-  #   NotMaintained | Deprecated; empty when the runtime makes no claim. NotMaintained
+  # maintenance: the provider middleware's maintenance status from Describe: Maintained |
+  #   NotMaintained | Deprecated; empty when the provider middleware makes no claim. NotMaintained
   #   and Deprecated also raise v1's StoreUnmaintained / StoreDeprecated Warning events
   #   on every store and generator that uses this runtime.
   maintenance: Maintained
@@ -530,17 +530,17 @@ The rows are named after the compositions this design set is asked to support. T
 | **HTTPS(dev)** | `address` | `grpc` | `enabled`, `issuer: External` with `caBundle`, `caRef` or `insecureSkipVerify` | `auth: {}` (explicit opt-out of the default) | **yes** | development; a TLS endpoint without client authentication is readable by any pod that can reach it |
 | **HTTP(dev)** | `address` | `grpc` | `enabled: false` (HTTP/2 cleartext, h2c) | none | **yes** | local development, kind clusters |
 | **GRPC** | the wire protocol of all rows above; `protocol: grpc` is the default and the only value implemented in milestone 1 | | | | | |
-| *(reserved)* **HTTPS + ServiceAccount token** | `address` | `grpc` | `enabled`, `issuer: External`, `caBundle`/`caRef` (e.g. a chart-generated self-signed serving certificate) | `serviceAccountToken`, validated by the provider with `TokenReview` | no | the production answer for clusters without a PKI that still want network isolation and per-provider identity |
+| *(reserved)* **HTTPS + ServiceAccount token** | `address` | `grpc` | `enabled`, `issuer: External`, `caBundle`/`caRef` (e.g. a chart-generated self-signed serving certificate) | `serviceAccountToken`, validated by the provider middleware with `TokenReview` | no | the production answer for clusters without a PKI that still want network isolation and per-provider identity |
 | *(reserved)* **HTTP JSON** | `address` or `socket` | `http` | any of the above | as above | per the row above | providers implemented without gRPC tooling; `curl`-able for debugging |
 
 Rules the table encodes:
 
 - A `socket` endpoint has no network path: TLS is off and `auth` is absent (CEL), and the composition is not flagged insecure. Isolation is the container boundary, not the network.
-- A `socket` endpoint is only accepted on a `ClusterRuntimeConfig` (CEL). The socket lives inside the ESO controller pod, and the core trusts whatever listens on it, so pointing the core at one is a cluster-administrator decision. Namespaced `RuntimeConfig`es are the exception for tenants who run their own runtime over the network, not a way into the controller pod (to be detailed on further documents).
+- A `socket` endpoint is only accepted on a `ClusterRuntimeConfig` (CEL). The socket lives inside the ESO controller pod, and the core trusts whatever listens on it, so pointing the core at one is a cluster-administrator decision. Namespaced `RuntimeConfig`es are the exception for tenants who run their own provider middleware over the network, not a way into the controller pod (to be detailed on further documents).
 - Any `address` composition **without an `auth` mechanism**, **without TLS** (`enabled: false`), or **without server verification** (`insecureSkipVerify`) is development-only: the runtime config controller sets `Ready=False/InsecureTransportNotAllowed` unless it runs with `--experimental-allow-insecure-provider-transport`, and sets `Insecure=True` when it does.
 - An explicit empty `auth: {}` is the opt-out of the `clientCertificate` default and the only way to express HTTPS(dev); omitting `auth` means the default.
 - `auth` needs an encrypted transport: no mechanism is accepted with `tls.enabled: false` (CEL).
-- The `Managed` issuer issues the server certificate and, when `auth.clientCertificate` is present without `secretRef`, the client certificate too. A `Managed` client certificate with an `External` server certificate is rejected (CEL): the provider would need ESO's runtime config CA as its client CA next to another server CA, for the saving of one `Certificate` object.
+- The `Managed` issuer issues the server certificate and, when `auth.clientCertificate` is present without `secretRef`, the client certificate too. A `Managed` client certificate with an `External` server certificate is rejected (CEL): the provider middleware would need ESO's runtime config CA as its client CA next to another server CA, for the saving of one `Certificate` object.
 - `Managed` requires an `address` that is a Service DNS name, and for a namespaced `RuntimeConfig` a Service in the runtime config's own namespace ([mTLS.md](./mTLS.md)).
 - `serviceAccountToken` is reserved and rejected with `ProtocolNotSupported` until implemented; `protocol: http` likewise.
 
@@ -617,7 +617,7 @@ spec:
         namespace: external-secrets-system
 ```
 
-IPC: the provider runs as a sidecar container of the ESO controller and listens on a Unix socket on a shared volume:
+IPC: the provider middleware runs as a sidecar container of the ESO controller and listens on a Unix socket on a shared volume:
 
 ```yaml
 apiVersion: external-secrets.io/v1alpha1
@@ -642,7 +642,7 @@ providerRuntime:
     socket: /var/run/external-secrets/aws.sock
 ```
 
-HTTPS(dev): the provider has a server certificate (here self-signed by its chart) but no client authentication:
+HTTPS(dev): the provider middleware has a server certificate (here self-signed by its chart) but no client authentication:
 
 ```yaml
 apiVersion: external-secrets.io/v1alpha1
@@ -693,7 +693,7 @@ status:
     reason: Cleartext
 ```
 
-Reserved, shown for the direction only: ServiceAccount-token authentication over TLS without a client certificate, the no-PKI production composition. The provider chart generates a self-signed serving certificate and publishes its CA; ESO presents a projected token with the runtime config name as audience; the provider validates it with `TokenReview` and authorises the ESO controller's ServiceAccount.
+Reserved, shown for the direction only: ServiceAccount-token authentication over TLS without a client certificate, the no-PKI production composition. The provider chart generates a self-signed serving certificate and publishes its CA; ESO presents a projected token with the runtime config name as audience; the provider middleware validates it with `TokenReview` and authorises the ESO controller's ServiceAccount.
 
 ```yaml
 apiVersion: external-secrets.io/v1alpha1
@@ -719,32 +719,32 @@ spec:
 
 ### Provider-owned configuration CRDs
 
-Conventions for the object a `providerConfig.gvkRef` points at. The group may hold more than configuration kinds: a provider that wants request-level authorization ships its own policy CRD next to its configuration CRD, and the core never reads either ([PROTOCOL.md](./PROTOCOL.md) P8). #6710 placed these types under `apis/provider/<name>/v2alpha1`, which ties their versioning to the core API module and forces the core to depend on them; they belong in the provider's module.
+Conventions for the object a `providerConfig.gvkRef` points at. The group may hold more than configuration kinds: a provider middleware that wants request-level authorization ships its own policy CRD next to its configuration CRD, and the core never reads either ([PROTOCOL.md](./PROTOCOL.md) P8). #6710 placed these types under `apis/provider/<name>/v2alpha1`, which ties their versioning to the core API module and forces the core to depend on them; they belong in the provider middleware's module.
 
 ```yaml
 # Provider-owned configuration CRD: the object a SecretStore's providerConfig.gvkRef points at.
-# The ESO core never reads it; the provider runtime loads it by the coordinates it receives.
+# The ESO core never reads it; the provider middleware loads it by the coordinates it receives.
 #
 # Conventions (not enforced by ESO, enforced by review for ESO-maintained providers):
 #   group     provider.external-secrets.io for ESO-maintained providers; third parties use
 #             their own group, the core does not care
-#   version   owned by the provider; v1alpha1 for every provider at first
+#   version   owned by the provider middleware; v1alpha1 for every provider middleware at first
 #   scope     Namespaced. No Cluster<Kind> variant exists: cluster-wide use goes through
 #             ClusterSecretStore + providerConfig.gvkRef.namespace
 #   spec      for providers that exist in v1, the spec IS the v1 provider spec
 #             (esv1.FakeProvider, esv1.AWSProvider split by service, ...), so a v1 inline
 #             spec.provider.<name> body converts to a provider CR by moving it under spec;
 #             where v1 bundles several services behind a discriminator (AWS service:
-#             SecretsManager|ParameterStore), the provider exposes one kind per service
-#   types     live in the provider's own module (providers/v2/<name>/api/v1alpha1), not in
-#             the apis module; the CRD YAML ships with the provider's chart
-#   status    optional; written only by the provider's own controller if it has one
-#   credentials  SecretKeySelector / ServiceAccountSelector fields are resolved by the provider
+#             SecretsManager|ParameterStore), the provider middleware exposes one kind per service
+#   types     live in the provider middleware's own module (providers/v2/<name>/api/v1alpha1), not in
+#             the apis module; the CRD YAML ships with the provider middleware's chart
+#   status    optional; written only by the provider middleware's own controller if it has one
+#   credentials  SecretKeySelector / ServiceAccountSelector fields are resolved by the provider middleware
 #             in the namespace the core passes in RequestContext (PROTOCOL.md), never in a
 #             namespace taken from the CR itself for a SecretStore
-#   other kinds  a provider may ship any further CRDs it needs (authorization policies, cache
+#   other kinds  a provider middleware may ship any further CRDs it needs (authorization policies, cache
 #             settings, ...). ESO never reads them. Whether a given request may read a given
-#             secret is the provider's decision, taken on the RequestContext of the call
+#             secret is the provider middleware's decision, taken on the RequestContext of the call
 #             (PROTOCOL.md P8); the core enforces namespace boundaries only, and mTLS already
 #             answers who is calling
 apiVersion: provider.external-secrets.io/v1alpha1
@@ -766,13 +766,13 @@ spec:                                # == esv1.AWSProvider minus the `service` d
                                      # BY THE PROVIDER through a SecretStore unless it equals this CR's
                                      # namespace (v1 rule; the core cannot see inside this CR, so it
                                      # cannot pre-check it).
-                                     # The provider's RBAC can be limited to serviceaccounts/token for this
+                                     # The provider middleware's RBAC can be limited to serviceaccounts/token for this
                                      # one ServiceAccount, which v1 cannot do (the core needs it everywhere)
   secretsManager:
     forceDeleteWithoutRecovery: false
 # status: provider-defined, optional
 ```
-Note this gives the benefit that this provider above can be given permissions to `serivceaccount/tokens` only for `app-secrets` which is an improvement vs ESO as of today (users need to harden it themselves).
+Note this gives the benefit that this provider middleware above can be given permissions to `serivceaccount/tokens` only for `app-secrets` which is an improvement vs ESO as of today (users need to harden it themselves).
 
 ### Resolution and scope rules (what the core enforces at reconcile)
 
@@ -785,13 +785,13 @@ Two namespaces are involved and they are different things: where the provider CR
 | `ClusterSecretStore` | omitted or `ClusterRuntimeConfig` | cluster | required (CEL) | that namespace | caller (ES/PS) namespace: referent authentication | honoured |
 | `ClusterSecretStore` | `RuntimeConfig` | rejected (CEL) | – | – | – | – |
 
-This is v1's referent-authentication rule moved one object down: one `ClusterSecretStore` and one provider CR in an admin namespace serve every tenant namespace, each with its own `Secret` or `ServiceAccount`. A CR whose references all carry explicit namespaces is the non-referent case (one identity for every caller). `conditions` on the `ClusterSecretStore` continue to gate which caller namespaces may use it. The SDK applies `credential_namespace` for the provider; a provider that derives a namespace from anything else fails conformance.
+This is v1's referent-authentication rule moved one object down: one `ClusterSecretStore` and one provider CR in an admin namespace serve every tenant namespace, each with its own `Secret` or `ServiceAccount`. A CR whose references all carry explicit namespaces is the non-referent case (one identity for every caller). `conditions` on the `ClusterSecretStore` continue to gate which caller namespaces may use it. The SDK applies `credential_namespace` for the provider middleware; a provider middleware that derives a namespace from anything else fails conformance.
 
-**Who rejects what.** The core cannot see inside the provider CR, so the explicit-namespace rule is enforced by the **provider**: a reference that carries a namespace other than the CR's own, used through a `SecretStore` (`allow_explicit_credential_namespace: false`), is refused by the provider with `FAILED_PRECONDITION` and the error code `ExplicitNamespaceNotAllowed`; a namespace equal to the CR's own is accepted, as v1 accepts it today, so an inline spec converts unchanged. Because a `SecretStore` is validated with its own namespace as `credential_namespace`, this surfaces at store validation as `Ready=False / ProviderValidationFailed` carrying the provider's message, before any `ExternalSecret` is touched. The core's part is limited to what it can see: the store-level rules in the table and the CEL rules above. What happens when a provider does not honour its part is covered in [PROTOCOL.md](./PROTOCOL.md) "Contract enforcement".
+**Who rejects what.** The core cannot see inside the provider CR, so the explicit-namespace rule is enforced by the **provider middleware**: a reference that carries a namespace other than the CR's own, used through a `SecretStore` (`allow_explicit_credential_namespace: false`), is refused by the provider middleware with `FAILED_PRECONDITION` and the error code `ExplicitNamespaceNotAllowed`; a namespace equal to the CR's own is accepted, as v1 accepts it today, so an inline spec converts unchanged. Because a `SecretStore` is validated with its own namespace as `credential_namespace`, this surfaces at store validation as `Ready=False / ProviderValidationFailed` carrying the provider middleware's message, before any `ExternalSecret` is touched. The core's part is limited to what it can see: the store-level rules in the table and the CEL rules above. What happens when a provider middleware does not honour its part is covered in [PROTOCOL.md](./PROTOCOL.md) "Contract enforcement".
 
 ### Status on the store
 
-Unchanged fields, new reasons on the `Ready` condition for out-of-process stores: `ProviderRuntimeDisabled` (flag off), `RuntimeNotFound`, `RuntimeNotReady`, `ProviderConfigNotServed`, `ProviderUnreachable`, `ProviderAuthenticationFailed` (the provider rejected the core's identity), `ProviderValidationFailed`, `ValidationUnknown` (a `ClusterSecretStore` whose provider CR has credential references without a namespace cannot be validated without a caller; this is today's behaviour for referent authentication and keeps the store usable). `status.capabilities` is projected from the provider's capability strings.
+Unchanged fields, new reasons on the `Ready` condition for out-of-process stores: `ProviderRuntimeDisabled` (flag off), `RuntimeNotFound`, `RuntimeNotReady`, `ProviderConfigNotServed`, `ProviderUnreachable`, `ProviderAuthenticationFailed` (the provider middleware rejected the core's identity), `ProviderValidationFailed`, `ValidationUnknown` (a `ClusterSecretStore` whose provider CR has credential references without a namespace cannot be validated without a caller; this is today's behaviour for referent authentication and keeps the store usable). `status.capabilities` is projected from the provider middleware's capability strings.
 
 
 ### Out-of-process generators (`generators.external-secrets.io/v1alpha1`) *(new)*
@@ -800,7 +800,7 @@ There is no new generator kind. Every existing generator kind
 (`Password`, `ECRAuthorizationToken`, `VaultDynamicSecret`, ...) gains two
 optional fields, `runtimeRef` and `providerConfig`, with the same types and
 rules as on a `SecretStore`. A generator that sets them is served by a
-provider runtime through the `Generate` and `Cleanup` operations of the one
+provider middleware through the `Generate` and `Cleanup` operations of the one
 provider interface ([PROTOCOL.md](./PROTOCOL.md) P2, P12). One that keeps its inline fields runs in process exactly as today.
 
 The point is that no `ExternalSecret` or `PushSecret` changes. They keep
@@ -851,7 +851,7 @@ status:
   # ProviderAuthenticationFailed, ProviderValidationFailed, and ValidationUnknown for a
   # ClusterGenerator, whose credentials resolve in the caller's namespace.
   # With inline fields: no Ready condition (nothing is validated, as today), and
-  # Deprecated=True once a provider serves this kind (see "Deprecating inline generators").
+  # Deprecated=True once a provider middleware serves this kind (see "Deprecating inline generators").
   conditions:
   - type: Ready
     status: "True"
@@ -890,7 +890,7 @@ them there, and `spec.runtimeRef` / `spec.providerConfig` is the only path.
 
 It keeps v1's `ClusterGenerator` semantics: credential references resolve in
 the namespace of the calling `ExternalSecret` or `PushSecret`, and an explicit
-namespace on a reference is never honoured. Serving that needs the provider's
+namespace on a reference is never honoured. Serving that needs the provider middleware's
 opt-in cross-namespace `ClusterRole`, as a referent `ClusterSecretStore` does.
 
 The `ExternalSecret` is the one it was before the migration:
@@ -918,8 +918,8 @@ generators keep v1's rules.
 
 | Generator | `runtimeRef.kind` | `providerConfig.gvkRef.namespace` | Configuration lives in | Credential references resolve in | Explicit namespace on a credential reference |
 | --- | --- | --- | --- | --- | --- |
-| namespaced kind | omitted or `RuntimeConfig` (generator namespace), or `ClusterRuntimeConfig` | forbidden (CEL) | generator namespace, which is the caller's | generator namespace | accepted only if it equals the generator namespace; otherwise refused or ignored by the provider, never read |
-| `ClusterGenerator` | omitted or `ClusterRuntimeConfig`; `RuntimeConfig` rejected (CEL) | required (CEL) | that namespace | caller namespace, as in v1 | accepted only if it equals the caller namespace; otherwise refused or ignored by the provider, never read |
+| namespaced kind | omitted or `RuntimeConfig` (generator namespace), or `ClusterRuntimeConfig` | forbidden (CEL) | generator namespace, which is the caller's | generator namespace | accepted only if it equals the generator namespace; otherwise refused or ignored by the provider middleware, never read |
+| `ClusterGenerator` | omitted or `ClusterRuntimeConfig`; `RuntimeConfig` rejected (CEL) | required (CEL) | that namespace | caller namespace, as in v1 | accepted only if it equals the caller namespace; otherwise refused or ignored by the provider middleware, never read |
 
 **Flood gate.** With `--enable-flood-gate` (the default), an `ExternalSecret`
 or `PushSecret` whose out-of-process generator is not `Ready` is not
@@ -927,7 +927,7 @@ reconciled, exactly as for a store.
 
 Store fields that do not belong to a generator object (`controller`,
 `refreshInterval`, `retrySettings`) are not added. The generator controller
-re-validates on the store's default interval, and calls to the runtime use the
+re-validates on the store's default interval, and calls to the provider middleware use the
 store's default retries.
 
 CEL rules, generated by one marker per generator type so that all kinds stay
@@ -956,14 +956,14 @@ What the core does:
   gate.
 - **Dispatch on the spec, not the kind.** `pkg/register/generators.go` keeps
   every in-tree generator. When the resolved spec has `providerConfig`, the
-  resolver hands the call to one core generator that calls the runtime instead
+  resolver hands the call to one core generator that calls the provider middleware instead
   of the in-tree code. A `ClusterGenerator` with `spec.providerConfig` is
   dispatched the same way, before `clusterGeneratorToVirtual` (which only
   applies to the inline union), and its `RequestContext.source` names the
   `ClusterGenerator`.
 - **`GeneratorState`.** `spec.resource` records the generator as it was at
-  `Generate` time, and `spec.state` records the provider's opaque state.
-  `Cleanup` is sent to the runtime and configuration recorded there. The core
+  `Generate` time, and `spec.state` records the provider middleware's opaque state.
+  `Cleanup` is sent to the provider middleware and configuration recorded there. The core
   writes the `GeneratorState` before every out-of-process `Generate` on a
   configuration that advertises `Cleanup`, and uses
   its uid as the operation id, so a lost response can be retried or cleaned up
@@ -983,14 +983,14 @@ What the core does:
 
 The migration path is the store's, applied to generators:
 
-1. **Opt in.** With the flag on, a user installs the provider and runs
+1. **Opt in.** With the flag on, a user installs the provider middleware and runs
    `esoctl migrate generator <kind>/<name>`. It writes the provider
    configuration and edits the generator to `runtimeRef` + `providerConfig`,
    keeping its name, so nothing that references it changes. Inline and
    out-of-process generators run side by side.
 2. **Warn.** Once a provider chart for a kind is published, the generator
    controller sets `Deprecated=True` on every inline generator of that kind and
-   emits a warning event naming the provider to install and the `esoctl`
+   emits a warning event naming the provider middleware to install and the `esoctl`
    command to run. Nothing else changes; the generator keeps working in
    process. A `ClusterGenerator` is warned the same way, by its `spec.kind`,
    and `esoctl migrate generator` converts it too: it moves the inline member
@@ -1052,7 +1052,7 @@ metadata:
   namespace: team-a
 spec:
   runtimeRef:
-    kind: ClusterRuntimeConfig       # the shared runtime; explicit because a SecretStore
+    kind: ClusterRuntimeConfig       # the shared provider middleware; explicit because a SecretStore
     name: aws                        # defaults to a RuntimeConfig in its own namespace
   providerConfig:
     gvkRef:
@@ -1061,7 +1061,7 @@ spec:
       name: aws-prod                   # namespace forbidden: always team-a
 ```
 
-On the wire: `provider_config = {SecretsManager, aws-prod, team-a}`, `context.caller_namespace = team-a`, `context.credential_namespace = team-a`, `allow_explicit_credential_namespace = false`. The provider mints a token for `team-a/app-secrets`.
+On the wire: `provider_config = {SecretsManager, aws-prod, team-a}`, `context.caller_namespace = team-a`, `context.credential_namespace = team-a`, `allow_explicit_credential_namespace = false`. The provider middleware mints a token for `team-a/app-secrets`.
 
 **A referent `ClusterSecretStore`: one store, one CR, each tenant's own identity.**
 
@@ -1121,7 +1121,7 @@ spec:
       key: /team-b/prod/db
 ```
 
-On the wire for team-b: `provider_config = {SecretsManager, aws-shared, external-secrets-system}`, `context.caller_namespace = team-b`, `context.credential_namespace = team-b`, `allow_explicit_credential_namespace = true`. The provider loads the one CR and mints a token for `team-b/app-secrets`. Three hundred namespaces, one CR, one store. The store reports `Ready=True` with reason `ValidationUnknown`, as a referent `ClusterSecretStore` does today. Provider RBAC: `serviceaccounts/token` across the served namespaces (the chart's opt-in `ClusterRole`).
+On the wire for team-b: `provider_config = {SecretsManager, aws-shared, external-secrets-system}`, `context.caller_namespace = team-b`, `context.credential_namespace = team-b`, `allow_explicit_credential_namespace = true`. The provider middleware loads the one CR and mints a token for `team-b/app-secrets`. Three hundred namespaces, one CR, one store. The store reports `Ready=True` with reason `ValidationUnknown`, as a referent `ClusterSecretStore` does today. Provider RBAC: `serviceaccounts/token` across the served namespaces (the chart's opt-in `ClusterRole`).
 
 **A non-referent `ClusterSecretStore`: one identity for every caller.**
 
@@ -1157,7 +1157,7 @@ spec:
   - namespaces: [team-a, team-b]
 ```
 
-On the wire from team-a: `credential_namespace = team-a` and `allow_explicit_credential_namespace = true`, but the reference carries `namespace: external-secrets-system`, so the provider uses `external-secrets-system/eso-provider-aws` for every caller. This store validates fully (`Ready=True`, `Valid`). Provider RBAC: one `Role` in `external-secrets-system`.
+On the wire from team-a: `credential_namespace = team-a` and `allow_explicit_credential_namespace = true`, but the reference carries `namespace: external-secrets-system`, so the provider middleware uses `external-secrets-system/eso-provider-aws` for every caller. This store validates fully (`Ready=True`, `Valid`). Provider RBAC: one `Role` in `external-secrets-system`.
 
 **A namespace-scoped ESO install** (ESO and the provider chart are installed in `team-a` with `Role`s only, so they cannot read a cluster-scoped `ClusterRuntimeConfig`):
 
@@ -1176,7 +1176,7 @@ spec:
 | --- | --- | --- | --- |
 | Platform team | `ClusterRuntimeConfig` | runtime config, CR `aws-shared`, the store | runtime config, CR `aws-platform`, the store |
 | Tenant | CR `aws-prod`, `SecretStore`, a `ServiceAccount` | one `ServiceAccount` | nothing |
-| Provider RBAC (example; each provider declares the set its backend needs) | `serviceaccounts/token` in served namespaces | cluster-wide `serviceaccounts/token` (opt-in) | one `Role` in `external-secrets-system` |
+| Provider RBAC (example; each provider middleware declares the set its backend needs) | `serviceaccounts/token` in served namespaces | cluster-wide `serviceaccounts/token` (opt-in) | one `Role` in `external-secrets-system` |
 
 ## *(new)* User experience comparison
 
@@ -1191,9 +1191,9 @@ spec:
 
 ## *(new)* Install requirements
 
-Default path (`tls.issuer: Managed` with `auth.clientCertificate`), per provider: the provider's Helm chart installs its CRD(s), a `Deployment`, a `Service`, a `ServiceAccount`, a namespaced `Role`/`RoleBinding` (for example: read its own CRs; read Secrets/ServiceAccounts in the namespaces it serves; the exact rules are each provider's to declare, to be detailed on further documents), an empty server-certificate Secret plus a `Role`/`RoleBinding` that allows the ESO cert-controller to fill that one Secret, a `(Cluster)RuntimeConfig`, and optionally a `NetworkPolicy`. On the ESO side: `providerRuntime.enabled=true` turns on the controller flag, the two runtime config CRDs, RBAC for them, and the cert-controller issuer. No cert-manager, no new operator.
+Default path (`tls.issuer: Managed` with `auth.clientCertificate`), per provider: the provider middleware's Helm chart installs its CRD(s), a `Deployment`, a `Service`, a `ServiceAccount`, a namespaced `Role`/`RoleBinding` (for example: read its own CRs; read Secrets/ServiceAccounts in the namespaces it serves; the exact rules are each provider middleware's to declare, to be detailed on further documents), an empty server-certificate Secret plus a `Role`/`RoleBinding` that allows the ESO cert-controller to fill that one Secret, a `(Cluster)RuntimeConfig`, and optionally a `NetworkPolicy`. On the ESO side: `providerRuntime.enabled=true` turns on the controller flag, the two runtime config CRDs, RBAC for them, and the cert-controller issuer. No cert-manager, no new operator.
 
-cert-manager path (`tls.issuer: External`): the user (or the provider chart, when `certManager.enabled`) creates a server `Certificate` for the provider and a client `Certificate` whose Secret the runtime config references through `auth.clientCertificate.secretRef`. cert-controller does nothing for that runtime config.
+cert-manager path (`tls.issuer: External`): the user (or the provider chart, when `certManager.enabled`) creates a server `Certificate` for the provider middleware and a client `Certificate` whose Secret the runtime config references through `auth.clientCertificate.secretRef`. cert-controller does nothing for that runtime config.
 
 IPC path (`endpoint.socket`): no Service, no certificates, no cert-controller. The provider image is referenced from the ESO chart as a sidecar (`providerRuntime.sidecars`), which also renders the runtime config. Development compositions (`HTTP(dev)`, `HTTPS(dev)`) additionally need the controller flag `--experimental-allow-insecure-provider-transport`; the chart exposes it as `providerRuntime.allowInsecureTransport` and refuses to render it unless `providerRuntime.enabled` is also set.
 
@@ -1201,7 +1201,7 @@ IPC path (`endpoint.socket`): no Service, no certificates, no cert-controller. T
 
 1. **Semantic migration inside `v1`.** Users replace `spec.provider.<name>` with `spec.providerConfig` + `spec.runtimeRef` and create the provider CR. `esoctl migrate store` reads a v1 store and emits the provider CR and the edited store, keeping names so no `ExternalSecret` changes. Both forms coexist indefinitely; a cluster can run in-process and out-of-process stores side by side.
    Generators follow the same path without touching any `ExternalSecret`: `esoctl migrate generator` edits the generator object itself (see "Deprecating inline generators").
-2. **Chart-managed runtime configs.** Installing a provider chart creates its `(Cluster)RuntimeConfig`, so the documented path is "install the provider, point the store at it".
+2. **Chart-managed runtime configs.** Installing a provider chart creates its `(Cluster)RuntimeConfig`, so the documented path is "install the provider middleware, point the store at it".
 3. **Clean `v2alpha1` store.** Only after the `v1` clean subset is in use: `external-secrets.io/v2alpha1 SecretStore` without `spec.provider`, `runtimeRef` and `providerConfig` required. Introducing it earlier would require lossless conversion between an object with an inline union and one without, which does not exist; the #6245 authors reached the same conclusion. The path there is staged, one release each: the controller first emits deprecation warnings for inline `spec.provider` stores, then stops serving them, then the field is removed from the `v1` CRD, and only then is `v2alpha1` served.
 4. **Deprecation** of in-process providers follows PR #7124 and `DEPRECATING.md`; not part of this design.
 
@@ -1211,26 +1211,26 @@ Rejected: a "compatibility mode" where a `v1` store keeps `spec.provider` and ad
 
 1. How do we handle provider authentication? Should it be configured on the outer layer or provider-specific CR?
    **Answer:** on the provider CR. Authentication is provider-specific (IRSA, Workload Identity, token, ...), so its schema belongs to the provider. The core contributes only the namespace resolution rules above and passes the resolved namespace in `RequestContext`.
-2. What happens when a provider needs to expose custom status conditions?
-   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider never writes ESO status (to be detailed on further documents). The store's `Ready` condition carries the provider's `Validate` result message.
+2. What happens when a provider middleware needs to expose custom status conditions?
+   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status (to be detailed on further documents). The store's `Ready` condition carries the provider middleware's `Validate` result message.
 3. How do we version provider-specific APIs independently from ESO Core?
    **Answer:** they are separate CRDs in separate groups, shipped by the provider chart, with types in the provider module. The core references them by `apiVersion/kind/name` strings only.
 4. Can we provide a middle-ground solution that combines benefits of both approaches?
-   **Answer:** Option 3 is that middle ground: the common fields and scoping stay on the store (Option 1's benefit) and the provider owns its schema with no cluster-scoped variants (Option 2's benefit), without touching `ExternalSecret`.
+   **Answer:** Option 3 is that middle ground: the common fields and scoping stay on the store (Option 1's benefit) and the provider middleware owns its schema with no cluster-scoped variants (Option 2's benefit), without touching `ExternalSecret`.
 5. Why does the provider configuration reference live on the `SecretStore` and not on the `RuntimeConfig`?
-   **Answer:** tenancy. `RuntimeConfig` and `ClusterRuntimeConfig` are privileged objects: they say which endpoint the core dials and with which client identity, so only whoever installs ESO and the providers may write them. If the runtime config also named the provider configuration, every store author would need a runtime config of their own, or write access to a shared one. The split follows the two personas: the platform team owns *where* a provider runs (`runtimeRef`), the store author owns *what* it is configured with (`providerConfig`).
-6. Why do provider configuration objects exist at all, instead of one provider deployment per configuration?
-   **Answer:** so that one provider deployment serves every configuration. The runtime config names a deployment, and each store names the configuration that deployment should use for its calls. Without a separate configuration object, every region, account or role would need its own deployment, `Service`, certificates and runtime config.
+   **Answer:** tenancy. `RuntimeConfig` and `ClusterRuntimeConfig` are privileged objects: they say which endpoint the core dials and with which client identity, so only whoever installs ESO and the provider middlewares may write them. If the runtime config also named the provider configuration, every store author would need a runtime config of their own, or write access to a shared one. The split follows the two personas: the platform team owns *where* a provider middleware runs (`runtimeRef`), the store author owns *what* it is configured with (`providerConfig`).
+6. Why do provider configuration objects exist at all, instead of one provider middleware deployment per configuration?
+   **Answer:** so that one provider middleware deployment serves every configuration. The runtime config names a deployment, and each store names the configuration that deployment should use for its calls. Without a separate configuration object, every region, account or role would need its own deployment, `Service`, certificates and runtime config.
 
 Let's consider multiple cases:
 
-1) The deployer of the runtime does not want its users to request a config for "teamA" or "teamB" -> It's possible, just use the deployer-provided `runtimeA` or `runtimeB`.
-2) If the deployer of runtime does want to deploy a runtime with multiple profiles/configs (`teamA-profile` and `teamB-profile`), it wants to allow team A to request `teamA-profile` (but not `teamB-profile`). With this model, as team A has access to write a `teamA` `SecretStore` in the namespace(s) known for teamA, then the platform admin can validate whether Team A's `SecretStore` refering to a config is valid. If the GVK is namespace based, a ns check might be enough! But all that validation is left to the admin, and the behaviour is self-service.
+1) The deployer of the provider middleware does not want its users to request a config for "teamA" or "teamB" -> It's possible, just use the deployer-provided `runtimeA` or `runtimeB`.
+2) If the deployer of runtime does want to deploy a provider middleware with multiple profiles/configs (`teamA-profile` and `teamB-profile`), it wants to allow team A to request `teamA-profile` (but not `teamB-profile`). With this model, as team A has access to write a `teamA` `SecretStore` in the namespace(s) known for teamA, then the platform admin can validate whether Team A's `SecretStore` refering to a config is valid. If the GVK is namespace based, a ns check might be enough! But all that validation is left to the admin, and the behaviour is self-service.
 
 Without runtimeRef containing config, we are _tying_ the RBAC to case 1 only.
 
 7. Why is `providerConfig` a struct with a `gvkRef` member, rather than a plain reference or a string?
-   **Answer:** so the API can grow. A GVK reference is how Kubernetes users already name an object, and it is enough for milestone 1. Providers that keep their configuration elsewhere may later want to name it by key (`keyRef`), by identifier (`uuidRef`) or by selector (`labelSelector`). Each can become a new member of the union without changing existing stores. The core forwards whichever member is set and never interprets it, so the kind behind a `gvkRef` can be anything the provider understands, including a v1 `Secret` or `ConfigMap`.
+   **Answer:** so the API can grow. A GVK reference is how Kubernetes users already name an object, and it is enough for milestone 1. Providers that keep their configuration elsewhere may later want to name it by key (`keyRef`), by identifier (`uuidRef`) or by selector (`labelSelector`). Each can become a new member of the union without changing existing stores. The core forwards whichever member is set and never interprets it, so the kind behind a `gvkRef` can be anything the provider middleware understands, including a v1 `Secret` or `ConfigMap`.
 8. Why is there a namespaced `RuntimeConfig` at all?
    **Answer:** for ESO installs scoped to a single namespace. Such an install runs with `Role`s only and cannot read a cluster-scoped object, so a `ClusterRuntimeConfig` would be unusable there. In a cluster-wide install, `ClusterRuntimeConfig` is the normal case. The namespaced variant is no less privileged: it decides what the core dials, including a Unix socket on the controller's file system.
 9. Are generators covered?

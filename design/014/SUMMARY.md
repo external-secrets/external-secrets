@@ -2,7 +2,7 @@
 
 Separate Out of Tree Providers via dedicated Custom Resources for them.
 Providers are deployed separately from core ESO, and reconcile a dedicated CRD group
-for that provider. New Core-Related CRDs are added for ESO to know where a provider is,
+for that provider. New Core-Related CRDs are added for ESO to know where a provider middleware is,
 and how to communicate with it.
 
 Minimal manifests for the simple case are in [`examples/`](./examples/): a

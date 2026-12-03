@@ -1,7 +1,8 @@
 # ESO ⇄ Provider Contract
 
-This document defines what the ESO core and a provider runtime say to each
-other: which operations exist, what data each one carries, and what each error
+This document defines what the ESO core and a provider middleware (the
+out-of-process program that runs a provider's code; README "Terminology") say
+to each other: which operations exist, what data each one carries, and what each error
 means. It does not define how the bytes travel. That is the job of a
 **binding**, and each runtime config picks one with `spec.protocol`:
 
@@ -14,14 +15,14 @@ connection itself (address or socket, TLS, client authentication) comes from
 the runtime config, as described in [API.md](./API.md) "Transport compositions".
 
 ```
-  ESO core ──── contract (this document) ────► provider runtime
+  ESO core ──── contract (this document) ────► provider middleware
                encoded by a binding:     grpc | http
                carried by a composition: endpoint · tls · auth
 ```
 
 ## Services and operations
 
-A provider runtime is one process that serves three services. All of them use
+A provider middleware is one process that serves three services. All of them use
 the same contract version, so one version negotiation covers all of them.
 
 | Service | Operations | Who calls it |
@@ -61,11 +62,11 @@ Every operation is unary: one request, then one response or one error.
 
 ### Runtime and Health
 
-- **`Describe`** tells the core what this runtime is:
+- **`Describe`** tells the core what this provider middleware is:
   - its name and version;
   - the contract versions it speaks;
   - the configuration kinds it serves (`serves`), for stores and generators
-    alike. These are GVKs the runtime understands, not necessarily CRDs: a
+    alike. These are GVKs the provider middleware understands, not necessarily CRDs: a
     `gvkRef` may name a `Secret` or a `ConfigMap`;
   - its maintenance status: `MAINTAINED`, `NOT_MAINTAINED` or `DEPRECATED`, as
     v1's `esv1.MaintenanceStatus`.
@@ -73,7 +74,7 @@ Every operation is unary: one request, then one response or one error.
   Only the runtime config controller calls it: on every change to the runtime
   config, and every `spec.refreshInterval` otherwise (default: the store
   requeue interval, 5m). It copies the answer into the runtime config status,
-  so a provider upgrade that changes what the runtime serves shows up within
+  so a provider middleware upgrade that changes what the provider middleware serves shows up within
   one interval. Every other controller (store,
   generator, `ExternalSecret`, `PushSecret`) reads that status and never calls
   `Describe`: a configuration whose kind is not in `status.serves` is refused
@@ -81,12 +82,12 @@ Every operation is unary: one request, then one response or one error.
   capabilities: those belong to one configuration and come from
   `Capabilities`.
 
-  A runtime that reports `NOT_MAINTAINED` or `DEPRECATED` gets the same Warning
+  A provider middleware that reports `NOT_MAINTAINED` or `DEPRECATED` gets the same Warning
   events v1 emits for an unmaintained provider (`StoreUnmaintained`,
   `StoreDeprecated`), on every store and generator that uses it, and the
   runtime config shows the status in `status.maintenance`. An unset status is
   treated as no claim: nothing is emitted.
-- **`Check`** answers one question: can this runtime serve calls right now?
+- **`Check`** answers one question: can this provider middleware serve calls right now?
   The answer is `SERVING` or `NOT_SERVING`. It is the standard gRPC health
   check, so off-the-shelf libraries implement it.
 
@@ -107,12 +108,12 @@ Every operation is unary: one request, then one response or one error.
   `FailedPrecondition`; a credential or permission the backend or the
   Kubernetes API refuses is `PermissionDenied` (see "Errors"). Both leave the
   store or generator `Ready=False` with reason `ProviderValidationFailed` and
-  the provider's message. `Validate` may also return warnings, which the core
+  the provider middleware's message. `Validate` may also return warnings, which the core
   turns into events on the object. This is also an extension point for any
   other validation conditions - e.g. authN/authZ denied between ESO and the
   Provider, etc.
 - **`Capabilities`** lists the operations one configuration supports. It is
-  the only source of capabilities: a runtime may serve a read-only kind next
+  the only source of capabilities: a provider middleware may serve a read-only kind next
   to a read-write one, and a generate-only kind next to both, and credentials
   can narrow what one configuration may do.
 
@@ -126,7 +127,7 @@ Every operation is unary: one request, then one response or one error.
 - **`GetAllSecrets`** returns every secret matching a `find` query (path, name
   regexp, tags), keyed by name.
 - **`PushSecret`** writes one entry of a source Secret to a remote key. The
-  core renders templates before the call; a provider never sees a template.
+  core renders templates before the call; a provider middleware never sees a template.
 - **`DeleteSecret`** removes what `PushSecret` wrote. Deleting something that
   does not exist succeeds, so a retried delete, or a delete after someone
   cleaned up by hand, does not leave the `PushSecret` stuck on its finalizer.
@@ -137,7 +138,7 @@ Every operation is unary: one request, then one response or one error.
 
 - **`Generate`** creates new values: a token, a password, a set of short-lived
   credentials. It returns them together with an opaque **state**, which is
-  whatever the provider needs later to revoke them. The core stores the state
+  whatever the provider middleware needs later to revoke them. The core stores the state
   in a `GeneratorState` object, exactly as v1 does for in-process generators.
 - **`Cleanup`** receives that state back and revokes what `Generate` created.
   The `GeneratorState` controller calls it when the values are rotated or the
@@ -166,8 +167,8 @@ metadata:
   credential, even short-lived. Knowing a certificate's serial number must not
   be the same as holding its key.
 - **When `Cleanup` truly needs a secret** (a backend that can only revoke with
-  the token it issued), the provider keeps it in its own store, or encrypts it
-  with a key only the provider holds, and puts the reference or the ciphertext
+  the token it issued), the provider middleware keeps it in its own store, or encrypts it
+  with a key only the provider middleware holds, and puts the reference or the ciphertext
   in `State`.
 
 The conformance suite checks that no generated value appears in `State`. A
@@ -204,7 +205,7 @@ capability strings it does not know, so new ones can be added later.
 
 ## Authentication
 
-Before a provider runs any operation, both sides know who they are talking to.
+Before a provider middleware runs any operation, both sides know who they are talking to.
 This happens the same way whichever binding carries the call: a binding only
 decides how the bytes, and the reserved bearer token, travel. What is used
 comes from the runtime config's composition (`endpoint`, `tls`, `auth`,
@@ -213,7 +214,7 @@ rotated is to be detailed on further documents.
 
 Authentication answers two questions, in this order.
 
-**1. Is this the runtime the runtime config names?** The core checks the
+**1. Is this the provider middleware the runtime config names?** The core checks the
 server.
 
 - With `tls.enabled`, the server certificate must chain to the CA the runtime
@@ -225,10 +226,10 @@ server.
   `ClusterRuntimeConfig`.
 - `insecureSkipVerify` skips this check. It is a development-only composition.
 
-**2. Is this caller the ESO core?** The provider checks the client, as the
+**2. Is this caller the ESO core?** The provider middleware checks the client, as the
 runtime config's `auth` says:
 
-| `auth` | Checked | What the provider verifies |
+| `auth` | Checked | What the provider middleware verifies |
 | --- | --- | --- |
 | `clientCertificate` | once per connection, in the TLS handshake | the client certificate chains to the client CA it was given for this runtime config: the runtime config's managed CA, or the operator's |
 | `serviceAccountToken` *(reserved)* | on every call, before the operation runs | the bearer token in the call metadata, with a `TokenReview`: authenticated, issued for the runtime config's audience (default: its name), and belonging to the ESO controller's ServiceAccount |
@@ -239,7 +240,7 @@ runtime config's `auth` says:
 sequenceDiagram
     autonumber
     participant C as ESO core (client for one runtime config)
-    participant P as Provider runtime
+    participant P as Provider middleware
     participant K as Kubernetes API
 
     C->>C: resolve runtimeRef: endpoint, tls, auth
@@ -270,10 +271,10 @@ sequenceDiagram
 
 Rules both sides follow:
 
-- **Authenticate before dispatch.** A provider never runs an operation, and
+- **Authenticate before dispatch.** A provider middleware never runs an operation, and
   never reads its configuration, for a caller it has not authenticated. A
   missing or invalid bearer token gets `Unauthenticated`.
-- **A rejected handshake is an authentication failure.** When the provider
+- **A rejected handshake is an authentication failure.** When the provider middleware
   rejects the client certificate in the handshake, no code comes back. The core
   classifies that handshake failure (a TLS alert from the server such as
   `bad_certificate`, `certificate_required` or `unknown_ca`) as `Unauthenticated`, so the outcome is the
@@ -285,14 +286,14 @@ Rules both sides follow:
   whenever it is older than the runtime config's `spec.maxConnectionAge`
   (default 1h), so rotated certificates take effect. Each binding gives
   the details.
-- **Authentication is not authorization.** It tells a provider that the call
+- **Authentication is not authorization.** It tells a provider middleware that the call
   comes from the ESO core, and nothing more. Whether this request may touch this
   secret is decided on `RequestContext` (P8).
 
 | Failure | Runtime config (`Check`, `Describe`) | Store or generator (`Validate`) | `ExternalSecret` / `PushSecret` |
 | --- | --- | --- | --- |
 | the core cannot verify the server | `Ready=False`, `TLSConfigFailed` | `Ready=False`, `RuntimeNotReady` | `SecretSyncedError` / `Errored` |
-| the provider rejects the core (`Unauthenticated`) | `Ready=False`, `AuthenticationFailed` | `Ready=False`, `ProviderAuthenticationFailed` | `SecretSyncedError` / `Errored`, requeue |
+| the provider middleware rejects the core (`Unauthenticated`) | `Ready=False`, `AuthenticationFailed` | `Ready=False`, `ProviderAuthenticationFailed` | `SecretSyncedError` / `Errored`, requeue |
 
 ## Flows
 
@@ -300,9 +301,9 @@ The diagrams below use the running example of this design: the AWS provider
 runs once in `external-secrets-system`, and tenants `team-a` and `team-b` use
 it.
 
-### Registering a provider runtime
+### Registering a provider middleware
 
-Installing the provider's chart creates its Deployment, Service, CRDs and a
+Installing the provider middleware's chart creates its Deployment, Service, CRDs and a
 `ClusterRuntimeConfig`. From then on, the runtime config controller owns the
 relationship.
 
@@ -313,11 +314,11 @@ sequenceDiagram
     participant K as Kubernetes API
     participant CertC as ESO cert-controller
     participant RCC as ESO runtime config controller
-    participant P as Provider runtime (aws)
+    participant P as Provider middleware (aws)
 
     Admin->>K: helm install provider-aws<br/>(Deployment, Service, CRDs, ClusterRuntimeConfig "aws")
     K-->>CertC: ClusterRuntimeConfig created (tls.issuer: Managed)
-    CertC->>K: write server certificate into the provider's Secret
+    CertC->>K: write server certificate into the provider middleware's Secret
     K-->>RCC: ClusterRuntimeConfig created
     RCC->>RCC: build a client from endpoint, protocol, tls, auth
     RCC->>P: TLS handshake (see Authentication)
@@ -343,9 +344,9 @@ The controller repeats the health check and `Describe` every
 `spec.refreshInterval`, and on every change to the runtime config. If `Check`
 fails, the runtime config is `Ready=False` with reason `Unreachable`. If no
 contract version overlaps, or a pinned version is not served, the reason is
-`IncompatibleProtocol`. If the runtime
+`IncompatibleProtocol`. If the provider middleware
 rejects the core's client certificate, the reason is `AuthenticationFailed`; if
-the core cannot verify the runtime's server certificate, it is `TLSConfigFailed`.
+the core cannot verify the provider middleware's server certificate, it is `TLSConfigFailed`.
 The connection built here is the one every later call to this runtime config
 reuses.
 
@@ -360,7 +361,7 @@ sequenceDiagram
     actor Tenant as team-a
     participant K as Kubernetes API
     participant SC as ESO store controller
-    participant P as Provider runtime (aws)
+    participant P as Provider middleware (aws)
     participant B as AWS Secrets Manager
 
     Tenant->>K: SecretsManager "aws-prod" (provider configuration)<br/>SecretStore "aws-prod" (runtimeRef, providerConfig)
@@ -380,7 +381,7 @@ sequenceDiagram
     SC->>K: status: Ready=True (Valid), capabilities: ReadWrite
 ```
 
-The core reads the runtime config, never the provider's configuration. Only the provider
+The core reads the runtime config, never the provider middleware's configuration. Only the provider middleware
 reads `SecretsManager` objects and the credentials they reference.
 
 ### Reading a secret
@@ -395,7 +396,7 @@ sequenceDiagram
     autonumber
     participant K as Kubernetes API
     participant EC as ESO ExternalSecret controller
-    participant P as Provider runtime (aws)
+    participant P as Provider middleware (aws)
     participant B as AWS Secrets Manager
 
     K-->>EC: ExternalSecret team-b/app-config due for refresh
@@ -441,7 +442,7 @@ sequenceDiagram
     participant K as Kubernetes API
     participant EC as ESO ExternalSecret controller
     participant GC as ESO GeneratorState controller
-    participant P as Provider runtime (vault)
+    participant P as Provider middleware (vault)
     participant B as Vault
 
     K-->>EC: ExternalSecret team-a/db due for refresh
@@ -473,7 +474,7 @@ sequenceDiagram
 where the configuration lives. In v1 the recorded generator manifest *is* the
 configuration, so the `GeneratorState` snapshot is enough to clean up. Here the
 configuration is a provider-owned object that the core never reads, so the
-snapshot must come from the provider: `State` carries the configuration fields
+snapshot must come from the provider middleware: `State` carries the configuration fields
 `Cleanup` needs (for Vault: the server address, the auth reference and the
 lease id), with credential *references* but never credential values
 (obligation 7). Values are then revoked by the configuration that created them,
@@ -492,14 +493,14 @@ applies.
 - A `Generate` that fails, for example with `Unavailable` or
   `DeadlineExceeded`, leaves the `GeneratorState` without state. The next
   reconcile finds it and calls `Generate` again with the same `operationId`.
-  The provider must not leave a second live generation behind for that id
+  The provider middleware must not leave a second live generation behind for that id
   (obligation 7).
 - When a `GeneratorState` that still has no state is garbage-collected (for
   example, the `ExternalSecret` was deleted), the core calls `Cleanup` with its
-  `operationId` and an empty `state`. The provider revokes whatever it created
+  `operationId` and an empty `state`. The provider middleware revokes whatever it created
   under that id, or answers success if it created nothing.
 - A `Generate` that outlives its call deadline must not create anything
-  afterwards. The provider abandons it when the deadline passes, and once
+  afterwards. The provider middleware abandons it when the deadline passes, and once
   `Cleanup` has succeeded for an `operationId`, a later `Generate` with that id
   creates nothing and fails with `FailedPrecondition`. Together with the
   `ExternalSecret` reconcile being serialized per object and the garbage
@@ -527,14 +528,14 @@ must fill; a receiver may reject a request that leaves one empty with
 // spec.providerConfig union of a SecretStore, a ClusterSecretStore or an
 // out-of-process generator: exactly one member is set. The core forwards the member
 // it was given, never the configuration itself (P1). Later members (KeyRef,
-// UUIDRef, LabelSelector) are additive. A provider that receives no member it
+// UUIDRef, LabelSelector) are additive. A provider middleware that receives no member it
 // understands answers InvalidArgument.
 type ProviderConfigReference struct {
 	GVKRef *GVKReference // the only member in v1alpha1
 }
 
 // GVKReference names the configuration as an object: usually a provider-owned
-// custom resource, but any kind the provider understands is valid.
+// custom resource, but any kind the provider middleware understands is valid.
 type GVKReference struct {
 	ApiVersion string // required. Group/version of the configuration kind.
 	Kind       string // required. e.g. SecretsManager. Listed in the runtime config's
@@ -545,7 +546,7 @@ type GVKReference struct {
 	                  // is configuration that team-a controls.
 }
 
-// ObjectReference identifies a Kubernetes object, so that a provider can log,
+// ObjectReference identifies a Kubernetes object, so that a provider middleware can log,
 // cache and authorize on it without reading it.
 type ObjectReference struct {
 	ApiVersion string // required.
@@ -577,7 +578,7 @@ type RequestContext struct {
 	// created. Nil for Validate and Capabilities, which have no caller. For
 	// Cleanup, it is the owner recorded in the GeneratorState, which may no longer
 	// exist. Only that reference is recorded, so on Cleanup Request.Labels and
-	// Request.Annotations are empty: a provider must not authorize Cleanup on them.
+	// Request.Annotations are empty: a provider middleware must not authorize Cleanup on them.
 	Request *ObjectReference
 
 	// Source is the object the request resolved through: a SecretStore, a
@@ -609,7 +610,7 @@ type RequestContext struct {
 }
 ```
 
-The core computes the namespace fields from the source kind. The provider
+The core computes the namespace fields from the source kind. The provider middleware
 rejects a context that does not match this table with `InvalidArgument`:
 
 | `Source.Kind` | `ProviderConfigReference.Namespace` | `CredentialNamespace` | `AllowExplicitCredentialNamespace` |
@@ -623,7 +624,7 @@ rejects a context that does not match this table with `InvalidArgument`:
 compared with it. A namespaced generator follows the `SecretStore` row. A
 `ClusterGenerator` keeps v1's generator behaviour: credentials resolve in the
 caller's namespace, as on a `ClusterSecretStore`, but an explicit namespace
-is never honoured (P9). The provider tells a store from a generator by
+is never honoured (P9). The provider middleware tells a store from a generator by
 `Source.ApiVersion`: generators are in `generators.external-secrets.io`.
 
 ### Resolved
@@ -678,7 +679,7 @@ type ServedKind struct {
 
 // Health is grpc.health.v1, used as is.
 type HealthCheckRequest struct {
-	Service string // always "": the core asks about the runtime as a whole
+	Service string // always "": the core asks about the provider middleware as a whole
 }
 
 type HealthCheckResponse struct {
@@ -703,7 +704,7 @@ type ValidateResponse struct {
 type ValidationResult int32
 
 const (
-	ValidationResultUnspecified ValidationResult = 0 // a provider bug; the core treats it as Internal
+	ValidationResultUnspecified ValidationResult = 0 // a provider middleware bug; the core treats it as Internal
 	ValidationResultValid       ValidationResult = 1
 	ValidationResultUnknown     ValidationResult = 2 // no caller to resolve credentials for
 )
@@ -954,8 +955,8 @@ anything else.
 | Entry | When | Meaning |
 | --- | --- | --- |
 | request id | always | Unique per call. The core logs it together with `credentialNamespace`. Providers should log it on every line about the call. |
-| deadline | always | From the runtime config's `spec.timeout` (default 30s). A provider should stop working once it passes, because the core has already given up. |
-| bearer token | only with `auth.serviceAccountToken` *(reserved)* | A projected ServiceAccount token of the ESO controller. The provider validates it with `TokenReview`. It is never logged. |
+| deadline | always | From the runtime config's `spec.timeout` (default 30s). A provider middleware should stop working once it passes, because the core has already given up. |
+| bearer token | only with `auth.serviceAccountToken` *(reserved)* | A projected ServiceAccount token of the ESO controller. The provider middleware validates it with `TokenReview`. It is never logged. |
 
 Credentials never travel inside a request or response message.
 
@@ -968,17 +969,17 @@ detail. The core decides what to do from the code alone. These are the codes
 gRPC and Connect share; each binding encodes them natively. Any other code is
 treated as `Unknown`.
 
-| Code | The provider returns it when | Outcome on `Validate` / `Capabilities` | Outcome on a read, write or generator call |
+| Code | The provider middleware returns it when | Outcome on `Validate` / `Capabilities` | Outcome on a read, write or generator call |
 | --- | --- | --- | --- |
 | `NotFound` | the remote secret does not exist, and for nothing else. A missing configuration is `FailedPrecondition` | store `Ready=False`, `ProviderValidationFailed` | `esv1.NoSecretErr`, so `deletionPolicy` applies |
 | `InvalidArgument` | the request is malformed (empty key, unknown decoding strategy) or its `RequestContext` is inconsistent | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`, no immediate retry |
 | `FailedPrecondition` | the configuration is missing or invalid, a referenced Secret or ServiceAccount is missing, or an explicit credential namespace is not allowed (`ExplicitNamespaceNotAllowed`) | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored` |
-| `PermissionDenied` | the backend refused the credentials; the provider's own identity was refused while it resolved the configuration or its credentials (for example `Forbidden` from the Kubernetes API on a Secret, a ServiceAccount token or its configuration kind); or the provider's own authorization refused the request (P8; detail `Unauthorized` by convention) | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`, with the provider's message |
-| `Unauthenticated` | the provider did not accept the core's identity (client certificate or bearer token invalid or absent) | store `Ready=False`, `ProviderAuthenticationFailed`. On `Check` or `Describe`: runtime config `Ready=False`, `AuthenticationFailed` | ES `SecretSyncedError` / PS `Errored`, requeue |
+| `PermissionDenied` | the backend refused the credentials; the provider middleware's own identity was refused while it resolved the configuration or its credentials (for example `Forbidden` from the Kubernetes API on a Secret, a ServiceAccount token or its configuration kind); or the provider middleware's own authorization refused the request (P8; detail `Unauthorized` by convention) | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`, with the provider middleware's message |
+| `Unauthenticated` | the provider middleware did not accept the core's identity (client certificate or bearer token invalid or absent) | store `Ready=False`, `ProviderAuthenticationFailed`. On `Check` or `Describe`: runtime config `Ready=False`, `AuthenticationFailed` | ES `SecretSyncedError` / PS `Errored`, requeue |
 | `Unimplemented` | the operation is not supported for this configuration | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`. Should not happen, because the core checks capabilities first |
 | `AlreadyExists` | `PushSecret` found remote state it will not overwrite | – | PS `Errored`, no immediate retry |
 | `ResourceExhausted` | the backend rate-limited the call | store `Ready=False`, `ProviderUnreachable`, requeue with backoff | requeue with backoff |
-| `Unavailable`, `DeadlineExceeded` | the backend or the runtime is temporarily unreachable. The core's own client also produces these on connection failure or timeout | store `Ready=False`, `ProviderUnreachable` | retried if the operation allows it (P7), then ES `SecretSyncedError` / PS `Errored`, requeue |
+| `Unavailable`, `DeadlineExceeded` | the backend or the provider middleware is temporarily unreachable. The core's own client also produces these on connection failure or timeout | store `Ready=False`, `ProviderUnreachable` | retried if the operation allows it (P7), then ES `SecretSyncedError` / PS `Errored`, requeue |
 | `Internal`, `Unknown` | anything else | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`, requeue |
 
 For generator calls:
@@ -995,19 +996,19 @@ For generator calls:
 All outcomes use reasons that already exist (store reasons in API.md, and
 today's `ExternalSecret` and `PushSecret` reasons). `ExternalSecret` and
 `PushSecret` do not change. `esv1.NotModifiedErr` (webhook provider) has no
-wire equivalent: a provider with nothing to do answers success.
+wire equivalent: a provider middleware with nothing to do answers success.
 
-## What the core sends, what the provider fetches
+## What the core sends, what the provider middleware fetches
 
 The boundary is fixed by the contract, so that a provider author knows what to
 expect on the wire and what to look up:
 
-| | Sent by the core on every call | Fetched by the provider, if it needs it |
+| | Sent by the core on every call | Fetched by the provider middleware, if it needs it |
 | --- | --- | --- |
-| Which configuration | `ProviderConfigReference` (a reference, never the body) | the configuration object it names, from wherever the provider keeps it |
-| Who is asking | `RequestContext`: the requesting object, the store or generator it came through, the caller namespace, the credential namespace and whether an explicit one is allowed | nothing: the provider never reads `external-secrets.io` objects |
+| Which configuration | `ProviderConfigReference` (a reference, never the body) | the configuration object it names, from wherever the provider middleware keeps it |
+| Who is asking | `RequestContext`: the requesting object, the store or generator it came through, the caller namespace, the credential namespace and whether an explicit one is allowed | nothing: the provider middleware never reads `external-secrets.io` objects |
 | Backend credentials | nothing | whatever the configuration points at: a `Secret`, a ServiceAccount token, a workload identity, a database entry |
-| Operation input | the remote reference; for `PushSecret`, the rendered source `Secret` (a subset: name, namespace, labels, annotations, type, data) and the push metadata | nothing: the provider never reads or writes the target or source Kubernetes `Secret` of a sync |
+| Operation input | the remote reference; for `PushSecret`, the rendered source `Secret` (a subset: name, namespace, labels, annotations, type, data) and the push metadata | nothing: the provider middleware never reads or writes the target or source Kubernetes `Secret` of a sync |
 | Per-call metadata | request id, deadline and, when reserved auth is used, a bearer token (P11); labels and the `provider.external-secrets.io/`-prefixed annotations of the requesting object and of the store or generator it came through (P8) | nothing |
 
 Two consequences, both deliberate:
@@ -1015,9 +1016,9 @@ Two consequences, both deliberate:
 - **The core never reads provider configuration and never resolves
   credentials for a provider.** It cannot: it does not know the
   configuration's schema (README D3), and the configuration may not live in
-  Kubernetes at all. A provider that keeps its configuration and credentials
+  Kubernetes at all. A provider middleware that keeps its configuration and credentials
   outside the cluster needs no Kubernetes access whatsoever.
-- **What the provider may read is the provider's least-privilege problem, and
+- **What the provider middleware may read is the provider middleware's least-privilege problem, and
   the provider chart sizes it.** The recommended shape is the narrowest one
   that works: read access to its own configuration kinds, and `secrets get` or
   `serviceaccounts/token create` only in the namespaces it serves, or only on
@@ -1026,7 +1027,7 @@ Two consequences, both deliberate:
   v1, where the one ESO controller holds both permissions cluster-wide for
   every provider.
 
-Per-call data a user wants a provider to see travels as
+Per-call data a user wants a provider middleware to see travels as
 `provider.external-secrets.io/`-prefixed annotations on the requesting
 object, or on the store or generator for data that applies to every call
 through it. `RequestContext` is a message, so new fields are additive within a
@@ -1034,7 +1035,7 @@ contract version (P5).
 
 ## Obligations
 
-### Provider
+### Provider middleware
 
 1. Resolve `providerConfig` to the configuration it names, wherever you keep it
    (P1). Fail with `FailedPrecondition` if it does not exist or does not pass
@@ -1076,7 +1077,7 @@ contract version (P5).
    `Generate` whose `operationId` has already been cleaned up. The guarantee is
    only as strong as the backend. Tag what you create with the id where the
    backend allows it, so that a retry or `Cleanup` can find it. A mapping kept
-   on the provider side cannot close the gap between creating a value and
+   on the provider middleware side cannot close the gap between creating a value and
    recording it, so where the backend cannot tag, give what you create a
    bounded lifetime (a lease TTL, an expiring token) so that an orphan expires,
    and say so in your documentation.
@@ -1109,22 +1110,22 @@ contract version (P5).
 
 ## Contract enforcement
 
-The provider applies the namespace rules, and the core cannot see what the
-provider reads. What happens when a provider does not follow them, by bug or
+The provider middleware applies the namespace rules, and the core cannot see what the
+provider reads. What happens when a provider middleware does not follow them, by bug or
 by design, is answered in layers:
 
-1. **RBAC is the backstop, and the operator sizes it.** A provider can only
+1. **RBAC is the backstop, and the operator sizes it.** A provider middleware can only
    read what its ServiceAccount may read. For the migration of currently in-tree
-   providers, we can tackle that by making the default the provider's chart
+   providers, we can tackle that by making the default the provider middleware's chart
    grants `secrets get` and `serviceaccounts/token create` through a `Role` in
    each namespace it serves (the chart lists them), plus read access to its own
-   configuration kinds there. A provider that resolves credentials in a
+   configuration kinds there. A provider middleware that resolves credentials in a
    namespace it does not serve gets `Forbidden` from the API server, and
    answers `PermissionDenied`.
    The cross-namespace `ClusterRole` needed for referent `ClusterSecretStore`s
    and `ClusterGenerator`s is an explicit opt-in. Granting it is the point at
-   which an operator decides to trust that provider with every tenant's
-   credentials. A provider that should not be trusted that far does not get it,
+   which an operator decides to trust that provider middleware with every tenant's
+   credentials. A provider middleware that should not be trusted that far does not get it,
    and tenants run it through a namespaced `RuntimeConfig` instead.
    Configuration kept outside Kubernetes (P1) still resolves its credentials
    through this RBAC, or through backend credentials the operator chose to give
@@ -1132,11 +1133,11 @@ by design, is answered in layers:
 2. **The SDK makes conformance the easy path.** Providers built on the SDK wrap
    v1 code. The SDK derives the synthetic store kind and the namespace argument
    from `RequestContext`, and the v1 helper `resolvers.SecretKeyRef` applies
-   the rule. Only a provider written from scratch can get it wrong. This is the
+   the rule. Only a provider middleware written from scratch can get it wrong. This is the
    main machanism our current in-tree providers handle this - by leveraging
    common SDKs.
 3. **The conformance suite tests the rule, including negative cases.** It
-   drives the provider through each binding it claims, against a recording fake
+   drives the provider middleware through each binding it claims, against a recording fake
    Kubernetes API, and checks that:
    - references without a namespace resolve in `credentialNamespace`;
    - an explicit namespace is refused through a `SecretStore`, refused or
@@ -1147,7 +1148,7 @@ by design, is answered in layers:
    - nothing under `external-secrets.io` or `generators.external-secrets.io` is
      ever read.
 
-   Under the governance proposal (PR #7124), a provider is listed as supported/
+   Under the governance proposal (PR #7124), a provider middleware is listed as supported/
    maintained only while it passes.
 4. **The core checks the self-report.**
    - When `allowExplicitCredentialNamespace` is false, every namespace in
@@ -1169,12 +1170,12 @@ by design, is answered in layers:
    - `providerUid` and `providerGeneration` are logged and put on events. The
      core does not check them, because it never reads the configuration.
 
-   This catches a buggy provider on its first call, and applies floodgating
-   techniques so this provider isn't used until the issue is fixed.
-   A malicious provider can lie, which is why layers 1 and 5 exist.
-5. **Audit.** Each provider runs under its own ServiceAccount, so the
+   This catches a buggy provider middleware on its first call, and applies floodgating
+   techniques so this provider middleware isn't used until the issue is fixed.
+   A malicious provider middleware can lie, which is why layers 1 and 5 exist.
+5. **Audit.** Each provider middleware runs under its own ServiceAccount, so the
    Kubernetes audit log shows its reads under that identity. The core logs
-   `credentialNamespace` with the request id of every call. A provider that
+   `credentialNamespace` with the request id of every call. A provider middleware that
    reads namespaces its requests never named can be detected afterwards.
 
 The core deliberately does not resolve credentials itself and send them by
@@ -1192,9 +1193,9 @@ what happens when one side is older.
 
 | Change | Lives in | New contract version? | How support is discovered | Older peer |
 | --- | --- | --- | --- | --- |
-| New authentication mechanism | `RuntimeConfig.spec.auth` (or `tls`), plus one call-metadata entry if it travels per call | no | not discovered: the operator configures both sides | older provider: `Unauthenticated`, runtime config `AuthenticationFailed`. Older core: reserved field, `ProtocolNotSupported` |
-| New binding or transport | `RuntimeConfig.spec.protocol` (or `endpoint`), plus a `PROTOCOL_<NAME>.md` | no | not discovered: the operator configures both sides | older core: `ProtocolNotSupported`. Older provider: `Unreachable` or `IncompatibleProtocol` |
-| New field or operation on an existing service | `provider.proto`, same package | no, if additive | a capability string, when the core must know the provider honours it | older provider: ignores the field, or never gets the call because the capability is missing |
+| New authentication mechanism | `RuntimeConfig.spec.auth` (or `tls`), plus one call-metadata entry if it travels per call | no | not discovered: the operator configures both sides | older provider middleware: `Unauthenticated`, runtime config `AuthenticationFailed`. Older core: reserved field, `ProtocolNotSupported` |
+| New binding or transport | `RuntimeConfig.spec.protocol` (or `endpoint`), plus a `PROTOCOL_<NAME>.md` | no | not discovered: the operator configures both sides | older core: `ProtocolNotSupported`. Older provider middleware: `Unreachable` or `IncompatibleProtocol` |
+| New field or operation on an existing service | `provider.proto`, same package | no, if additive | a capability string, when the core must know the provider middleware honours it | older provider middleware: ignores the field, or never gets the call because the capability is missing |
 | Breaking change to an existing service | `provider.proto`, new package | yes | version negotiation, or the pin | the previous version keeps being served side by side |
 | A completely new feature | new operations on the SecretStore service in `provider.proto` | no | new capability strings | never advertised, so never called |
 
@@ -1213,21 +1214,21 @@ broker (worked example below).
   (P11), so the entry is safe to add.
 - **Discovery.** None on the wire, on purpose. Authentication happens before
   `Describe`, so `Describe` cannot negotiate it. The operator sets the
-  mechanism on the runtime config and on the provider's chart.
+  mechanism on the runtime config and on the provider middleware's chart.
 - **Rollout.** The field is reserved first: the core accepts it and reports
   `Ready=False / ProtocolNotSupported` until it implements it, as
-  `serviceAccountToken` does today. A provider that does not support the
+  `serviceAccountToken` does today. A provider middleware that does not support the
   mechanism rejects the call with `Unauthenticated`, and the runtime config
   reports `AuthenticationFailed`.
 
 #### Worked example: SPIFFE broker instead of mutual TLS
 
-Today the provider authenticates one caller, the ESO core, and learns from
+Today the provider middleware authenticates one caller, the ESO core, and learns from
 `RequestContext` which `ExternalSecret` the call is for. It has to take the
 core's word for that. With SPIFFE, the identity of the `ExternalSecret` itself
 can travel with each call, issued by SPIRE rather than by ESO:
 
-- **The connection.** The core and the provider authenticate each other with
+- **The connection.** The core and the provider middleware authenticate each other with
   X.509-SVIDs from the SPIFFE Workload API instead of the managed or external
   certificates. SPIRE issues and rotates them, so the `Managed` issuer and the
   client-certificate Secret are not needed for that runtime config.
@@ -1236,7 +1237,7 @@ can travel with each call, issued by SPIRE rather than by ESO:
   a JWT-SVID that names that object (for example
   `spiffe://example.org/ns/team-b/externalsecret/app-config`), with the runtime
   config as audience, and sends it as call metadata.
-- **The provider** validates the JWT-SVID against the SPIFFE trust bundle and
+- **The provider middleware** validates the JWT-SVID against the SPIFFE trust bundle and
   checks that it names the same object as `RequestContext.request`. It can
   then authorize on a SPIFFE ID that SPIRE attested, with its usual policy
   tooling, instead of on fields the core filled in. A mismatch is
@@ -1247,10 +1248,10 @@ sequenceDiagram
     autonumber
     participant EC as ESO core (SPIFFE broker)
     participant S as SPIRE
-    participant P as Provider runtime
+    participant P as Provider middleware
 
     EC->>S: Workload API: X.509-SVID for the core
-    P->>S: Workload API: X.509-SVID for the provider
+    P->>S: Workload API: X.509-SVID for the provider middleware
     EC->>P: TLS handshake with both X.509-SVIDs
     Note over EC,P: connection identity: the ESO core
     EC->>S: broker API: JWT-SVID for<br/>ExternalSecret team-b/app-config, audience: runtime config
@@ -1269,11 +1270,11 @@ What it takes, by the rules above:
   first.
 - **Contract.** One new call-metadata entry, the per-call JWT-SVID. Calls that
   have no requesting object (`Validate`, `Capabilities`, a `Cleanup` whose
-  owner is gone) carry none, and the provider relies on the connection
+  owner is gone) carry none, and the provider middleware relies on the connection
   identity. `RequestContext` does not change.
 - **Discovery.** None: the operator configures SPIFFE on the runtime config and
-  on the provider's chart, and both sides need SPIRE in the cluster.
-- **What it does not change.** Authorization stays the provider's (P8), and the
+  on the provider middleware's chart, and both sides need SPIRE in the cluster.
+- **What it does not change.** Authorization stays the provider middleware's (P8), and the
   core still enforces only namespace boundaries. The core is still trusted to
   ask SPIRE only for objects it is reconciling; SPIRE's registration entries
   and audit log bound and record what it asks for.
@@ -1293,7 +1294,7 @@ gRPC-Web; a new endpoint type such as vsock.
 - **Conformance.** The suite gains the binding, and a provider lists the
   bindings it claims. It is tested on each of them.
 - **Older peer.** A core that does not know the value reports
-  `ProtocolNotSupported`. A provider that does not speak it fails the
+  `ProtocolNotSupported`. A provider middleware that does not speak it fails the
   handshake or `Describe`, and the runtime config reports `Unreachable` or
   `IncompatibleProtocol`.
 
@@ -1308,23 +1309,23 @@ code.
   `ProviderError` codes are allowed in `v1alpha1`. Field numbers are never
   reused, and removed fields are marked `reserved` in the proto.
 - **Gate behaviour, not data.** If the core only sends a new field and does
-  not care whether the provider uses it, nothing else is needed: an older
-  provider ignores it. If the core must *know* the provider honours it, or
-  the call is a new operation, the provider advertises a capability string
+  not care whether the provider middleware uses it, nothing else is needed: an older
+  provider ignores it. If the core must *know* the provider middleware honours it, or
+  the call is a new operation, the provider middleware advertises a capability string
   and the core checks it first, as it does for every store operation today.
-  An older provider never advertises it, so it never gets the call.
+  An older provider middleware never advertises it, so it never gets the call.
 - **Error codes are closed.** A new failure mode reuses an existing code and
   adds a `ProviderError` detail code. The set in "Errors" does not grow within
   a version, because the core's behaviour is keyed on it.
 - **Breaking changes get a new version.** Renaming or removing a field,
   changing a field's meaning, or making an optional field required goes into
-  a new package (`v1beta1`). A runtime serves the old and the new version side
+  a new package (`v1beta1`). A provider middleware serves the old and the new version side
   by side, the core supports the current and the previous one, and each
   runtime config negotiates or pins its version (P5).
 
 ### Completely new features
 
-Examples: envelope decryption with a KMS key held by the provider; a broker
+Examples: envelope decryption with a KMS key held by the provider middleware; a broker
 that mints short-lived database users.
 
 The provider interface stays one interface (P2). A new feature is new
@@ -1346,7 +1347,7 @@ generation, so it needs its own operations. Like every operation that takes a
 `ProviderConfigReference`, they take a `RequestContext` and return `Resolved`,
 so the namespace rules, the authorization inputs and contract enforcement
 apply unchanged, and each states whether the core retries it (P7). The ESO
-object that uses them points at a runtime the way stores and generators do,
+object that uses them points at a provider middleware the way stores and generators do,
 with `runtimeRef` plus `providerConfig`; which object that is belongs to the
 feature's own design, not to the contract.
 
@@ -1367,7 +1368,7 @@ type DecryptResponse struct {
 	Plaintext []byte
 	Resolved  *Resolved
 }
-// Decrypt is idempotent and retried. A key the provider may not use is
+// Decrypt is idempotent and retried. A key the provider middleware may not use is
 // PermissionDenied; malformed ciphertext is InvalidArgument.
 ```
 
@@ -1388,7 +1389,7 @@ misbehaving.
 ### P1. By reference, with request context
 
 A request names the provider configuration by reference
-(`ProviderConfigReference`) and carries the ESO-side context the provider needs to
+(`ProviderConfigReference`) and carries the ESO-side context the provider middleware needs to
 apply namespace rules (`RequestContext`). It never carries the configuration
 body, and never carries credentials. The response carries secret values.
 
@@ -1397,38 +1398,38 @@ and its only member today, `gvkRef`, uses Kubernetes coordinates
 (`apiVersion/kind/namespace/name`) because that is what the store or generator
 holds and what the core validates:
 CEL fixes the namespace, and the controller checks the kind against the runtime config
-status. **Where** the provider keeps the object those coordinates name is the
+status. **Where** the provider middleware keeps the object those coordinates name is the
 provider's business. The default, and what the SDK does, is a custom resource
-in this cluster that the provider reads from the Kubernetes API. A provider may
+in this cluster that the provider middleware reads from the Kubernetes API. A provider middleware may
 instead keep its configuration in a database, in memory, or in another cluster
-([SUMMARY.md](./SUMMARY.md)). Wherever it lives, the provider must treat the
+([SUMMARY.md](./SUMMARY.md)). Wherever it lives, the provider middleware must treat the
 reference's `namespace` as a tenant boundary.
 
 Why not by value (send the configuration, or the `SecretStoreSpec`, so the
 provider is stateless and needs no Kubernetes access):
 
-- A by-value provider acts on whatever configuration the caller sends. A caller
-  that can reach the provider could send a configuration that names any
-  `Secret` in the cluster as credentials, and a provider with Secret read
-  access would use it: a confused deputy. By reference, the provider only acts
+- A by-value provider middleware acts on whatever configuration the caller sends. A caller
+  that can reach the provider middleware could send a configuration that names any
+  `Secret` in the cluster as credentials, and a provider middleware with Secret read
+  access would use it: a confused deputy. By reference, the provider middleware only acts
   on configuration it already holds, under coordinates the core took from an
   object that passed admission (to be detailed on further documents).
 - By value, the core would need RBAC to read every provider CRD, so every new
   provider would need a core RBAC change (README D3).
-- By value does not remove Kubernetes access from the provider anyway. The
+- By value does not remove Kubernetes access from the provider middleware anyway. The
   credentials the configuration references still have to be resolved by
   someone, and resolving them in the core would put raw credentials on the
   wire and in the core process.
-- "The provider validates whatever it receives" does not close the gap.
+- "The provider middleware validates whatever it receives" does not close the gap.
   Validation checks that a configuration is well formed. A configuration that
-  names another tenant's `Secret` is well formed. The question a provider
+  names another tenant's `Secret` is well formed. The question a provider middleware
   cannot answer from a value alone is *who was allowed to write it*. By
   reference, the API server and RBAC already answered that when the object
   was created in that namespace.
 
 For configuration kept outside Kubernetes, the admission half of the
-confused-deputy argument above no longer holds: only the provider decides who may create
-configuration under a given namespace. That is the provider's to secure
+confused-deputy argument above no longer holds: only the provider middleware decides who may create
+configuration under a given namespace. That is the provider middleware's to secure
 (to be detailed on further documents).
 
 ### P2. One provider interface, three services, unary only
@@ -1448,14 +1449,14 @@ ESO speaks a single protocol:
   decides whether it may. Nothing else on the wire tells stores and generators
   apart.
 - **One configuration can do both.** A Vault configuration can serve
-  `GetSecret` and `Generate` without the provider registering it twice.
+  `GetSecret` and `Generate` without the provider middleware registering it twice.
 - **No wire change when generators move to stores.** When a `SecretStore`
   becomes the object that generates (P12), the core calls the same `Generate`
   on the same service; only `RequestContext.source` changes.
 - **One `Validate`, one `Describe`.** A second service would need its own copy
   of both, as an earlier draft had.
 
-A runtime that only generates passwords serves the SecretStore service and
+A provider middleware that only generates passwords serves the SecretStore service and
 advertises only `Generate`; it answers `Unimplemented` for the rest.
 
 ### P3. Errors are a closed set of codes with an optional detail
@@ -1463,7 +1464,7 @@ advertises only `Generate`; it answers `Unimplemented` for the rest.
 A failed operation returns a **code** from the closed set in "Errors", a
 human-readable **message**, and optionally a `ProviderError` **detail**. The
 core's behaviour depends on the code alone. No behaviour depends on the detail,
-so a provider that cannot easily produce it (a hand-written HTTP provider)
+so a provider middleware that cannot easily produce it (a hand-written HTTP provider)
 loses only detail. Errors are never encoded in a success response.
 
 ### P4. Capabilities are strings
@@ -1480,17 +1481,17 @@ values need no revoking, so it keeps no state for them.
 
 The contract has one version, `v1alpha1` today, shared by all three services.
 Every binding puts the version in its operation addresses (the protobuf
-package in gRPC, the URL path in HTTP), so a runtime can serve several versions
+package in gRPC, the URL path in HTTP), so a provider middleware can serve several versions
 side by side. Within a version only additive changes are allowed: new optional
 fields, new operations, new capability strings. Anything else is a new version
 (`v1beta1`, `v1`).
 
 Negotiation:
 
-- `Describe` exists in every version, and a runtime answers it on every
+- `Describe` exists in every version, and a provider middleware answers it on every
   version it serves.
 - The runtime config controller calls `Describe` on the newest version the core
-  supports. If the runtime answers `Unimplemented`, the controller tries the
+  supports. If the provider middleware answers `Unimplemented`, the controller tries the
   next older one. The core supports the current and the previous version, so
   this costs at most two calls per runtime config reconcile.
 - The negotiated version is the highest one in both the core's supported set
@@ -1501,11 +1502,11 @@ Negotiation:
 
 Pinning: `RuntimeConfig.spec.protocolVersion` turns negotiation off. The
 controller calls `Describe` on that version only, and every call uses it. If
-the core does not support the version, or the runtime answers `Unimplemented`
+the core does not support the version, or the provider middleware answers `Unimplemented`
 or does not list it in `protocolVersions`, the runtime config is
 `Ready=False` with reason `IncompatibleProtocol`, and the controller does not
-fall back. Pinning is for operators who upgrade the core and the providers on
-separate schedules and want a provider upgrade, not a core upgrade, to decide
+fall back. Pinning is for operators who upgrade the core and the provider middlewares on
+separate schedules and want a provider middleware upgrade, not a core upgrade, to decide
 when a new version is used. It also makes a version mismatch fail loudly
 instead of silently using an older version.
 
@@ -1527,12 +1528,12 @@ retried by the client; their reconcilers requeue them as they do today. A
 requeued `Generate` carries the same `operationId`, so a response lost in
 transit does not mint a second set of credentials that nobody cleans up.
 
-### P8. Authentication is the transport's, authorization is the provider's
+### P8. Authentication is the transport's, authorization is the provider middleware's
 
-The transport composition tells a provider that a call comes from the ESO core:
+The transport composition tells a provider middleware that a call comes from the ESO core:
 mutual TLS, a ServiceAccount token (reserved), or the container boundary for
 IPC. Whether *this* request may read or write *this* secret is a separate
-question, and it is the provider's to answer.
+question, and it is the provider middleware's to answer.
 
 The core enforces only what it enforces today: namespace boundaries
 (`ClusterSecretStore.conditions` and the scope rules in [API.md](./API.md)).
@@ -1540,13 +1541,13 @@ Anything beyond that is provider policy, for example "only ExternalSecrets
 labelled `team=payments` may read `/payments/*`". Providers keep such rules
 wherever they like: in CRDs they ship themselves, in a configuration file, or
 in an external policy engine. The core never reads them. Putting this in the
-core would be convenient, but it would make the security of every provider
+core would be convenient, but it would make the security of every provider middleware
 depend on core policy, which is the wrong place for it.
 
-So that a provider can authorize without a second round trip, every request
+So that a provider middleware can authorize without a second round trip, every request
 carries the origin of the call in `RequestContext`: the requesting object and
 the store or generator it resolved through, each with its labels and its
-annotations under the `provider.external-secrets.io/` prefix. A provider that refuses returns
+annotations under the `provider.external-secrets.io/` prefix. A provider middleware that refuses returns
 `PermissionDenied`. By default, providers allow every request from the
 authenticated core.
 
@@ -1561,7 +1562,7 @@ sub-key such as `provider.external-secrets.io/acme-team`. Labels are sent in
 full: Kubernetes bounds their size, and they are already what users expect
 policies to select on.
 
-### P9. Referent authentication is decided by the core and sent to the provider
+### P9. Referent authentication is decided by the core and sent to the provider middleware
 
 v1 lets a `ClusterSecretStore` resolve credential references in the namespace
 of the calling `ExternalSecret`, so one store plus one `Secret` per tenant
@@ -1570,7 +1571,7 @@ configuration: `providerConfig.gvkRef.namespace` says where the configuration li
 the credential references inside it follow v1's rule.
 
 The core evaluates the rule once. The result travels as `credentialNamespace`
-and `allowExplicitCredentialNamespace`, and the provider applies what it is
+and `allowExplicitCredentialNamespace`, and the provider middleware applies what it is
 told:
 
 - **Providers wrapped from v1 code.** The SDK passes the two values into the v1
@@ -1597,7 +1598,7 @@ for a `ClusterGenerator`, which is where v1 resolves them too. An explicit
 namespace other than that is refused, or ignored (obligation 2); either way
 nothing is read outside `credentialNamespace`. Ignoring is what v1 does today,
 because in-process generators resolve credentials with an empty store kind.
-Only a generator that sets `providerConfig` reaches the provider, and setting
+Only a generator that sets `providerConfig` reaches the provider middleware, and setting
 it is a deliberate edit, so no existing manifest changes behaviour. Honouring
 explicit namespaces, and gating callers with `conditions`, arrive for
 generators with `ClusterSecretStore`, when generators move to stores (P12).
@@ -1651,7 +1652,7 @@ generator (`Password`, `ECRAuthorizationToken`, `VaultDynamicSecret`, ...) in
 Instead, every existing generator kind, `ClusterGenerator` included, gains two
 optional fields, `spec.runtimeRef` and `spec.providerConfig`, with the same
 types and in the same place as on a store ([API.md](./API.md) "Out-of-process generators"). A generator that
-sets them is served by a provider runtime through `Generate` and `Cleanup`;
+sets them is served by a provider middleware through `Generate` and `Cleanup`;
 one that keeps its inline fields runs in process as before.
 
 - **Existing manifests keep working.** An `ExternalSecret` or `PushSecret`
@@ -1663,8 +1664,8 @@ one that keeps its inline fields runs in process as before.
   conversion is mechanical: `esoctl migrate generator` reads an inline
   generator and emits the provider configuration plus the edited generator.
   The generator controller, which validates out-of-process generators, also
-  marks inline ones as deprecated once a provider for that kind exists, and
-  says which provider to install and which command converts the object.
+  marks inline ones as deprecated once a provider middleware for that kind exists, and
+  says which provider middleware to install and which command converts the object.
 - **Generation is a capability, not a service.** A generator calls
   `Generate` and `Cleanup` on the same SecretStore service a store reads
   through (P2). The core knows from the object it holds which operation to
@@ -1697,7 +1698,7 @@ one that keeps its inline fields runs in process as before.
   `spec.state` therefore becomes optional: empty means no response has been
   recorded yet. The `GeneratorState` controller dispatches `Cleanup` by the
   resource recorded in the state: the in-process generator for an inline
-  spec, the runtime for a `providerConfig`.
+  spec, the provider middleware for a `providerConfig`.
 - **Out-of-process generators are validated and have a status.** In-process
   generators have no status, so a misconfigured one only surfaces on the
   `ExternalSecret` that uses it. A generator with `providerConfig` behaves

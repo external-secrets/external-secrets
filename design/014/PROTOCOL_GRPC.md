@@ -36,7 +36,7 @@ package externalsecrets.provider.v1alpha1;
 
 option go_package = "github.com/external-secrets/external-secrets/proto/provider/v1alpha1;providerv1alpha1";
 
-// Runtime is served by every provider runtime. Health is grpc.health.v1.
+// Runtime is served by every provider middleware. Health is grpc.health.v1.
 service Runtime {
   rpc Describe(DescribeRequest) returns (DescribeResponse);
 }
@@ -123,7 +123,7 @@ message DescribeResponse {
   reserved 6; // was generates; generation is now the Generate capability
   MaintenanceStatus maintenance     = 7;
 }
-// UNSPECIFIED means the runtime makes no claim; the core emits nothing for it.
+// UNSPECIFIED means the provider middleware makes no claim; the core emits nothing for it.
 enum MaintenanceStatus {
   MAINTENANCE_STATUS_UNSPECIFIED    = 0;
   MAINTENANCE_STATUS_MAINTAINED     = 1;
@@ -333,7 +333,7 @@ detail types.
 Transport-level failures (connection refused, TLS handshake failure, the call
 deadline expiring) come back from the gRPC client as `UNAVAILABLE` or
 `DEADLINE_EXCEEDED`, and are handled as the contract says for those codes.
-The one exception is a handshake the provider rejects because of the client
+The one exception is a handshake the provider middleware rejects because of the client
 certificate (a TLS alert from the server such as `bad_certificate`,
 `certificate_required` or `unknown_ca`). The core's client classifies it as
 `UNAUTHENTICATED`, as [PROTOCOL.md](./PROTOCOL.md) "Authentication" requires,
@@ -477,7 +477,7 @@ code: "ExplicitNamespaceNotAllowed"
 message: "auth.jwt.serviceAccountRef.namespace \"team-b\" is not allowed through a SecretStore in \"team-a\""
 ```
 
-The store becomes `Ready=False / ProviderValidationFailed` with the provider's
+The store becomes `Ready=False / ProviderValidationFailed` with the provider middleware's
 message.
 
 ### Generate and Cleanup
@@ -511,7 +511,7 @@ resolved { credential_namespaces: "team-a"
 The `CleanupRequest` carries the `provider_config` recorded in the
 `GeneratorState`, a `context` rebuilt from it (without request labels or
 annotations), the same `operation_id`, plus `state` byte for byte.
-`state` is empty when the `Generate` response was never recorded; the provider
+`state` is empty when the `Generate` response was never recorded; the provider middleware
 then revokes what it created under `operation_id`. A lease that has already
 expired is not an error: `Cleanup` answers success.
 
