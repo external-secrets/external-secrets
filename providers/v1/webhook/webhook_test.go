@@ -849,3 +849,166 @@ func TestGetAllSecrets(t *testing.T) {
 		t.Errorf("expected error %q, got %q", errGetAllSecretsNotSupported, err.Error())
 	}
 }
+
+// TestTemplatedMethod covers a store whose method is a template that picks
+// POST to create and PUT to update, against a backend that rejects PUT on a
+// missing secret and POST on an existing one.
+func TestTemplatedMethod(t *testing.T) {
+	const createOrUpdate = `{{ if not .push }}GET{{ else if eq .push.exists "true" }}PUT{{ else }}POST{{ end }}`
+
+	tests := []struct {
+		name         string
+		method       string
+		existing     bool
+		getStatus    int
+		read         bool
+		secretName   string
+		wantRequests []string
+		wantErr      string
+	}{
+		{
+			name:         "push creates a missing secret with POST",
+			method:       createOrUpdate,
+			wantRequests: []string{"GET /secrets/remotekey", "POST /secrets/remotekey"},
+		},
+		{
+			name:         "push updates an existing secret with PUT",
+			method:       createOrUpdate,
+			existing:     true,
+			wantRequests: []string{"GET /secrets/remotekey", "PUT /secrets/remotekey"},
+		},
+		{
+			name:         "read renders the same template without .push",
+			method:       createOrUpdate,
+			existing:     true,
+			read:         true,
+			wantRequests: []string{"GET /secrets/remotekey"},
+		},
+		{
+			name:         "existence check error stops the push",
+			method:       createOrUpdate,
+			getStatus:    http.StatusInternalServerError,
+			wantRequests: []string{"GET /secrets/remotekey"},
+			wantErr:      "failed to check whether secret exists",
+		},
+		{
+			name:         "invalid method template",
+			method:       `{{ if .push }}PUT`,
+			wantRequests: []string{"GET /secrets/remotekey"},
+			wantErr:      "failed to parse method",
+		},
+		{
+			name:         "plain method makes a single request",
+			method:       http.MethodPut,
+			existing:     true,
+			wantRequests: []string{"PUT /secrets/remotekey"},
+		},
+		{
+			name:         "empty method defaults to POST without a check",
+			wantRequests: []string{"POST /secrets/remotekey"},
+		},
+		{
+			name:       "push rejects a secret named push with a templated method",
+			method:     createOrUpdate,
+			secretName: "push",
+			wantErr:    `secret name "push" can't be used when method is a template`,
+		},
+		{
+			name:       "read rejects a secret named push with a templated method",
+			method:     createOrUpdate,
+			secretName: "push",
+			read:       true,
+			wantErr:    `secret name "push" can't be used when method is a template`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exists := tt.existing
+			var requests []string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.Method+" "+r.URL.Path)
+				switch {
+				case r.Method == http.MethodGet && tt.getStatus != 0:
+					w.WriteHeader(tt.getStatus)
+				case r.Method == http.MethodGet && !exists:
+					w.WriteHeader(http.StatusNotFound)
+				case r.Method == http.MethodGet:
+					w.Write([]byte("secret-value"))
+				case r.Method == http.MethodPost && exists:
+					w.WriteHeader(http.StatusConflict)
+				case r.Method == http.MethodPut && !exists:
+					w.WriteHeader(http.StatusNotFound)
+				default:
+					exists = true
+				}
+			}))
+			defer ts.Close()
+
+			url := "/secrets/{{ .remoteRef.remoteKey }}"
+			if tt.read {
+				url = "/secrets/{{ .remoteRef.key }}"
+			}
+			store := makeClusterSecretStore(ts.URL, args{URL: url})
+			store.Spec.Provider.Webhook.Method = tt.method
+			if tt.secretName != "" {
+				store.Spec.Provider.Webhook.Secrets = []esv1.WebhookSecret{{Name: tt.secretName}}
+			}
+			client, err := (&Provider{}).NewClient(context.Background(), store, nil, "testnamespace")
+			if err != nil {
+				t.Fatalf("failed to create client: %v", err)
+			}
+
+			if tt.read {
+				_, err = client.GetSecret(context.Background(), esv1.ExternalSecretDataRemoteRef{Key: "remotekey"})
+			} else {
+				sec := &corev1.Secret{Data: map[string][]byte{"value": []byte("secret-value")}}
+				data := v1alpha1.PushSecretData{
+					Match: v1alpha1.PushSecretMatch{
+						SecretKey: "value",
+						RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "remotekey"},
+					},
+				}
+				err = client.PushSecret(context.Background(), sec, data)
+			}
+
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if strings.Join(requests, ", ") != strings.Join(tt.wantRequests, ", ") {
+				t.Errorf("requests = %v, want %v", requests, tt.wantRequests)
+			}
+		})
+	}
+}
+
+func TestValidateStoreTemplatedMethod(t *testing.T) {
+	const createOrUpdate = `{{ if not .push }}GET{{ else if eq .push.exists "true" }}PUT{{ else }}POST{{ end }}`
+
+	tests := []struct {
+		name    string
+		method  string
+		secret  string
+		wantErr bool
+	}{
+		{name: "templated method", method: createOrUpdate, secret: "creds"},
+		{name: "templated method with a secret named push", method: createOrUpdate, secret: "push", wantErr: true},
+		{name: "plain method with a secret named push", method: http.MethodPut, secret: "push"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := makeClusterSecretStore("http://example.com", args{URL: "/secrets/{{ .remoteRef.remoteKey }}"})
+			store.Spec.Provider.Webhook.Method = tt.method
+			store.Spec.Provider.Webhook.Secrets = []esv1.WebhookSecret{{Name: tt.secret}}
+
+			_, err := (&Provider{}).ValidateStore(store)
+			if tt.wantErr != (err != nil) {
+				t.Fatalf("ValidateStore() error = %v, want error: %v", err, tt.wantErr)
+			}
+		})
+	}
+}
