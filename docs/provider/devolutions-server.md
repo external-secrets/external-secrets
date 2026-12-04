@@ -157,6 +157,23 @@ The DVLS provider supports pushing secrets back to DVLS:
 
 **Note:** Push secret updates an existing entry's password field. The entry must already exist in DVLS.
 
+## Client Cache
+
+By default, the provider logs in to DVLS on every reconciliation, and each login opens a new session on the server. With many ExternalSecrets or short refresh intervals, this can create a large number of sessions.
+
+Set `--enable-dvls-client-cache` on the controller to reuse sessions. Stores that point to the same server with the same application credentials share one session, whatever their kind or namespace. A new session is opened when the credentials change, and a session is renewed automatically when it expires on the server. Each operation on a cached session is abandoned after one minute, all its pages included, and the login that opens a session after 30 seconds. An operation that waits for another one to renew an expired session can take up to two minutes. Store validation sends an authenticated request, renewing the session if it expired, and gives up within the same limits, so a store stops being ready when DVLS is unreachable or rejects the application credentials. Use `--dvls-client-cache-size` to bound the number of cached sessions (default: `1024`).
+
+The application credentials are only sent when a session is opened or renewed. Between two logins, whether a disabled application or a changed secret takes effect on the controller depends on how DVLS handles the sessions that are already open. Once the session is gone, the next store validation fails.
+
+With the Helm chart:
+
+```yaml
+extraArgs:
+  enable-dvls-client-cache: true
+```
+
+To turn the cache off, remove the key: the chart renders `false` as the bare flag, which enables it.
+
 ## Limitations
 
 - **GetAllSecrets**: The `find` operation for discovering secrets is not currently supported
