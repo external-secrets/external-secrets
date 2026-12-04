@@ -638,3 +638,13 @@ func sortTags(tags []*esv1.Tag) {
 		return tags[i].Key < tags[j].Key
 	})
 }
+
+func TestCapabilitiesPerService(t *testing.T) {
+	store := func(service esv1.AWSServiceType) esv1.GenericStore {
+		return &esv1.SecretStore{Spec: esv1.SecretStoreSpec{Provider: &esv1.SecretStoreProvider{AWS: &esv1.AWSProvider{Service: service}}}}
+	}
+	p := &Provider{}
+	assert.Contains(t, p.Capabilities(store(esv1.AWSServiceParameterStore)), esv1.CapabilityGetAllSecrets)
+	assert.NotContains(t, p.Capabilities(store(esv1.AWSServiceCertificateManager)), esv1.CapabilityGetAllSecrets)
+	assert.Contains(t, p.Capabilities(store(esv1.AWSServiceCertificateManager)), esv1.CapabilityPushSecret)
+}

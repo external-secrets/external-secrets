@@ -60,10 +60,14 @@ var getSecretsClient secretsClientFactory = func(cfg *ngrok.ClientConfig) Secret
 // Provider implements the ngrok provider for External Secrets Operator.
 type Provider struct{}
 
-// Capabilities returns the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite). Currently,
-// ngrok only supports WriteOnly capabilities.
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreWriteOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewClient implements the Client interface.
