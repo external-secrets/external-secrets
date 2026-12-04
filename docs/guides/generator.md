@@ -72,5 +72,6 @@ type GeneratorSpec struct {
 	WebhookSpec                                     *WebhookSpec                                     `json:"webhookSpec,omitempty"`
 	GrafanaSpec                                     *GrafanaSpec                                     `json:"grafanaSpec,omitempty"`
 	MFASpec                                         *MFASpec                                         `json:"mfaSpec,omitempty"`
+	JSONWebKeySpec                                  *JSONWebKeySpec                                  `json:"jsonWebKeySpec,omitempty"`
 }
 ```

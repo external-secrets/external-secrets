@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/lestrrat-go/jwx/v2/jwa"
 	"github.com/lestrrat-go/jwx/v2/jwk"
@@ -46,6 +47,7 @@ type Generator struct{}
 const (
 	defaultAlg        = jwa.ES256
 	defaultRSAKeySize = 3072
+	maxKidLength      = 100
 
 	errNoSpec            = "no config spec provided"
 	errParseSpec         = "unable to parse spec: %w"
@@ -53,6 +55,7 @@ const (
 	errKeySizeNotAllowed = "keySize is only allowed for the RSA algorithms RS256, RS384, RS512, PS256, PS384 and PS512, not for %s"
 	errUnsupportedSize   = "unsupported keySize %d, must be 2048, 3072 or 4096"
 	errUnsupportedUse    = "unsupported use %q, must be sig"
+	errKidTooLong        = "kid is longer than %d characters"
 	errGenerateKey       = "unable to generate key: %w"
 	errEncodeJWK         = "unable to encode JWK: %w"
 )
@@ -125,6 +128,9 @@ func parseSpec(jsonSpec *apiextensions.JSON) (keyConfig, error) {
 			return keyConfig{}, fmt.Errorf(errUnsupportedSize, *spec.KeySize)
 		}
 		cfg.keySize = *spec.KeySize
+	}
+	if utf8.RuneCountInString(spec.Kid) > maxKidLength {
+		return keyConfig{}, fmt.Errorf(errKidTooLong, maxKidLength)
 	}
 	if spec.Use != "" && spec.Use != jwk.ForSignature.String() {
 		return keyConfig{}, fmt.Errorf(errUnsupportedUse, spec.Use)

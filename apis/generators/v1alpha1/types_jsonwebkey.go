@@ -37,6 +37,7 @@ type JSONWebKeySpec struct {
 
 	// Kid is the key ID written into the JWK.
 	// Defaults to the RFC 7638 SHA-256 thumbprint of the key.
+	// +kubebuilder:validation:MaxLength=100
 	// +optional
 	Kid string `json:"kid,omitempty"`
 

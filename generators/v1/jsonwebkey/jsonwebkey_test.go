@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lestrrat-go/jwx/v2/jwa"
@@ -162,6 +163,7 @@ func TestGenerateInvalidSpec(t *testing.T) {
 		{name: "keySize with EdDSA", jsonSpec: &apiextensions.JSON{Raw: []byte(`{"spec":{"alg":"EdDSA","keySize":2048}}`)}, expectedErr: "keySize is only allowed"},
 		{name: "keySize 1024", jsonSpec: &apiextensions.JSON{Raw: []byte(`{"spec":{"alg":"RS256","keySize":1024}}`)}, expectedErr: "unsupported keySize 1024"},
 		{name: "use enc", jsonSpec: &apiextensions.JSON{Raw: []byte(`{"spec":{"use":"enc"}}`)}, expectedErr: `unsupported use "enc"`},
+		{name: "kid too long", jsonSpec: &apiextensions.JSON{Raw: []byte(`{"spec":{"kid":"` + strings.Repeat("a", 101) + `"}}`)}, expectedErr: "kid is longer than 100 characters"},
 	}
 
 	for _, tt := range tests {

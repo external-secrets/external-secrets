@@ -18,7 +18,7 @@ The JSONWebKey generator creates one asymmetric key pair per run and returns it 
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | -------- |
 | alg       | Signing algorithm. It also decides the key: `ES256`, `ES384`, `ES512` create an EC key on P-256, P-384, P-521; `RS256`-`RS512` and `PS256`-`PS512` an RSA key; `EdDSA` an Ed25519 key. | ES256                          | No       |
 | keySize   | RSA key size in bits (2048, 3072, 4096). Rejected for other algorithms.                                                                                          | 3072                           | No       |
-| kid       | Key ID written into the JWKs.                                                                                                                                    | RFC 7638 SHA-256 thumbprint    | No       |
+| kid       | Key ID written into the JWKs, at most 100 characters.                                                                                                                                    | RFC 7638 SHA-256 thumbprint    | No       |
 | use       | Intended use of the key. Only `sig` is supported.                                                                                                                | sig                            | No       |
 
 ## Example Manifest
@@ -67,11 +67,13 @@ Use one generator and one `PushSecret` per key, then build a JWK Set with an `Ex
 {% include 'generator-jsonwebkey-jwks-externalsecret.yaml' %}
 ```
 
-The order decides which key signs: the first key in the set. To rotate:
+How the signing service picks its key from the set is up to the application. One approach is that the first key in the set signs. Rotating then works like this:
 
 1. Add the new key at the end of the set.
 2. Move it to the front once all verifiers have it.
 3. Remove the old key after the tokens it signed have expired.
+
+Alternatively, keep the order and add the `kid` of the signing key to the template, for example `activeKid: key-2`, and switch it in step 2.
 
 Verifiers build the same set from the `publicJwk` secrets.
 
