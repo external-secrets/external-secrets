@@ -83,7 +83,7 @@ func InitYandexCloudProvider(
 	newIamTokenFunc NewIamTokenFunc,
 	iamTokenCleanupDelay time.Duration,
 ) *YandexCloudProvider {
-	exchangeClient, exchangeClientErr := newTokenExchangeClient(nil)
+	exchangeClient, exchangeClientErr := newTokenExchangeClient()
 	provider := &YandexCloudProvider{
 		logger:              logger,
 		clock:               clock,

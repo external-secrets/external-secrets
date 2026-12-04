@@ -135,7 +135,38 @@ func TestWorkloadIdentityInvalidEndpoint(t *testing.T) {
 	}
 }
 
+func TestTokenExchangeClient(t *testing.T) {
+	t.Setenv(tokenExchangeServerNameEnv, "")
+	client, err := newTokenExchangeClient()
+	require.NoError(t, err)
+	require.Nil(t, client.Transport)
+	require.Equal(t, 10*time.Second, client.Timeout)
+
+	var receivedName atomic.Value
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			receivedName.Store(hello.ServerName)
+			return nil, errors.New("stop after observing the TLS client hello")
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	const serverName = "iam.example.test"
+	t.Setenv(tokenExchangeServerNameEnv, serverName)
+	client, err = newTokenExchangeClient()
+	require.NoError(t, err)
+	t.Cleanup(client.CloseIdleConnections)
+	provider := &YandexCloudProvider{exchangeClient: client}
+	_, err = provider.exchangeToken(t.Context(), server.URL, "test-jwt", "cloud-sa")
+	require.Error(t, err)
+	require.Equal(t, serverName, receivedName.Load())
+}
+
 func TestTokenExchangeTLSServerName(t *testing.T) {
+	t.Setenv(tokenExchangeServerNameEnv, "")
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS.ServerName != "example.com" || !strings.HasPrefix(r.Host, "localhost:") {
 			http.Error(w, "unexpected TLS server name or HTTP Host", http.StatusBadRequest)
@@ -152,33 +183,34 @@ func TestTokenExchangeTLSServerName(t *testing.T) {
 
 	// httptest's certificate covers example.com and the loopback IP, but not localhost.
 	base := server.Client().Transport.(*http.Transport)
-	provider := &YandexCloudProvider{clock: clock.NewFakeClock()}
-	t.Setenv(tokenExchangeServerNameEnv, "")
-	provider.exchangeClient, err = newTokenExchangeClient(base)
-	require.NoError(t, err)
-	_, err = provider.exchangeToken(t.Context(), endpoint.String(), "test-jwt", "cloud-sa")
-	var mismatch x509.HostnameError
-	require.ErrorAs(t, err, &mismatch)
-	require.Equal(t, "localhost", mismatch.Host)
-
-	t.Setenv(tokenExchangeServerNameEnv, "example.com")
-	provider.exchangeClient, err = newTokenExchangeClient(base)
-	require.NoError(t, err)
-	t.Cleanup(provider.exchangeClient.CloseIdleConnections)
-	token, err := provider.exchangeToken(t.Context(), endpoint.String(), "test-jwt", "cloud-sa")
-	require.NoError(t, err)
-	require.Equal(t, "iam-token", token.Token)
-
-	t.Setenv(tokenExchangeServerNameEnv, "wrong.example.invalid")
-	provider.exchangeClient, err = newTokenExchangeClient(base)
-	require.NoError(t, err)
-	_, err = provider.exchangeToken(t.Context(), endpoint.String(), "test-jwt", "cloud-sa")
-	require.ErrorAs(t, err, &mismatch)
-	require.Equal(t, "wrong.example.invalid", mismatch.Host)
-	require.Empty(t, base.TLSClientConfig.ServerName)
+	for _, tc := range []struct {
+		name, serverName, mismatch string
+	}{
+		{name: "verify endpoint hostname", mismatch: "localhost"},
+		{name: "verify configured name", serverName: "example.com"},
+		{name: "reject wrong name", serverName: "wrong.example.invalid", mismatch: "wrong.example.invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := newTokenExchangeClient()
+			require.NoError(t, err)
+			client.Transport = configureTokenExchangeTransport(base.Clone(), tc.serverName)
+			t.Cleanup(client.CloseIdleConnections)
+			provider := &YandexCloudProvider{clock: clock.NewFakeClock(), exchangeClient: client}
+			token, err := provider.exchangeToken(t.Context(), endpoint.String(), "test-jwt", "cloud-sa")
+			if tc.mismatch != "" {
+				var mismatch x509.HostnameError
+				require.ErrorAs(t, err, &mismatch)
+				require.Equal(t, tc.mismatch, mismatch.Host)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "iam-token", token.Token)
+		})
+	}
 }
 
 func TestTokenExchangeHTTPSProxy(t *testing.T) {
+	t.Setenv(tokenExchangeServerNameEnv, "")
 	const (
 		endpointHost = "endpoint.invalid:9443"
 		proxyName    = "proxy.example.test"
@@ -266,9 +298,9 @@ func TestTokenExchangeHTTPSProxy(t *testing.T) {
 				}
 				return (&net.Dialer{}).DialContext(ctx, network, address)
 			}
-			t.Setenv(tokenExchangeServerNameEnv, tc.iamName)
-			client, err := newTokenExchangeClient(base)
+			client, err := newTokenExchangeClient()
 			require.NoError(t, err)
+			client.Transport = configureTokenExchangeTransport(base, tc.iamName)
 			t.Cleanup(client.CloseIdleConnections)
 			before := connectRequests.Load()
 			provider := &YandexCloudProvider{clock: clock.NewFakeClock(), exchangeClient: client}

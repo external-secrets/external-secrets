@@ -49,40 +49,34 @@ const (
 	defaultTokenExchangeURL    = "https://auth.yandex.cloud/oauth/token"
 )
 
-func newTokenExchangeClient(base http.RoundTripper) (*http.Client, error) {
-	transport, err := newTokenExchangeTransport(base, os.Getenv(tokenExchangeServerNameEnv))
-	if err != nil {
-		return nil, err
-	}
-	return &http.Client{
-		Transport:     transport,
+func newTokenExchangeClient() (*http.Client, error) {
+	client := &http.Client{
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, nil
+	}
+	serverName := os.Getenv(tokenExchangeServerNameEnv)
+	if serverName == "" {
+		return client, nil
+	}
+	transport, err := esutils.CloneDefaultHTTPTransport()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", tokenExchangeServerNameEnv, err)
+	}
+	client.Transport = configureTokenExchangeTransport(transport, serverName)
+	return client, nil
 }
 
-func newTokenExchangeTransport(base http.RoundTripper, serverName string) (http.RoundTripper, error) {
+// configureTokenExchangeTransport takes ownership of transport.
+func configureTokenExchangeTransport(transport *http.Transport, serverName string) http.RoundTripper {
 	if serverName == "" {
-		return base, nil
-	}
-	var transport *http.Transport
-	if base == nil {
-		var err error
-		transport, err = esutils.CloneDefaultHTTPTransport()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", tokenExchangeServerNameEnv, err)
-		}
-	} else if t, ok := base.(*http.Transport); ok && t != nil {
-		transport = t.Clone()
-	} else {
-		return nil, fmt.Errorf("%s requires an HTTP transport with configurable TLS", tokenExchangeServerNameEnv)
+		return transport
 	}
 	if transport.TLSClientConfig == nil {
 		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 	transport.TLSClientConfig.ServerName = serverName
 	if transport.Proxy == nil {
-		return transport, nil
+		return transport
 	}
 	proxies := &exchangeProxyTransport{
 		Transport:   transport,
@@ -96,7 +90,7 @@ func newTokenExchangeTransport(base http.RoundTripper, serverName string) (http.
 	}
 	proxies.httpsProxy.Proxy = transport.Proxy
 	proxies.httpsProxy.DialTLSContext = proxies.dialTLSProxy
-	return proxies, nil
+	return proxies
 }
 
 type exchangeProxyKey struct{}
