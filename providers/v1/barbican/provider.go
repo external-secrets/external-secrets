@@ -48,9 +48,13 @@ var (
 // Provider implements the Barbican provider.
 type Provider struct{}
 
-// Capabilities returns the capabilities of the Barbican provider.
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+	}
 }
 
 // ValidateStore validates the Barbican store configuration.

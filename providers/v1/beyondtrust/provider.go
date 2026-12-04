@@ -128,9 +128,15 @@ type AuthenticatorInput struct {
 	RetryMaxElapsedTimeMinutes int
 }
 
-// Capabilities implements v1.Provider.
-func (*Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (*Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+		esv1.CapabilityClose,
+	}
 }
 
 // Close implements v1.SecretsClient.

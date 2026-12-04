@@ -52,9 +52,9 @@ type validateStoreTestCase struct {
 
 func TestProviderCapabilities(t *testing.T) {
 	provider := &Provider{}
-	capabilities := provider.Capabilities()
+	capabilities := provider.Capabilities(nil)
 
-	assert.Equal(t, esv1.SecretStoreReadOnly, capabilities)
+	assert.NotContains(t, capabilities, esv1.CapabilityPushSecret)
 }
 
 func TestValidateStore(t *testing.T) {
