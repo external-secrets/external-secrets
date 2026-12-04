@@ -195,9 +195,13 @@ func (v *Client) WithNew(f func(context.Context, esv1.GenericStore, client.Clien
 	return v
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (v *Client) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (v *Client) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+	}
 }
 
 // NewClient returns a new fake provider.

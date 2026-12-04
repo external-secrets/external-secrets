@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -157,9 +158,11 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 		}
 	}
 
+	fine := storeProvider.Capabilities(ss)
 	capStatus := esapi.SecretStoreStatus{
-		Capabilities: storeProvider.Capabilities(),
-		Conditions:   ss.GetStatus().Conditions,
+		Capabilities:     coarseCapabilities(fine),
+		FineCapabilities: fine,
+		Conditions:       ss.GetStatus().Conditions,
 	}
 	ss.SetStatus(capStatus)
 
@@ -170,6 +173,23 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 	return ctrl.Result{
 		RequeueAfter: requeueInterval,
 	}, err
+}
+
+// coarseCapabilities derives ReadOnly, WriteOnly or ReadWrite from the methods a provider implements.
+func coarseCapabilities(fine esapi.SecretStoreFineCapabilities) esapi.SecretStoreCoarseCapabilities {
+	read := slices.Contains(fine, esapi.CapabilityGetSecret) ||
+		slices.Contains(fine, esapi.CapabilityGetSecretMap) ||
+		slices.Contains(fine, esapi.CapabilityGetAllSecrets)
+	write := slices.Contains(fine, esapi.CapabilityPushSecret)
+	switch {
+	case read && write:
+		return esapi.SecretStoreReadWrite
+	case write:
+		return esapi.SecretStoreWriteOnly
+	case read:
+		return esapi.SecretStoreReadOnly
+	}
+	return ""
 }
 
 // validateStore tries to construct a new client

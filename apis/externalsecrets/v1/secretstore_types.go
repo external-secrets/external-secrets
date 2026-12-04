@@ -368,9 +368,22 @@ type SecretStoreStatusCondition struct {
 	LastTransitionTime metav1.Time `json:"lastTransitionTime,omitempty"`
 }
 
-// SecretStoreCapabilities defines the possible operations a SecretStore can do.
+// SecretStoreFineCapabilities lists the SecretsClient methods a provider implements for a SecretStore.
 type SecretStoreFineCapabilities []string
 
+// These are the fine capabilities of a secret store, one per SecretsClient method.
+const (
+	CapabilityGetSecret     = "GetSecret"
+	CapabilityGetSecretMap  = "GetSecretMap"
+	CapabilityGetAllSecrets = "GetAllSecrets"
+	CapabilityPushSecret    = "PushSecret"
+	CapabilityDeleteSecret  = "DeleteSecret"
+	CapabilitySecretExists  = "SecretExists"
+	CapabilityValidate      = "Validate"
+	CapabilityClose         = "Close"
+)
+
+// SecretStoreCoarseCapabilities summarizes the fine capabilities of a SecretStore as read and/or write.
 type SecretStoreCoarseCapabilities string
 
 // These are the valid capabilities of a secret store.
@@ -387,10 +400,14 @@ const (
 type SecretStoreStatus struct {
 	// +optional
 	Conditions []SecretStoreStatusCondition `json:"conditions,omitempty"`
+	// Capabilities is derived from FineCapabilities: the store reads when the provider
+	// implements GetSecret, GetSecretMap or GetAllSecrets, and writes when it implements PushSecret.
 	// +optional
 	Capabilities SecretStoreCoarseCapabilities `json:"capabilities,omitempty"`
+	// FineCapabilities lists the SecretsClient methods the provider implements for this store.
+	// It is what the provider declares, not what the store's credentials are allowed to do.
 	// +optional
-	FineCapabilities SecretStoreFineCapabilities `json:"finecapabilities,omitempty"`
+	FineCapabilities SecretStoreFineCapabilities `json:"fineCapabilities,omitempty"`
 }
 
 // +kubebuilder:object:root=true
