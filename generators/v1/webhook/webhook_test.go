@@ -20,19 +20,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 )
 
 type testCase struct {
@@ -172,6 +179,274 @@ func TestWebhookGetSecret(t *testing.T) {
 			break
 		}
 		runTestCase(tc, t)
+	}
+}
+
+func TestWebhookServiceAccountToken(t *testing.T) {
+	const token = "header.payload.signature"
+	namespace := "target-namespace"
+	var requestBody string
+	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requestBody = string(body)
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = rw.Write([]byte(`{"bearerToken":"generated-token"}`))
+	}))
+	defer ts.Close()
+
+	resource := &genv1alpha1.Webhook{
+		Spec: genv1alpha1.WebhookSpec{
+			ServiceAccountRef: &esmeta.ServiceAccountSelector{
+				Name:      "workload",
+				Namespace: &namespace,
+				Audiences: []string{"api.example.com"},
+			},
+			Method: http.MethodPost,
+			URL:    ts.URL,
+			Body:   `{"oidcToken":"{{ .serviceAccount.token }}"}`,
+			Result: genv1alpha1.WebhookResult{},
+		},
+	}
+	raw, err := json.Marshal(resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gotRef esmeta.ServiceAccountSelector
+	var gotNamespace string
+	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
+		fetchServiceAccountToken: func(_ context.Context, ref esmeta.ServiceAccountSelector, namespace string) (string, error) {
+			gotRef = ref
+			gotNamespace = namespace
+			return token, nil
+		},
+	}
+	kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, webhookLabelValue)).Build()
+	result, _, err := generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, kube, namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotRef.Name != "workload" {
+		t.Fatalf("service account name = %q, want workload", gotRef.Name)
+	}
+	if !slices.Equal(gotRef.Audiences, []string{"api.example.com"}) {
+		t.Fatalf("service account audiences = %v, want [api.example.com]", gotRef.Audiences)
+	}
+	if gotNamespace != namespace {
+		t.Fatalf("namespace = %q, want %s", gotNamespace, namespace)
+	}
+	if requestBody != `{"oidcToken":"header.payload.signature"}` {
+		t.Fatalf("request body = %q", requestBody)
+	}
+	if string(result["bearerToken"]) != "generated-token" {
+		t.Fatalf("bearer token = %q, want generated-token", result["bearerToken"])
+	}
+}
+
+func TestWebhookServiceAccountTokenNamespaceMismatch(t *testing.T) {
+	namespace := "other-namespace"
+	resource := &genv1alpha1.Webhook{
+		Spec: genv1alpha1.WebhookSpec{
+			ServiceAccountRef: &esmeta.ServiceAccountSelector{
+				Name:      "workload",
+				Namespace: &namespace,
+			},
+			URL:    "https://example.com",
+			Result: genv1alpha1.WebhookResult{},
+		},
+	}
+	raw, err := json.Marshal(resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fetchCalled := false
+	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
+		fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
+			fetchCalled = true
+			return "header.payload.signature", nil
+		},
+	}
+	_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, nil, "target-namespace")
+	if err == nil || !strings.Contains(err.Error(), `serviceAccountRef.namespace "other-namespace" must match the namespace "target-namespace"`) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if fetchCalled {
+		t.Fatal("service account token was fetched for a mismatched namespace")
+	}
+}
+
+func TestWebhookServiceAccountTokenError(t *testing.T) {
+	const namespace = "target-namespace"
+	resource := &genv1alpha1.Webhook{
+		Spec: genv1alpha1.WebhookSpec{
+			ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "workload"},
+			URL:               "https://example.com",
+			Result:            genv1alpha1.WebhookResult{},
+		},
+	}
+	raw, err := json.Marshal(resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
+		fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
+			return "", errors.New("token request failed")
+		},
+	}
+	kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, webhookLabelValue)).Build()
+	_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, kube, namespace)
+	if err == nil || !strings.Contains(err.Error(), "failed to fetch service account token: token request failed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestWebhookServiceAccountTokenLabel(t *testing.T) {
+	tests := []struct {
+		name  string
+		label string
+	}{
+		{name: "missing"},
+		{name: "incorrect", label: "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const namespace = "target-namespace"
+			resource := &genv1alpha1.Webhook{
+				Spec: genv1alpha1.WebhookSpec{
+					ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "workload"},
+					URL:               "https://example.com",
+					Result:            genv1alpha1.WebhookResult{},
+				},
+			}
+			raw, err := json.Marshal(resource)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			fetchCalled := false
+			generator := &Webhook{
+				serviceAccountTokenFetchingIsEnabled: func() bool { return true },
+				fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
+					fetchCalled = true
+					return "header.payload.signature", nil
+				},
+			}
+			kube := clientfake.NewClientBuilder().WithObjects(webhookServiceAccount("workload", namespace, tt.label)).Build()
+			_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, kube, namespace)
+			if err == nil || !strings.Contains(err.Error(), `must have label "external-secrets.io/type=webhook"`) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if fetchCalled {
+				t.Fatal("service account token was fetched without the required label")
+			}
+		})
+	}
+}
+
+func TestWebhookServiceAccountTokenFeatureDisabled(t *testing.T) {
+	resource := &genv1alpha1.Webhook{
+		Spec: genv1alpha1.WebhookSpec{
+			ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "workload"},
+			URL:               "https://example.com",
+			Result:            genv1alpha1.WebhookResult{},
+		},
+	}
+	raw, err := json.Marshal(resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fetchCalled := false
+	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return false },
+		fetchServiceAccountToken: func(context.Context, esmeta.ServiceAccountSelector, string) (string, error) {
+			fetchCalled = true
+			return "header.payload.signature", nil
+		},
+	}
+	_, _, err = generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, nil, "target-namespace")
+	if err == nil || !strings.Contains(err.Error(), "serviceAccountRef requires --unsafe-allow-webhook-service-account-token-fetching") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if fetchCalled {
+		t.Fatal("service account token was fetched while the feature was disabled")
+	}
+}
+
+func TestWebhookGenerateConcurrentCalls(t *testing.T) {
+	const calls = 16
+	const namespace = "target-namespace"
+	ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			rw.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = rw.Write(body)
+	}))
+	defer ts.Close()
+
+	generator := &Webhook{
+		serviceAccountTokenFetchingIsEnabled: func() bool { return true },
+		fetchServiceAccountToken: func(_ context.Context, ref esmeta.ServiceAccountSelector, _ string) (string, error) {
+			return "token-for-" + ref.Name, nil
+		},
+	}
+	serviceAccounts := make([]client.Object, calls)
+	for i := range calls {
+		serviceAccounts[i] = webhookServiceAccount(fmt.Sprintf("workload-%d", i), namespace, webhookLabelValue)
+	}
+	kube := clientfake.NewClientBuilder().WithObjects(serviceAccounts...).Build()
+
+	var wg sync.WaitGroup
+	for i := range calls {
+		wg.Go(func() {
+			name := fmt.Sprintf("workload-%d", i)
+			resource := &genv1alpha1.Webhook{
+				Spec: genv1alpha1.WebhookSpec{
+					ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: name},
+					URL:               ts.URL,
+					Body:              `{"oidcToken":"{{ .serviceAccount.token }}"}`,
+					Result:            genv1alpha1.WebhookResult{},
+				},
+			}
+			raw, err := json.Marshal(resource)
+			if err != nil {
+				t.Errorf("marshal spec: %v", err)
+				return
+			}
+			result, _, err := generator.Generate(context.Background(), &apiextensions.JSON{Raw: raw}, kube, namespace)
+			if err != nil {
+				t.Errorf("generate %s: %v", name, err)
+				return
+			}
+			want := "token-for-" + name
+			if got := string(result["oidcToken"]); got != want {
+				t.Errorf("call %s used token from another call: got %s", name, got)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func webhookServiceAccount(name, namespace, labelValue string) *corev1.ServiceAccount {
+	labels := map[string]string{}
+	if labelValue != "" {
+		labels[webhookLabelKey] = labelValue
+	}
+	return &corev1.ServiceAccount{
+		Name:      name,
+		Namespace: namespace,
+		Labels:    labels,
 	}
 }
 

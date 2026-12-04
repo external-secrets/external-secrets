@@ -150,6 +150,52 @@ func TestWebhookFeatureRejectsInvalidResponseSize(t *testing.T) {
 	}
 }
 
+func TestWebhookFeatureServiceAccountTokenFlag(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{
+			name: "default",
+		},
+		{
+			name: "webhook-sa-enabled",
+			args: []string{"--" + webhookServiceAccountTokenFlagName},
+			want: true,
+		},
+		{
+			name: "webhook-sa-disabled",
+			args: []string{"--" + webhookServiceAccountTokenFlagName + "=" + "false"},
+			want: false,
+		},
+	}
+
+	original := webhookServiceAccountTokenFetchingEnabled.Load()
+	t.Cleanup(func() {
+		webhookServiceAccountTokenFetchingEnabled.Store(original)
+	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhookFeature := newWebhookFeature(pflag.ContinueOnError)
+			flag := webhookFeature.Flags.Lookup(webhookServiceAccountTokenFlagName)
+			if flag == nil {
+				t.Fatalf("feature flag %q is not registered", webhookServiceAccountTokenFlagName)
+			}
+			if flag.DefValue != "false" {
+				t.Fatalf("feature flag default = %q, want false", flag.DefValue)
+			}
+			if err := webhookFeature.Flags.Parse(tt.args); err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			webhookFeature.Initialize()
+			if got := IsServiceAccountTokenFetchingEnabled(); got != tt.want {
+				t.Fatalf("service account token fetching enabled = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecuteTemplateIsBounded(t *testing.T) {
 	_, err := ExecuteTemplate(`{{ range until 10000 }}`+strings.Repeat("x", 1000)+`{{ end }}`, nil)
 	if err == nil {

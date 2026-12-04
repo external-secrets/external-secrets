@@ -32,9 +32,11 @@ const (
 	// response size in bytes.
 	DefaultMaxResponseBodySize             = 10 << 20 // 10 MiB
 	webhookProviderMaxResponseSizeFlagName = "webhook-provider-max-response-size"
+	webhookServiceAccountTokenFlagName     = "unsafe-allow-webhook-service-account-token-fetching"
 )
 
 var maxResponseBodySize atomic.Int64
+var webhookServiceAccountTokenFetchingEnabled atomic.Bool
 
 type responseBodySizeValue struct {
 	value *int64
@@ -65,19 +67,32 @@ func (v *responseBodySizeValue) Type() string {
 
 func newWebhookFeature(errorHandling pflag.ErrorHandling) feature.Feature {
 	configuredMaxResponseBodySize := int64(DefaultMaxResponseBodySize)
+	configuredServiceAccountTokenFetching := false
 	flags := pflag.NewFlagSet("webhook", errorHandling)
 	flags.Var(
 		&responseBodySizeValue{value: &configuredMaxResponseBodySize},
 		webhookProviderMaxResponseSizeFlagName,
 		"Maximum successful webhook provider or generator response body size in bytes.",
 	)
+	flags.BoolVar(
+		&configuredServiceAccountTokenFetching,
+		webhookServiceAccountTokenFlagName,
+		false,
+		"Allow Webhook generators to fetch service account tokens and send them to external endpoints.",
+	)
 
 	return feature.Feature{
 		Flags: flags,
 		Initialize: func() {
 			maxResponseBodySize.Store(configuredMaxResponseBodySize)
+			webhookServiceAccountTokenFetchingEnabled.Store(configuredServiceAccountTokenFetching)
 		},
 	}
+}
+
+// IsServiceAccountTokenFetchingEnabled returns true if the webhook service account token fetching flag is enabled.
+func IsServiceAccountTokenFetchingEnabled() bool {
+	return webhookServiceAccountTokenFetchingEnabled.Load()
 }
 
 func validateMaxResponseBodySize(size int64) error {

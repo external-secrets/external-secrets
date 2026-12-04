@@ -44,12 +44,13 @@ import (
 // Webhook implements functionality to interact with webhook endpoints
 // to retrieve and push secrets.
 type Webhook struct {
-	Kube          client.Client
-	Namespace     string
-	StoreKind     string
-	HTTP          *http.Client
-	EnforceLabels bool
-	ClusterScoped bool
+	Kube                client.Client
+	Namespace           string
+	StoreKind           string
+	HTTP                *http.Client
+	EnforceLabels       bool
+	ClusterScoped       bool
+	RuntimeTemplateData map[string]map[string]string
 }
 
 func (w *Webhook) getStoreSecret(ctx context.Context, ref esmeta.SecretKeySelector) (*corev1.Secret, error) {
@@ -146,6 +147,17 @@ func (w *Webhook) GetTemplateData(ctx context.Context, ref *esv1.ExternalSecretD
 
 	if err := w.getTemplatedSecrets(ctx, secrets, data); err != nil {
 		return nil, err
+	}
+	for name, values := range w.RuntimeTemplateData {
+		if _, ok := data[name]; !ok {
+			data[name] = make(map[string]string)
+		}
+		for key, value := range values {
+			if urlEncode {
+				value = url.QueryEscape(value)
+			}
+			data[name][key] = value
+		}
 	}
 	return data, nil
 }
