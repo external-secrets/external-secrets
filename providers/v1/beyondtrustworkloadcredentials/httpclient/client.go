@@ -41,6 +41,9 @@ const (
 	apiVersionHeader = "bt-wlc-api-version"
 	apiVersion       = "2026-04-28"
 
+	// Header naming the calling service for tokens minted by an external OIDC issuer.
+	serviceNameHeader = "X-BT-Service-Name"
+
 	// Default timeout for HTTP requests.
 	defaultTimeout = 30 * time.Second
 
@@ -50,13 +53,16 @@ const (
 
 // Client represents a client for interacting with BeyondTrust Workload Credentials API.
 type Client struct {
-	httpClient *http.Client
-	baseURL    *url.URL
-	token      string
+	httpClient  *http.Client
+	baseURL     *url.URL
+	tokens      btwcutil.TokenSource
+	serviceName string
 }
 
 // NewClient creates a new BeyondTrust Workload Credentials HTTP client.
-func NewClient(serverURL, token string) (*Client, error) {
+// tokens is asked for the Bearer token on every request, so it can refresh short-lived tokens.
+// serviceName is sent in the X-BT-Service-Name header when non-empty (OIDC authentication).
+func NewClient(serverURL string, tokens btwcutil.TokenSource, serviceName string) (*Client, error) {
 	if err := validateServerURL(serverURL); err != nil {
 		return nil, err
 	}
@@ -70,13 +76,14 @@ func NewClient(serverURL, token string) (*Client, error) {
 		httpClient: &http.Client{
 			Timeout: defaultTimeout,
 		},
-		baseURL: parsedURL,
-		token:   token,
+		baseURL:     parsedURL,
+		tokens:      tokens,
+		serviceName: serviceName,
 	}, nil
 }
 
 // NewClientWithCustomCA creates a client using the provided PEM-encoded CA bundle.
-func NewClientWithCustomCA(serverURL, token string, caBundlePEM []byte) (*Client, error) {
+func NewClientWithCustomCA(serverURL string, tokens btwcutil.TokenSource, serviceName string, caBundlePEM []byte) (*Client, error) {
 	if err := validateServerURL(serverURL); err != nil {
 		return nil, err
 	}
@@ -105,9 +112,10 @@ func NewClientWithCustomCA(serverURL, token string, caBundlePEM []byte) (*Client
 	}
 
 	return &Client{
-		httpClient: httpClient,
-		baseURL:    parsedURL,
-		token:      token,
+		httpClient:  httpClient,
+		baseURL:     parsedURL,
+		tokens:      tokens,
+		serviceName: serviceName,
 	}, nil
 }
 
@@ -144,7 +152,9 @@ func (c *Client) CheckSession(ctx context.Context) error {
 		return fmt.Errorf("failed to create session check request: %w", err)
 	}
 
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -181,7 +191,9 @@ func (c *Client) GetSecret(ctx context.Context, name string, folderPath *string)
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return nil, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -231,7 +243,9 @@ func (c *Client) GetSecrets(ctx context.Context, folderPath *string, recursive b
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return nil, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -285,7 +299,9 @@ func (c *Client) GenerateDynamicSecret(ctx context.Context, secretName string, f
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	c.setHeaders(req)
+	if err := c.setHeaders(ctx, req); err != nil {
+		return nil, err
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -312,11 +328,19 @@ func (c *Client) GenerateDynamicSecret(ctx context.Context, secretName string, f
 }
 
 // setHeaders adds required headers to the HTTP request.
-func (c *Client) setHeaders(req *http.Request) {
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.token))
+func (c *Client) setHeaders(ctx context.Context, req *http.Request) error {
+	token, err := c.tokens.Token(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get authentication token: %w", err)
+	}
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
 	req.Header.Set(apiVersionHeader, apiVersion)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if c.serviceName != "" {
+		req.Header.Set(serviceNameHeader, c.serviceName)
+	}
+	return nil
 }
 
 // validateServerURL checks if the provided server URL is valid.
@@ -399,11 +423,11 @@ func parseError(body []byte, statusCode int, path string) error {
 var _ btwcutil.Client = (*Client)(nil)
 
 // NewBeyondtrustWorkloadCredentialsClient is a wrapper for backward compatibility.
-func NewBeyondtrustWorkloadCredentialsClient(server, token string) (btwcutil.Client, error) {
-	return NewClient(server, token)
+func NewBeyondtrustWorkloadCredentialsClient(server string, tokens btwcutil.TokenSource, serviceName string) (btwcutil.Client, error) {
+	return NewClient(server, tokens, serviceName)
 }
 
 // NewBeyondtrustWorkloadCredentialsClientWithCustomCA is a wrapper for backward compatibility.
-func NewBeyondtrustWorkloadCredentialsClientWithCustomCA(server, token string, caBundlePEM []byte) (btwcutil.Client, error) {
-	return NewClientWithCustomCA(server, token, caBundlePEM)
+func NewBeyondtrustWorkloadCredentialsClientWithCustomCA(server string, tokens btwcutil.TokenSource, serviceName string, caBundlePEM []byte) (btwcutil.Client, error) {
+	return NewClientWithCustomCA(server, tokens, serviceName, caBundlePEM)
 }
