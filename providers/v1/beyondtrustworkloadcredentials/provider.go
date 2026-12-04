@@ -45,6 +45,9 @@ const (
 	// serviceAccountTokenRefreshMargin is how long before expiry a cached OIDC token is replaced, so a token never
 	// expires mid-request (requests time out after 30s) even when one sync outlives a single token.
 	serviceAccountTokenRefreshMargin = 60 * time.Second
+	// serviceAccountTokenRequestTimeout bounds each TokenRequest call, matching the BeyondTrust HTTP client timeout,
+	// so a stalled API server connection cannot hang client construction or a refresh.
+	serviceAccountTokenRequestTimeout = 30 * time.Second
 )
 
 // serviceNamePattern matches the service names accepted by BeyondTrust Workload Credentials.
@@ -286,6 +289,7 @@ type serviceAccountTokenSource struct {
 	namespace string
 	audiences []string
 	now       func() time.Time
+	timeout   time.Duration
 
 	mu     sync.Mutex
 	token  string
@@ -316,6 +320,7 @@ func newServiceAccountTokenSource(kube kclient.Client, storeKind, namespace stri
 		namespace: saNamespace,
 		audiences: audiences,
 		now:       time.Now,
+		timeout:   serviceAccountTokenRequestTimeout,
 	}, nil
 }
 
@@ -340,7 +345,9 @@ func (s *serviceAccountTokenSource) Token(ctx context.Context) (string, error) {
 		Name:      s.name,
 		Namespace: s.namespace,
 	}
-	if err := s.kube.SubResource("token").Create(ctx, sa, tokenRequest); err != nil {
+	reqCtx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	if err := s.kube.SubResource("token").Create(reqCtx, sa, tokenRequest); err != nil {
 		return "", fmt.Errorf("failed to create token for service account %s/%s: %w", s.namespace, s.name, err)
 	}
 

@@ -423,3 +423,33 @@ func TestServiceAccountTokenSourceWithoutExpirationTimestamp(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceAccountTokenSourceRequestTimeout(t *testing.T) {
+	var gotDeadline bool
+	kube := clientfake.NewClientBuilder().
+		WithInterceptorFuncs(interceptor.Funcs{
+			SubResourceCreate: func(ctx context.Context, _ kclient.Client, _ string, _, _ kclient.Object, _ ...kclient.SubResourceCreateOption) error {
+				_, gotDeadline = ctx.Deadline()
+				// Simulate a stalled API server: only the deadline ends the call.
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}).Build()
+
+	src, err := newServiceAccountTokenSource(kube, esv1.SecretStoreKind, testNamespace, esmeta.ServiceAccountSelector{Name: testSAName}, testSiteID)
+	if err != nil {
+		t.Fatalf("newServiceAccountTokenSource() unexpected error: %v", err)
+	}
+	if src.timeout != serviceAccountTokenRequestTimeout {
+		t.Errorf("timeout = %s, want %s", src.timeout, serviceAccountTokenRequestTimeout)
+	}
+	src.timeout = 10 * time.Millisecond
+
+	_, err = src.Token(context.Background())
+	if !gotDeadline {
+		t.Error("TokenRequest context has no deadline")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Token() error = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
