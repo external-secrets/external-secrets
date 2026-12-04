@@ -5564,7 +5564,7 @@
 <p>Notes:</p>
 <ul>
 <li><code>auth</code> accepts <code>serviceAccount</code>, <code>token</code>, or <code>cert</code>, the same options as the Kubernetes provider.</li>
-<li><code>authRef</code> can be used instead of <code>auth</code> when the connection details (a kubeconfig) come from a Secret. In that case <code>server</code> is optional because the kubeconfig already carries the API address.</li>
+<li><code>authRef</code> can be used instead of <code>auth</code> when the connection details (a kubeconfig) come from a Secret. In that case <code>server</code> is optional because the kubeconfig already carries the API address. Unless the store is a <code>ClusterSecretStore</code> with <code>authRef.namespace</code> set, the kubeconfig must carry its credentials inline: <code>tokenFile</code>, <code>exec</code>, <code>auth-provider</code>, and the <code>certificate-authority</code>, <code>client-certificate</code> and <code>client-key</code> file paths are rejected, because they would make the controller use its own files or run a program.</li>
 </ul>
 <h3 id="secretstore-clustersecretstore-configuration">SecretStore / ClusterSecretStore configuration</h3>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">external-secrets.io/v1</span>
