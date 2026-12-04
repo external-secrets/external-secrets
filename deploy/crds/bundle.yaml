@@ -170,6 +170,7 @@ spec:
                                       - Webhook
                                       - Grafana
                                       - MFA
+                                      - JSONWebKey
                                     type: string
                                   name:
                                     description: Specify the name of the generator resource
@@ -414,6 +415,7 @@ spec:
                                       - Webhook
                                       - Grafana
                                       - MFA
+                                      - JSONWebKey
                                     type: string
                                   name:
                                     description: Specify the name of the generator resource
@@ -2045,6 +2047,7 @@ spec:
                                 - Webhook
                                 - Grafana
                                 - MFA
+                                - JSONWebKey
                               type: string
                             name:
                               description: Specify the name of the generator resource
@@ -14233,6 +14236,7 @@ spec:
                                   - Webhook
                                   - Grafana
                                   - MFA
+                                  - JSONWebKey
                                 type: string
                               name:
                                 description: Specify the name of the generator resource
@@ -14477,6 +14481,7 @@ spec:
                                   - Webhook
                                   - Grafana
                                   - MFA
+                                  - JSONWebKey
                                 type: string
                               name:
                                 description: Specify the name of the generator resource
@@ -15821,6 +15826,7 @@ spec:
                             - Webhook
                             - Grafana
                             - MFA
+                            - JSONWebKey
                           type: string
                         name:
                           description: Specify the name of the generator resource
@@ -29488,6 +29494,49 @@ spec:
                         - serviceAccount
                         - url
                       type: object
+                    jsonWebKeySpec:
+                      description: JSONWebKeySpec controls the behavior of the JSON Web Key generator.
+                      properties:
+                        alg:
+                          default: ES256
+                          description: 'Alg is the signing algorithm. It decides the key type: EC for ES*, RSA for RS* and PS*, Ed25519 for EdDSA.'
+                          enum:
+                            - ES256
+                            - ES384
+                            - ES512
+                            - RS256
+                            - RS384
+                            - RS512
+                            - PS256
+                            - PS384
+                            - PS512
+                            - EdDSA
+                          type: string
+                        keySize:
+                          description: |-
+                            KeySize is the size of an RSA key in bits. Only allowed for the RS* and PS* algorithms.
+                            Defaults to 3072.
+                          enum:
+                            - 2048
+                            - 3072
+                            - 4096
+                          type: integer
+                        kid:
+                          description: |-
+                            Kid is the key ID written into the JWK.
+                            Defaults to the RFC 7638 SHA-256 thumbprint of the key.
+                          maxLength: 100
+                          type: string
+                        use:
+                          default: sig
+                          description: Use is the intended use of the key (RFC 7517). Only sig (signature) is supported.
+                          enum:
+                            - sig
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                        - message: keySize is only allowed for the RSA algorithms RS256, RS384, RS512, PS256, PS384 and PS512
+                          rule: '!has(self.keySize) || (has(self.alg) && (self.alg.startsWith(''RS'') || self.alg.startsWith(''PS'')))'
                     mfaSpec:
                       description: MFASpec controls the behavior of the mfa generator.
                       properties:
@@ -30987,6 +31036,7 @@ spec:
                     - Webhook
                     - Grafana
                     - MFA
+                    - JSONWebKey
                   type: string
               required:
                 - generator
@@ -32085,6 +32135,99 @@ spec:
                 - serviceAccount
                 - url
               type: object
+          type: object
+      served: true
+      storage: true
+      subresources:
+        status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  labels:
+    external-secrets.io/component: controller
+  name: jsonwebkeys.generators.external-secrets.io
+spec:
+  group: generators.external-secrets.io
+  names:
+    categories:
+      - external-secrets
+      - external-secrets-generators
+    kind: JSONWebKey
+    listKind: JSONWebKeyList
+    plural: jsonwebkeys
+    singular: jsonwebkey
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      schema:
+        openAPIV3Schema:
+          description: |-
+            JSONWebKey generates an asymmetric key pair and returns it as JSON Web Key (RFC 7517).
+            The output keys are jwk (the private key), publicJwk (the public key) and kid (the key ID).
+          properties:
+            apiVersion:
+              description: |-
+                APIVersion defines the versioned schema of this representation of an object.
+                Servers should convert recognized schemas to the latest internal value, and
+                may reject unrecognized values.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+              type: string
+            kind:
+              description: |-
+                Kind is a string value representing the REST resource this object represents.
+                Servers may infer this from the endpoint the client submits requests to.
+                Cannot be updated.
+                In CamelCase.
+                More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+              type: string
+            metadata:
+              type: object
+            spec:
+              description: JSONWebKeySpec controls the behavior of the JSON Web Key generator.
+              properties:
+                alg:
+                  default: ES256
+                  description: 'Alg is the signing algorithm. It decides the key type: EC for ES*, RSA for RS* and PS*, Ed25519 for EdDSA.'
+                  enum:
+                    - ES256
+                    - ES384
+                    - ES512
+                    - RS256
+                    - RS384
+                    - RS512
+                    - PS256
+                    - PS384
+                    - PS512
+                    - EdDSA
+                  type: string
+                keySize:
+                  description: |-
+                    KeySize is the size of an RSA key in bits. Only allowed for the RS* and PS* algorithms.
+                    Defaults to 3072.
+                  enum:
+                    - 2048
+                    - 3072
+                    - 4096
+                  type: integer
+                kid:
+                  description: |-
+                    Kid is the key ID written into the JWK.
+                    Defaults to the RFC 7638 SHA-256 thumbprint of the key.
+                  maxLength: 100
+                  type: string
+                use:
+                  default: sig
+                  description: Use is the intended use of the key (RFC 7517). Only sig (signature) is supported.
+                  enum:
+                    - sig
+                  type: string
+              type: object
+              x-kubernetes-validations:
+                - message: keySize is only allowed for the RSA algorithms RS256, RS384, RS512, PS256, PS384 and PS512
+                  rule: '!has(self.keySize) || (has(self.alg) && (self.alg.startsWith(''RS'') || self.alg.startsWith(''PS'')))'
           type: object
       served: true
       storage: true
