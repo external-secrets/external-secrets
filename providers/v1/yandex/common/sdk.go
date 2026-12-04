@@ -36,7 +36,7 @@ func NewGrpcConnection(
 	ctx context.Context,
 	apiEndpoint string,
 	apiEndpointID string, // an ID from https://api.cloud.yandex.net/endpoints
-	authorizedKey *iamkey.Key,
+	iamToken string,
 	caCertificate []byte,
 ) (*grpc.ClientConn, error) {
 	tlsConf, err := tlsConfig(caCertificate)
@@ -44,7 +44,11 @@ func NewGrpcConnection(
 		return nil, err
 	}
 
-	sdk, err := buildSDK(ctx, apiEndpoint, authorizedKey, tlsConf)
+	sdk, err := ycsdk.Build(ctx, ycsdk.Config{
+		Credentials: ycsdk.NewIAMTokenCredentials(iamToken),
+		Endpoint:    apiEndpoint,
+		TLSConfig:   tlsConf,
+	})
 	if err != nil {
 		return nil, err
 	}

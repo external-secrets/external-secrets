@@ -37,6 +37,8 @@ type fakeCertificateManagerClient struct {
 	fakeCertificateManagerServer *FakeCertificateManagerServer
 }
 
+func (c *fakeCertificateManagerClient) Close() error { return nil }
+
 // NewFakeCertificateManagerClient creates a new fake client for testing.
 func NewFakeCertificateManagerClient(fakeCertificateManagerServer *FakeCertificateManagerServer) CertificateManagerClient {
 	return &fakeCertificateManagerClient{fakeCertificateManagerServer}

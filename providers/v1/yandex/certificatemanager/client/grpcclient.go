@@ -20,7 +20,6 @@ import (
 	"context"
 
 	api "github.com/yandex-cloud/go-genproto/yandex/cloud/certificatemanager/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
 	"google.golang.org/grpc"
 
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
@@ -28,22 +27,30 @@ import (
 
 // Real/gRPC implementation of CertificateManagerClient.
 type grpcCertificateManagerClient struct {
+	conn                            *grpc.ClientConn
 	certificateContentServiceClient api.CertificateContentServiceClient
 }
 
 // NewGrpcCertificateManagerClient creates a new gRPC client for Yandex Certificate Manager.
-func NewGrpcCertificateManagerClient(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (CertificateManagerClient, error) {
+func NewGrpcCertificateManagerClient(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (CertificateManagerClient, error) {
 	conn, err := ydxcommon.NewGrpcConnection(
 		ctx,
 		apiEndpoint,
 		"certificate-manager-data", // taken from https://api.cloud.yandex.net/endpoints
-		authorizedKey,
+		iamToken,
 		caCertificate,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return &grpcCertificateManagerClient{api.NewCertificateContentServiceClient(conn)}, nil
+	return &grpcCertificateManagerClient{
+		conn:                            conn,
+		certificateContentServiceClient: api.NewCertificateContentServiceClient(conn),
+	}, nil
+}
+
+func (c *grpcCertificateManagerClient) Close() error {
+	return c.conn.Close()
 }
 
 func (c *grpcCertificateManagerClient) GetCertificateContent(ctx context.Context, iamToken, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {

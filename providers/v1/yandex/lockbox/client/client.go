@@ -25,6 +25,7 @@ import (
 
 // LockboxClient requests the payload of the given secret from Lockbox.
 type LockboxClient interface {
+	Close() error
 	GetPayloadEntries(ctx context.Context, iamToken, secretID, versionID string) ([]*api.Payload_Entry, error)
 	GetExPayload(ctx context.Context, iamToken, folderID, name, versionID string) (map[string][]byte, error)
 }

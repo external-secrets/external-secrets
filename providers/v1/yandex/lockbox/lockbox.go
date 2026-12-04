@@ -22,7 +22,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/yandex-cloud/go-sdk/iamkey"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -40,11 +39,6 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 		return nil, errors.New("received invalid Yandex Lockbox SecretStore resource")
 	}
 	storeSpecYandexLockbox := storeSpec.Provider.YandexLockbox
-
-	var authorizedKey *esmeta.SecretKeySelector
-	if storeSpecYandexLockbox.Auth.AuthorizedKey.Name != "" {
-		authorizedKey = &storeSpecYandexLockbox.Auth.AuthorizedKey
-	}
 
 	var caCertificate *esmeta.SecretKeySelector
 	if storeSpecYandexLockbox.CAProvider != nil {
@@ -73,15 +67,15 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 
 	return &ydxcommon.SecretsClientInput{
 		APIEndpoint:     storeSpecYandexLockbox.APIEndpoint,
-		AuthorizedKey:   authorizedKey,
+		Auth:            storeSpecYandexLockbox.Auth,
 		CACertificate:   caCertificate,
 		ResourceKeyType: resourceKeyType,
 		FolderID:        folderID,
 	}, nil
 }
 
-func newSecretGetter(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (ydxcommon.SecretGetter, error) {
-	lockboxClient, err := client.NewGrpcLockboxClient(ctx, apiEndpoint, authorizedKey, caCertificate)
+func newSecretGetter(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (ydxcommon.SecretGetter, error) {
+	lockboxClient, err := client.NewGrpcLockboxClient(ctx, apiEndpoint, iamToken, caCertificate)
 	if err != nil {
 		return nil, err
 	}
