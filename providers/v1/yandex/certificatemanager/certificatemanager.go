@@ -20,7 +20,6 @@ package certificatemanager
 import (
 	"context"
 	"errors"
-	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -28,7 +27,6 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/certificatemanager/client"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
 )
 
 var log = ctrl.Log.WithName("provider").WithName("yandex").WithName("certificatemanager")
@@ -74,8 +72,8 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 	}, nil
 }
 
-func newSecretGetter(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (ydxcommon.SecretGetter, error) {
-	grpcClient, err := client.NewGrpcCertificateManagerClient(ctx, apiEndpoint, iamToken, caCertificate)
+func newSecretGetter(ctx context.Context, apiEndpoint string, creds ydxcommon.Credentials, caCertificate []byte) (ydxcommon.SecretGetter, error) {
+	grpcClient, err := client.NewGrpcCertificateManagerClient(ctx, apiEndpoint, creds, caCertificate)
 	if err != nil {
 		return nil, err
 	}
@@ -86,11 +84,8 @@ func newSecretGetter(ctx context.Context, apiEndpoint, iamToken string, caCertif
 func NewProvider() esv1.Provider {
 	return ydxcommon.InitYandexCloudProvider(
 		log,
-		clock.NewRealClock(),
 		adaptInput,
 		newSecretGetter,
-		ydxcommon.NewIAMTokenCreator,
-		time.Hour,
 	)
 }
 

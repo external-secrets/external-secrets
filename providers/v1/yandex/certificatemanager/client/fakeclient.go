@@ -19,47 +19,45 @@ package client
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/google/uuid"
 	api "github.com/yandex-cloud/go-genproto/yandex/cloud/certificatemanager/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
-
-	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
 )
 
 // Fake implementation of CertificateManagerClient.
 type fakeCertificateManagerClient struct {
 	fakeCertificateManagerServer *FakeCertificateManagerServer
+	authorizedKey                *iamkey.Key
 }
 
-// NewFakeCertificateManagerClient creates a new fake client for testing.
-func NewFakeCertificateManagerClient(fakeCertificateManagerServer *FakeCertificateManagerServer) CertificateManagerClient {
-	return &fakeCertificateManagerClient{fakeCertificateManagerServer}
+// NewFakeCertificateManagerClient creates a new fake client acting on behalf of the given authorized key.
+func NewFakeCertificateManagerClient(fakeCertificateManagerServer *FakeCertificateManagerServer, authorizedKey *iamkey.Key) CertificateManagerClient {
+	return &fakeCertificateManagerClient{fakeCertificateManagerServer, authorizedKey}
 }
 
-func (c *fakeCertificateManagerClient) GetCertificateContent(_ context.Context, iamToken, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {
-	return c.fakeCertificateManagerServer.getCertificateContent(iamToken, certificateID, versionID)
+func (c *fakeCertificateManagerClient) GetCertificateContent(_ context.Context, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {
+	return c.fakeCertificateManagerServer.getCertificateContent(c.authorizedKey, certificateID, versionID)
 }
 
-func (c *fakeCertificateManagerClient) GetExCertificateContent(_ context.Context, iamToken, folderID, name, versionID string) (*api.GetExCertificateContentResponse, error) {
-	return c.fakeCertificateManagerServer.getExCertificateContent(iamToken, folderID, name, versionID)
+func (c *fakeCertificateManagerClient) GetExCertificateContent(_ context.Context, folderID, name, versionID string) (*api.GetExCertificateContentResponse, error) {
+	return c.fakeCertificateManagerServer.getExCertificateContent(c.authorizedKey, folderID, name, versionID)
+}
+
+func (c *fakeCertificateManagerClient) Close(_ context.Context) error {
+	return nil
 }
 
 // FakeCertificateManagerServer fakes Yandex Certificate Manager service backend.
 type FakeCertificateManagerServer struct {
 	certificateMap   map[certificateKey]certificateValue     // certificate specific data
 	versionMap       map[versionKey]versionValue             // version specific data
-	tokenMap         map[tokenKey]tokenValue                 // token specific data
 	folderAndNameMap map[folderAndNameKey]folderAndNameValue // folderAndName specific data
 
-	tokenExpirationDuration time.Duration
-	clock                   clock.Clock
-	logger                  logr.Logger
+	logger logr.Logger
 }
 
 type certificateKey struct {
@@ -79,15 +77,6 @@ type versionValue struct {
 	content *api.GetCertificateContentResponse
 }
 
-type tokenKey struct {
-	token string
-}
-
-type tokenValue struct {
-	authorizedKey *iamkey.Key
-	expiresAt     time.Time
-}
-
 type folderAndNameKey struct {
 	folderID string
 	name     string
@@ -98,14 +87,11 @@ type folderAndNameValue struct {
 }
 
 // NewFakeCertificateManagerServer creates a new fake server for testing.
-func NewFakeCertificateManagerServer(clock clock.Clock, tokenExpirationDuration time.Duration) *FakeCertificateManagerServer {
+func NewFakeCertificateManagerServer() *FakeCertificateManagerServer {
 	return &FakeCertificateManagerServer{
-		certificateMap:          make(map[certificateKey]certificateValue),
-		versionMap:              make(map[versionKey]versionValue),
-		tokenMap:                make(map[tokenKey]tokenValue),
-		folderAndNameMap:        make(map[folderAndNameKey]folderAndNameValue),
-		tokenExpirationDuration: tokenExpirationDuration,
-		clock:                   clock,
+		certificateMap:   make(map[certificateKey]certificateValue),
+		versionMap:       make(map[versionKey]versionValue),
+		folderAndNameMap: make(map[folderAndNameKey]folderAndNameValue),
 	}
 }
 
@@ -137,36 +123,21 @@ func (s *FakeCertificateManagerServer) AddVersion(certificateID string, content 
 	return versionID
 }
 
-// NewIamToken creates a new IAM token for the given authorized key.
-func (s *FakeCertificateManagerServer) NewIamToken(authorizedKey *iamkey.Key) *ydxcommon.IamToken {
-	token := uuid.NewString()
-	expiresAt := s.clock.CurrentTime().Add(s.tokenExpirationDuration)
-	s.tokenMap[tokenKey{token}] = tokenValue{authorizedKey, expiresAt}
-	return &ydxcommon.IamToken{Token: token, ExpiresAt: expiresAt}
-}
-
-func (s *FakeCertificateManagerServer) getCertificateContent(iamToken, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {
+func (s *FakeCertificateManagerServer) getCertificateContent(authorizedKey *iamkey.Key, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {
 	if _, ok := s.certificateMap[certificateKey{certificateID}]; !ok {
 		return nil, errors.New("certificate not found")
 	}
 	if _, ok := s.versionMap[versionKey{certificateID, versionID}]; !ok {
 		return nil, errors.New("version not found")
 	}
-	if _, ok := s.tokenMap[tokenKey{iamToken}]; !ok {
-		return nil, errors.New("unauthenticated")
-	}
-
-	if s.tokenMap[tokenKey{iamToken}].expiresAt.Before(s.clock.CurrentTime()) {
-		return nil, errors.New("iam token expired")
-	}
-	if !cmp.Equal(s.tokenMap[tokenKey{iamToken}].authorizedKey, s.certificateMap[certificateKey{certificateID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
+	if !cmp.Equal(authorizedKey, s.certificateMap[certificateKey{certificateID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
 		return nil, errors.New("permission denied")
 	}
 
 	return s.versionMap[versionKey{certificateID, versionID}].content, nil
 }
 
-func (s *FakeCertificateManagerServer) getExCertificateContent(iamToken, folderID, name, versionID string) (*api.GetExCertificateContentResponse, error) {
+func (s *FakeCertificateManagerServer) getExCertificateContent(authorizedKey *iamkey.Key, folderID, name, versionID string) (*api.GetExCertificateContentResponse, error) {
 	if _, ok := s.folderAndNameMap[folderAndNameKey{folderID, name}]; !ok {
 		return nil, errors.New("certificate not found")
 	}
@@ -174,14 +145,7 @@ func (s *FakeCertificateManagerServer) getExCertificateContent(iamToken, folderI
 	if _, ok := s.versionMap[versionKey{certificateID, versionID}]; !ok {
 		return nil, errors.New("version not found")
 	}
-	if _, ok := s.tokenMap[tokenKey{iamToken}]; !ok {
-		return nil, errors.New("unauthenticated")
-	}
-	if s.tokenMap[tokenKey{iamToken}].expiresAt.Before(s.clock.CurrentTime()) {
-		return nil, errors.New("iam token expired")
-	}
-
-	if !cmp.Equal(s.tokenMap[tokenKey{iamToken}].authorizedKey, s.certificateMap[certificateKey{certificateID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
+	if !cmp.Equal(authorizedKey, s.certificateMap[certificateKey{certificateID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
 		return nil, errors.New("permission denied")
 	}
 	certificateChain := s.versionMap[versionKey{certificateID, versionID}].content.CertificateChain

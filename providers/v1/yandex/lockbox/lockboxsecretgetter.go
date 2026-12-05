@@ -38,8 +38,8 @@ func newLockboxSecretGetter(lockboxClient client.LockboxClient) (ydxcommon.Secre
 	}, nil
 }
 
-func (g *lockboxSecretGetter) GetSecret(ctx context.Context, iamToken, resourceKey string, resourceKeyType ydxcommon.ResourceKeyType, folderID, versionID, property string) ([]byte, error) {
-	entries, err := g.fetchPayloadEntries(ctx, iamToken, resourceKey, resourceKeyType, folderID, versionID)
+func (g *lockboxSecretGetter) GetSecret(ctx context.Context, resourceKey string, resourceKeyType ydxcommon.ResourceKeyType, folderID, versionID, property string) ([]byte, error) {
+	entries, err := g.fetchPayloadEntries(ctx, resourceKey, resourceKeyType, folderID, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to request secret payload to get secret: %w", err)
 	}
@@ -65,8 +65,8 @@ func (g *lockboxSecretGetter) GetSecret(ctx context.Context, iamToken, resourceK
 	return getValueAsBinary(entry)
 }
 
-func (g *lockboxSecretGetter) GetSecretMap(ctx context.Context, iamToken, resourceKey string, resourceKeyType ydxcommon.ResourceKeyType, folderID, versionID string) (map[string][]byte, error) {
-	entries, err := g.fetchPayloadEntries(ctx, iamToken, resourceKey, resourceKeyType, folderID, versionID)
+func (g *lockboxSecretGetter) GetSecretMap(ctx context.Context, resourceKey string, resourceKeyType ydxcommon.ResourceKeyType, folderID, versionID string) (map[string][]byte, error) {
+	entries, err := g.fetchPayloadEntries(ctx, resourceKey, resourceKeyType, folderID, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to request secret payload to get secret map: %w", err)
 	}
@@ -83,15 +83,15 @@ func (g *lockboxSecretGetter) GetSecretMap(ctx context.Context, iamToken, resour
 
 func (g *lockboxSecretGetter) fetchPayloadEntries(
 	ctx context.Context,
-	iamToken, resourceKey string,
+	resourceKey string,
 	resourceKeyType ydxcommon.ResourceKeyType,
 	folderID, versionID string,
 ) ([]*lockbox.Payload_Entry, error) {
 	switch resourceKeyType {
 	case ydxcommon.ResourceKeyTypeID:
-		return g.lockboxClient.GetPayloadEntries(ctx, iamToken, resourceKey, versionID)
+		return g.lockboxClient.GetPayloadEntries(ctx, resourceKey, versionID)
 	case ydxcommon.ResourceKeyTypeName:
-		entriesMap, err := g.lockboxClient.GetExPayload(ctx, iamToken, folderID, resourceKey, versionID)
+		entriesMap, err := g.lockboxClient.GetExPayload(ctx, folderID, resourceKey, versionID)
 		if err != nil {
 			return nil, err
 		}
@@ -141,4 +141,8 @@ func convertToPayloadEntries(entriesMap map[string][]byte) []*lockbox.Payload_En
 		})
 	}
 	return entries
+}
+
+func (g *lockboxSecretGetter) Close(ctx context.Context) error {
+	return g.lockboxClient.Close(ctx)
 }

@@ -18,16 +18,14 @@ package lockbox
 
 import (
 	"context"
-	"crypto/tls"
 	b64 "encoding/base64"
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	tassert "github.com/stretchr/testify/assert"
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/lockbox/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -36,8 +34,6 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/lockbox/client"
 )
 
@@ -105,8 +101,7 @@ func TestGetSecretForAllEntries(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -122,7 +117,7 @@ func TestGetSecretForAllEntries(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID})
@@ -143,8 +138,7 @@ func TestGetSecretForTextEntry(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -160,7 +154,7 @@ func TestGetSecretForTextEntry(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k1})
@@ -174,8 +168,7 @@ func TestGetSecretForBinaryEntry(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -191,7 +184,7 @@ func TestGetSecretForBinaryEntry(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k2})
@@ -205,8 +198,7 @@ func TestGetSecretByVersionID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	const oldKey, oldVal = "oldKey", "oldVal"
 	secretID, oldVersionID := fakeLockboxServer.CreateSecret(authorizedKey,
 		"folderId", "secretName",
@@ -220,7 +212,7 @@ func TestGetSecretByVersionID(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Version: oldVersionID})
@@ -246,8 +238,7 @@ func TestGetSecretUnauthorized(t *testing.T) {
 	authorizedKeyA := newFakeAuthorizedKey()
 	authorizedKeyB := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKeyA,
 		"folderId", "secretName",
 		textEntry("k1", "v1"),
@@ -260,7 +251,7 @@ func TestGetSecretUnauthorized(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID})
@@ -272,8 +263,7 @@ func TestGetSecretNotFound(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
@@ -282,7 +272,7 @@ func TestGetSecretNotFound(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: "no-secret-with-this-id"})
@@ -296,6 +286,79 @@ func TestGetSecretNotFound(t *testing.T) {
 	tassert.EqualError(t, err, errSecretPayloadVersionNotFound)
 }
 
+type closeTrackingGetter struct {
+	ydxcommon.SecretGetter
+	closed *int
+}
+
+func (g *closeTrackingGetter) Close(ctx context.Context) error {
+	*g.closed++
+	return g.SecretGetter.Close(ctx)
+}
+
+func TestSecretGetterCacheFollowsCredentialRotation(t *testing.T) {
+	ctx := context.Background()
+	namespace := uuid.NewString()
+	authorizedKey1 := newFakeAuthorizedKey()
+	authorizedKey2 := newFakeAuthorizedKey()
+
+	fakeLockboxServer := client.NewFakeLockboxServer()
+	secretA, _ := fakeLockboxServer.CreateSecret(authorizedKey1, "folderId", "secretA", textEntry("k", "a"))
+	secretB, _ := fakeLockboxServer.CreateSecret(authorizedKey2, "folderId", "secretB", textEntry("k", "b"))
+
+	var created, closed int
+	provider := ydxcommon.InitYandexCloudProvider(
+		ctrl.Log.WithName("provider").WithName("yandex").WithName("lockbox"),
+		adaptInput,
+		func(_ context.Context, _ string, creds ydxcommon.Credentials, _ []byte) (ydxcommon.SecretGetter, error) {
+			created++
+			getter, err := newLockboxSecretGetter(client.NewFakeLockboxClient(fakeLockboxServer, creds.AuthorizedKey))
+			return &closeTrackingGetter{getter, &closed}, err
+		},
+	)
+
+	k8sClient := clientfake.NewClientBuilder().Build()
+	const authorizedKeySecretName = "authorizedKeySecretName"
+	const authorizedKeySecretKey = "authorizedKeySecretKey"
+	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey1))
+	tassert.Nil(t, err)
+	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
+
+	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
+	tassert.Nil(t, err)
+	// A status write bumps only the ResourceVersion: the SDK in use must survive it.
+	store.GetObjectMeta().ResourceVersion = "2"
+	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
+	tassert.Nil(t, err)
+	tassert.Equal(t, 1, created)
+	tassert.Equal(t, 0, closed)
+	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretA, Property: "k"})
+	tassert.Nil(t, err)
+	tassert.Equal(t, "a", string(data))
+
+	// Rotate the key in place: the store object stays the same.
+	k8sSecret := &corev1.Secret{}
+	err = k8sClient.Get(ctx, k8sclient.ObjectKey{Namespace: namespace, Name: authorizedKeySecretName}, k8sSecret)
+	tassert.Nil(t, err)
+	k8sSecret.Data[authorizedKeySecretKey] = toJSON(t, authorizedKey2)
+	tassert.Nil(t, k8sClient.Update(ctx, k8sSecret))
+
+	secretsClient, err = provider.NewClient(ctx, store, k8sClient, namespace)
+	tassert.Nil(t, err)
+	tassert.Equal(t, 2, created)
+	tassert.Equal(t, 1, closed)
+	data, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretB, Property: "k"})
+	tassert.Nil(t, err)
+	tassert.Equal(t, "b", string(data))
+
+	// A spec change bumps the Generation and rebuilds the SDK.
+	store.GetObjectMeta().Generation++
+	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
+	tassert.Nil(t, err)
+	tassert.Equal(t, 3, created)
+	tassert.Equal(t, 2, closed)
+}
+
 func TestGetSecretWithTwoNamespaces(t *testing.T) {
 	ctx := context.Background()
 	namespace1 := uuid.NewString()
@@ -303,8 +366,7 @@ func TestGetSecretWithTwoNamespaces(t *testing.T) {
 	authorizedKey1 := newFakeAuthorizedKey()
 	authorizedKey2 := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	secretID1, _ := fakeLockboxServer.CreateSecret(authorizedKey1,
 		"folderId", "secretName1",
@@ -327,7 +389,7 @@ func TestGetSecretWithTwoNamespaces(t *testing.T) {
 	store1 := newYandexLockboxSecretStore("", namespace1, authorizedKeySecretName, authorizedKeySecretKey)
 	store2 := newYandexLockboxSecretStore("", namespace2, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient1, err := provider.NewClient(ctx, store1, k8sClient, namespace1)
 	tassert.Nil(t, err)
 	secretsClient2, err := provider.NewClient(ctx, store2, k8sClient, namespace2)
@@ -356,14 +418,13 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 	authorizedKey1 := newFakeAuthorizedKey()
 	authorizedKey2 := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer1 := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer1 := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	secretID1, _ := fakeLockboxServer1.CreateSecret(authorizedKey1,
 		"folderId", "secretName",
 		textEntry(k1, v1),
 	)
-	fakeLockboxServer2 := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer2 := client.NewFakeLockboxServer()
 	k2, v2 := "k2", "v2"
 	secretID2, _ := fakeLockboxServer2.CreateSecret(authorizedKey2,
 		"folderId", "secretName",
@@ -383,8 +444,8 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 	store1 := newYandexLockboxSecretStore(apiEndpoint1, namespace, authorizedKeySecretName1, authorizedKeySecretKey1)
 	store2 := newYandexLockboxSecretStore(apiEndpoint2, namespace, authorizedKeySecretName2, authorizedKeySecretKey2)
 
-	provider1 := newLockboxProvider(fakeClock, fakeLockboxServer1)
-	provider2 := newLockboxProvider(fakeClock, fakeLockboxServer2)
+	provider1 := newLockboxProvider(fakeLockboxServer1)
+	provider2 := newLockboxProvider(fakeLockboxServer2)
 
 	secretsClient1, err := provider1.NewClient(ctx, store1, k8sClient, namespace)
 	tassert.Nil(t, err)
@@ -408,136 +469,12 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 	tassert.Nil(t, err)
 }
 
-func TestGetSecretWithIamTokenExpiration(t *testing.T) {
-	ctx := context.Background()
-	namespace := uuid.NewString()
-	authorizedKey := newFakeAuthorizedKey()
-
-	fakeClock := clock.NewFakeClock()
-	tokenExpirationTime := time.Hour
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, tokenExpirationTime)
-	k1, v1 := "k1", "v1"
-	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
-		"folderId", "secretName",
-		textEntry(k1, v1),
-	)
-
-	k8sClient := clientfake.NewClientBuilder().Build()
-	const authorizedKeySecretName = "authorizedKeySecretName"
-	const authorizedKeySecretKey = "authorizedKeySecretKey"
-	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
-	tassert.Nil(t, err)
-	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
-
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
-
-	var data []byte
-
-	oldSecretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
-	tassert.Nil(t, err)
-	data, err = oldSecretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k1})
-	tassert.Equal(t, v1, string(data))
-	tassert.Nil(t, err)
-
-	fakeClock.AddDuration(2 * tokenExpirationTime)
-
-	data, err = oldSecretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k1})
-	tassert.Nil(t, data)
-	tassert.EqualError(t, err, "unable to request secret payload to get secret: iam token expired")
-
-	newSecretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
-	tassert.Nil(t, err)
-	data, err = newSecretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k1})
-	tassert.Equal(t, v1, string(data))
-	tassert.Nil(t, err)
-}
-
-func TestGetSecretWithIamTokenCleanup(t *testing.T) {
-	ctx := context.Background()
-	namespace := uuid.NewString()
-	authorizedKey1 := newFakeAuthorizedKey()
-	authorizedKey2 := newFakeAuthorizedKey()
-
-	fakeClock := clock.NewFakeClock()
-	tokenExpirationDuration := time.Hour
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, tokenExpirationDuration)
-	secretID1, _ := fakeLockboxServer.CreateSecret(authorizedKey1,
-		"folderId", "secretName1",
-		textEntry("k1", "v1"),
-	)
-	secretID2, _ := fakeLockboxServer.CreateSecret(authorizedKey2,
-		"folderId", "secretName2",
-		textEntry("k2", "v2"),
-	)
-
-	var err error
-
-	k8sClient := clientfake.NewClientBuilder().Build()
-	const authorizedKeySecretName1 = "authorizedKeySecretName1"
-	const authorizedKeySecretKey1 = "authorizedKeySecretKey1"
-	err = createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName1, authorizedKeySecretKey1, toJSON(t, authorizedKey1))
-	tassert.Nil(t, err)
-	const authorizedKeySecretName2 = "authorizedKeySecretName2"
-	const authorizedKeySecretKey2 = "authorizedKeySecretKey2"
-	err = createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName2, authorizedKeySecretKey2, toJSON(t, authorizedKey2))
-	tassert.Nil(t, err)
-
-	store1 := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName1, authorizedKeySecretKey1)
-	store2 := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName2, authorizedKeySecretKey2)
-
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey2))
-
-	// Access secretID1 with authorizedKey1, IAM token for authorizedKey1 should be cached
-	secretsClient, err := provider.NewClient(ctx, store1, k8sClient, namespace)
-	tassert.Nil(t, err)
-	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID1})
-	tassert.Nil(t, err)
-
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey2))
-
-	fakeClock.AddDuration(tokenExpirationDuration * 2)
-
-	// Access secretID2 with authorizedKey2, IAM token for authorizedKey2 should be cached
-	secretsClient, err = provider.NewClient(ctx, store2, k8sClient, namespace)
-	tassert.Nil(t, err)
-	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID2})
-	tassert.Nil(t, err)
-
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	fakeClock.AddDuration(tokenExpirationDuration)
-
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	provider.CleanUpIamTokenMap()
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	fakeClock.AddDuration(tokenExpirationDuration)
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	provider.CleanUpIamTokenMap()
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey2))
-}
-
 func TestGetSecretMap(t *testing.T) {
 	ctx := context.Background()
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -553,7 +490,7 @@ func TestGetSecretMap(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecretMap(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID})
@@ -574,8 +511,7 @@ func TestGetSecretMapByVersionID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	oldKey, oldVal := "oldKey", "oldVal"
 	secretID, oldVersionID := fakeLockboxServer.CreateSecret(authorizedKey,
 		"folderId", "secretName",
@@ -589,7 +525,7 @@ func TestGetSecretMapByVersionID(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecretMap(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Version: oldVersionID})
@@ -614,8 +550,7 @@ func TestGetSecretWithByNameFetchingPolicyForAllEntries(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	folderID := uuid.NewString()
 	const secretName = "secretName"
 	k1, v1 := "k1", "v1"
@@ -629,7 +564,7 @@ func TestGetSecretWithByNameFetchingPolicyForAllEntries(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 
@@ -647,8 +582,7 @@ func TestGetSecretWithByNameFetchingPolicyAndVersionID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	folderID := uuid.NewString()
 	const secretName = "secretName"
 	oldKey, oldVal := "oldKey", "oldVal"
@@ -660,7 +594,7 @@ func TestGetSecretWithByNameFetchingPolicyAndVersionID(t *testing.T) {
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretName, Version: oldVersionID})
@@ -685,8 +619,7 @@ func TestGetSecretWithByNameFetchingPolicyForTextEntry(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	folderID := uuid.NewString()
 	const secretName = "secretName"
 	k1, v1 := "k1", "v1"
@@ -699,7 +632,7 @@ func TestGetSecretWithByNameFetchingPolicyForTextEntry(t *testing.T) {
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 
@@ -713,8 +646,7 @@ func TestGetSecretWithByNameFetchingPolicyForBinaryEntry(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	folderID := uuid.NewString()
 	const secretName = "secretName"
 	k1, v1 := "k1", "v1"
@@ -727,7 +659,7 @@ func TestGetSecretWithByNameFetchingPolicyForBinaryEntry(t *testing.T) {
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 
@@ -741,8 +673,7 @@ func TestGetSecretWithByNameFetchingPolicyNotFound(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	folderID := uuid.NewString()
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
@@ -751,7 +682,7 @@ func TestGetSecretWithByNameFetchingPolicyNotFound(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 
@@ -769,8 +700,7 @@ func TestGetSecretWithByNameFetchingPolicyUnauthorized(t *testing.T) {
 	authorizedKeyA := newFakeAuthorizedKey()
 	authorizedKeyB := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	folderID := uuid.NewString()
 	secretName := "secretName"
 	_, _ = fakeLockboxServer.CreateSecret(authorizedKeyA, folderID, secretName, textEntry("k1", "v1"))
@@ -782,7 +712,7 @@ func TestGetSecretWithByNameFetchingPolicyUnauthorized(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretName})
@@ -794,8 +724,7 @@ func TestGetSecretWithByNameFetchingPolicyWithoutFolderID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
@@ -804,7 +733,7 @@ func TestGetSecretWithByNameFetchingPolicyWithoutFolderID(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, "")
 
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.EqualError(t, err, "folderID is required when fetching policy is 'byName'")
 }
@@ -814,8 +743,7 @@ func TesGetSecretWithByIDFetchingPolicyForAllEntries(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -830,7 +758,7 @@ func TesGetSecretWithByIDFetchingPolicyForAllEntries(t *testing.T) {
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByID("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID})
@@ -847,8 +775,7 @@ func TestGetSecretWithByIDFetchingPolicyForTextEntry(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -863,7 +790,7 @@ func TestGetSecretWithByIDFetchingPolicyForTextEntry(t *testing.T) {
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByID("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k1})
@@ -876,8 +803,7 @@ func TestGetSecretWithByIDFetchingPolicyForBinaryEntry(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k1, v1 := "k1", "v1"
 	k2, v2 := "k2", []byte("v2")
 	secretID, _ := fakeLockboxServer.CreateSecret(authorizedKey,
@@ -892,7 +818,7 @@ func TestGetSecretWithByIDFetchingPolicyForBinaryEntry(t *testing.T) {
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexLockboxSecretStoreWithFetchByID("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretID, Property: k2})
@@ -905,8 +831,7 @@ func TestGetSecretWithInvalidFetchingPolicy(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeLockboxServer := client.NewFakeLockboxServer(fakeClock, time.Hour)
+	fakeLockboxServer := client.NewFakeLockboxServer()
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
 	const authorizedKeySecretKey = "authorizedKeySecretKey"
@@ -935,7 +860,7 @@ func TestGetSecretWithInvalidFetchingPolicy(t *testing.T) {
 			},
 		},
 	}
-	provider := newLockboxProvider(fakeClock, fakeLockboxServer)
+	provider := newLockboxProvider(fakeLockboxServer)
 	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.EqualError(
 		t,
@@ -946,40 +871,14 @@ func TestGetSecretWithInvalidFetchingPolicy(t *testing.T) {
 
 // helper fuxnctions
 
-func newLockboxProvider(clock clock.Clock, fakeLockboxServer *client.FakeLockboxServer) *ydxcommon.YandexCloudProvider {
+func newLockboxProvider(fakeLockboxServer *client.FakeLockboxServer) *ydxcommon.YandexCloudProvider {
 	return ydxcommon.InitYandexCloudProvider(
 		ctrl.Log.WithName("provider").WithName("yandex").WithName("lockbox"),
-		clock,
 		adaptInput,
-		func(context.Context, string, string, []byte) (ydxcommon.SecretGetter, error) {
-			return newLockboxSecretGetter(client.NewFakeLockboxClient(fakeLockboxServer))
+		func(_ context.Context, _ string, creds ydxcommon.Credentials, _ []byte) (ydxcommon.SecretGetter, error) {
+			return newLockboxSecretGetter(client.NewFakeLockboxClient(fakeLockboxServer, creds.AuthorizedKey))
 		},
-		fakeIAMTokenCreators(fakeLockboxServer),
-		0,
 	)
-}
-
-func fakeIAMTokenCreators(server *client.FakeLockboxServer) ydxcommon.NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
-		if err != nil {
-			return nil, err
-		}
-		var authorizedKey *iamkey.Key
-		if c, ok := creator.(*iamtokencreator.AuthorizedKey); ok {
-			authorizedKey = c.Key
-		}
-		return fakeIAMTokenCreator{creator, func() *ydxcommon.IamToken { return server.NewIamToken(authorizedKey) }}, nil
-	}
-}
-
-type fakeIAMTokenCreator struct {
-	iamtokencreator.Creator
-	newToken func() *ydxcommon.IamToken
-}
-
-func (c fakeIAMTokenCreator) Create(context.Context) (*ydxcommon.IamToken, error) {
-	return c.newToken(), nil
 }
 
 func newYandexLockboxSecretStore(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {

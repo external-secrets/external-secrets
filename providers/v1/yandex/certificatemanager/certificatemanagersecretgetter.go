@@ -44,8 +44,8 @@ func newCertificateManagerSecretGetter(certificateManagerClient client.Certifica
 	}, nil
 }
 
-func (g *certificateManagerSecretGetter) GetSecret(ctx context.Context, iamToken, resourceID string, resourceKeyType ydxcommon.ResourceKeyType, folderID, versionID, property string) ([]byte, error) {
-	response, err := g.fetchCertificateContentResponse(ctx, iamToken, resourceID, resourceKeyType, folderID, versionID)
+func (g *certificateManagerSecretGetter) GetSecret(ctx context.Context, resourceID string, resourceKeyType ydxcommon.ResourceKeyType, folderID, versionID, property string) ([]byte, error) {
+	response, err := g.fetchCertificateContentResponse(ctx, resourceID, resourceKeyType, folderID, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to request certificate content to get secret: %w", err)
 	}
@@ -66,11 +66,11 @@ func (g *certificateManagerSecretGetter) GetSecret(ctx context.Context, iamToken
 
 func (g *certificateManagerSecretGetter) GetSecretMap(
 	ctx context.Context,
-	iamToken, resourceID string,
+	resourceID string,
 	resourceKeyType ydxcommon.ResourceKeyType,
 	folderID, versionID string,
 ) (map[string][]byte, error) {
-	response, err := g.fetchCertificateContentResponse(ctx, iamToken, resourceID, resourceKeyType, folderID, versionID)
+	response, err := g.fetchCertificateContentResponse(ctx, resourceID, resourceKeyType, folderID, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to request certificate content to get secret map: %w", err)
 	}
@@ -85,15 +85,15 @@ func (g *certificateManagerSecretGetter) GetSecretMap(
 
 func (g *certificateManagerSecretGetter) fetchCertificateContentResponse(
 	ctx context.Context,
-	iamToken, resourceID string,
+	resourceID string,
 	resourceKeyType ydxcommon.ResourceKeyType,
 	folderID, versionID string,
 ) (*api.GetCertificateContentResponse, error) {
 	switch resourceKeyType {
 	case ydxcommon.ResourceKeyTypeID:
-		return g.certificateManagerClient.GetCertificateContent(ctx, iamToken, resourceID, versionID)
+		return g.certificateManagerClient.GetCertificateContent(ctx, resourceID, versionID)
 	case ydxcommon.ResourceKeyTypeName:
-		responseEx, err := g.certificateManagerClient.GetExCertificateContent(ctx, iamToken, folderID, resourceID, versionID)
+		responseEx, err := g.certificateManagerClient.GetExCertificateContent(ctx, folderID, resourceID, versionID)
 		if err != nil {
 			return nil, err
 		}
@@ -118,4 +118,8 @@ func convertToGetCertificateContentResponse(response *api.GetExCertificateConten
 		CertificateChain: response.CertificateChain,
 		PrivateKey:       response.PrivateKey,
 	}
+}
+
+func (g *certificateManagerSecretGetter) Close(ctx context.Context) error {
+	return g.certificateManagerClient.Close(ctx)
 }
