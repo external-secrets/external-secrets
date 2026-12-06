@@ -28,7 +28,7 @@ We define the following scope that is covered by our deprecation policy. We foll
 * Controller Configuration: CLI flags & environment variables
 * Metrics as defined in the [Kubernetes docs](https://kubernetes.io/docs/reference/using-api/deprecation-policy/#deprecating-a-metric)
 * The following features or specific behavior:
-    * `ExternalSecret` [update mechanics](http://localhost:8000/api-externalsecret/#update-behavior)
+    * `ExternalSecret` [update mechanics](../api/externalsecret.md#update-behavior-with-3-different-refresh-policies)
 
 ### Non-Scope
 Everything not listed in scope is not subject to this deprecation policy and it is subject to breaking changes, updates at any point in time, and deprecation - **as long as it follows the Deprecation Process listed below**.
