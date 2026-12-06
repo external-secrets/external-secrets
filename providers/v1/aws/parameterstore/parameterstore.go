@@ -297,13 +297,22 @@ func (pm *ParameterStore) setExisting(ctx context.Context, existing *ssm.GetPara
 		return errors.New("unable to compare 'sensitive' result, ensure to request a decrypted value")
 	}
 
-	if existing.Parameter.Value != nil && *existing.Parameter.Value == string(value) {
-		return nil
+	writeParameter := existing.Parameter.Value == nil || *existing.Parameter.Value != string(value)
+	if !writeParameter {
+		// The value is already there. Rewrite the parameter only when an attribute
+		// that this push would set differs, so a no-op reconcile does not create a
+		// new parameter version (tags are still reconciled below).
+		writeParameter, err = pm.parameterMetadataDiffers(ctx, secretName, secretRequest)
+		if err != nil {
+			return err
+		}
 	}
 
-	err = pm.setManagedRemoteParameter(ctx, secretRequest, []ssmTypes.Tag{}, false)
-	if err != nil {
-		return err
+	if writeParameter {
+		err = pm.setManagedRemoteParameter(ctx, secretRequest, []ssmTypes.Tag{}, false)
+		if err != nil {
+			return err
+		}
 	}
 
 	tagKeysToRemove := awsutil.FindTagKeysToRemove(tags, metaTags)
@@ -337,6 +346,69 @@ func (pm *ParameterStore) setExisting(ctx context.Context, existing *ssm.GetPara
 
 func isManagedByESO(tags map[string]string) bool {
 	return tags[managedBy] == externalSecrets
+}
+
+// parameterMetadataDiffers reports whether an attribute that this push would
+// write (type, description, KMS key, tier) differs from the stored parameter.
+// It costs one DescribeParameters call, so it only runs when the value itself
+// did not change.
+func (pm *ParameterStore) parameterMetadataDiffers(ctx context.Context, secretName string, desired ssm.PutParameterInput) (bool, error) {
+	out, err := pm.client.DescribeParameters(ctx, &ssm.DescribeParametersInput{
+		ParameterFilters: []ssmTypes.ParameterStringFilter{{
+			Key:    new("Name"),
+			Option: new("Equals"),
+			Values: []string{secretName},
+		}},
+	})
+	metrics.ObserveAPICall(ProviderAWSPS, CallAWSPSDescribeParameter, err)
+	if err != nil {
+		return false, fmt.Errorf("error describing parameter %v: %w", secretName, err)
+	}
+	// Without metadata there is nothing to compare, so leave the parameter alone.
+	if len(out.Parameters) == 0 {
+		return false, nil
+	}
+	return metadataDiffers(out.Parameters[0], desired), nil
+}
+
+func metadataDiffers(current ssmTypes.ParameterMetadata, desired ssm.PutParameterInput) bool {
+	if current.Type != desired.Type {
+		return true
+	}
+	if aws.ToString(current.Description) != aws.ToString(desired.Description) {
+		return true
+	}
+	// Tier and policies are only sent for advanced parameters. The policies are
+	// not compared: Parameter Store reports them as separate JSON documents, so
+	// a policy-only change on an existing advanced parameter goes unnoticed.
+	if desired.Tier != "" && current.Tier != desired.Tier {
+		return true
+	}
+	// KeyId is only sent for SecureString parameters.
+	if desired.KeyId != nil && !sameKMSKey(aws.ToString(current.KeyId), *desired.KeyId) {
+		return true
+	}
+	return false
+}
+
+// sameKMSKey compares two KMS key references. Parameter Store accepts a key ID,
+// a key ARN, an alias, or an alias ARN and reports the reference back as it was
+// stored. Mapping an alias to its key ID would need kms:DescribeKey, so an alias
+// and a key ID for the same key are treated as different here.
+func sameKMSKey(current, desired string) bool {
+	if current == desired {
+		return true
+	}
+	normalize := func(ref string) string {
+		if i := strings.Index(ref, ":key/"); i >= 0 {
+			return ref[i+len(":key/"):]
+		}
+		if i := strings.Index(ref, ":alias/"); i >= 0 {
+			return "alias/" + ref[i+len(":alias/"):]
+		}
+		return ref
+	}
+	return normalize(current) == normalize(desired)
 }
 
 func (pm *ParameterStore) setManagedRemoteParameter(ctx context.Context, secretRequest ssm.PutParameterInput, tags []ssmTypes.Tag, createManagedByTags bool) error {
