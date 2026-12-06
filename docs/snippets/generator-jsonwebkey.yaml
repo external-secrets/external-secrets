@@ -1,0 +1,7 @@
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: JSONWebKey
+metadata:
+  name: token-key-1
+spec:
+  alg: ES256 # default
+  kid: token-key-1 # optional, defaults to the RFC 7638 thumbprint

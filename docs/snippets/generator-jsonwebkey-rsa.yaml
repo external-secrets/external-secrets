@@ -1,0 +1,7 @@
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: JSONWebKey
+metadata:
+  name: token-key-rsa
+spec:
+  alg: RS256
+  keySize: 4096 # 2048, 3072 (default) or 4096

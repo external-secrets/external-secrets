@@ -291,6 +291,15 @@ func clusterGeneratorToVirtual(gen *genv1alpha1.ClusterGenerator) (client.Object
 			Kind:       genv1alpha1.MFAKind,
 			Spec:       *gen.Spec.Generator.MFASpec,
 		}, nil
+	case genv1alpha1.GeneratorKindJSONWebKey:
+		if gen.Spec.Generator.JSONWebKeySpec == nil {
+			return nil, fmt.Errorf("when kind is %s, JSONWebKeySpec must be set", gen.Spec.Kind)
+		}
+		return &genv1alpha1.JSONWebKey{
+			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+			Kind:       genv1alpha1.JSONWebKeyKind,
+			Spec:       *gen.Spec.Generator.JSONWebKeySpec,
+		}, nil
 	default:
 		return nil, fmt.Errorf("unknown kind %s", gen.Spec.Kind)
 	}

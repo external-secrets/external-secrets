@@ -28746,6 +28746,9 @@ string
 </tr><tr><td><p>&#34;Grafana&#34;</p></td>
 <td><p>GeneratorKindGrafana represents a Grafana token generator.</p>
 </td>
+</tr><tr><td><p>&#34;JSONWebKey&#34;</p></td>
+<td><p>GeneratorKindJSONWebKey represents a JSON Web Key generator.</p>
+</td>
 </tr><tr><td><p>&#34;MFA&#34;</p></td>
 <td><p>GeneratorKindMFA represents a Multi-Factor Authentication generator.</p>
 </td>
@@ -28992,6 +28995,18 @@ GrafanaSpec
 <em>
 <a href="#generators.external-secrets.io/v1alpha1.MFASpec">
 MFASpec
+</a>
+</em>
+</td>
+<td>
+</td>
+</tr>
+<tr>
+<td>
+<code>jsonWebKeySpec</code></br>
+<em>
+<a href="#generators.external-secrets.io/v1alpha1.JSONWebKeySpec">
+JSONWebKeySpec
 </a>
 </em>
 </td>
@@ -30368,6 +30383,172 @@ int64
 </em>
 </td>
 <td>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="generators.external-secrets.io/v1alpha1.JSONWebKey">JSONWebKey
+</h3>
+<p>
+<p>JSONWebKey generates an asymmetric key pair and returns it as JSON Web Key (RFC 7517).
+The output keys are jwk (the private key), publicJwk (the public key) and kid (the key ID).</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>metadata</code></br>
+<em>
+<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.25/#objectmeta-v1-meta">
+Kubernetes meta/v1.ObjectMeta
+</a>
+</em>
+</td>
+<td>
+Refer to the Kubernetes API documentation for the fields of the
+<code>metadata</code> field.
+</td>
+</tr>
+<tr>
+<td>
+<code>spec</code></br>
+<em>
+<a href="#generators.external-secrets.io/v1alpha1.JSONWebKeySpec">
+JSONWebKeySpec
+</a>
+</em>
+</td>
+<td>
+<br/>
+<br/>
+<table>
+<tr>
+<td>
+<code>alg</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Alg is the signing algorithm. It decides the key type: EC for ES<em>, RSA for RS</em> and PS*, Ed25519 for EdDSA.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>keySize</code></br>
+<em>
+int
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>KeySize is the size of an RSA key in bits. Only allowed for the RS* and PS* algorithms.
+Defaults to 3072.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>kid</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Kid is the key ID written into the JWK.
+Defaults to the RFC 7638 SHA-256 thumbprint of the key.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>use</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Use is the intended use of the key (RFC 7517). Only sig (signature) is supported.</p>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="generators.external-secrets.io/v1alpha1.JSONWebKeySpec">JSONWebKeySpec
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#generators.external-secrets.io/v1alpha1.GeneratorSpec">GeneratorSpec</a>, 
+<a href="#generators.external-secrets.io/v1alpha1.JSONWebKey">JSONWebKey</a>)
+</p>
+<p>
+<p>JSONWebKeySpec controls the behavior of the JSON Web Key generator.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>alg</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Alg is the signing algorithm. It decides the key type: EC for ES<em>, RSA for RS</em> and PS*, Ed25519 for EdDSA.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>keySize</code></br>
+<em>
+int
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>KeySize is the size of an RSA key in bits. Only allowed for the RS* and PS* algorithms.
+Defaults to 3072.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>kid</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Kid is the key ID written into the JWK.
+Defaults to the RFC 7638 SHA-256 thumbprint of the key.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>use</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Use is the intended use of the key (RFC 7517). Only sig (signature) is supported.</p>
 </td>
 </tr>
 </tbody>
