@@ -90,7 +90,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | certController.readinessProbe.port | int | `8081` | Set this value to 'ready' (for named port) or an integer for readiness probes. @schema type: [string, integer] |
 | certController.readinessProbe.successThreshold | int | `1` |  |
 | certController.readinessProbe.timeoutSeconds | int | `5` |  |
-| certController.replicaCount | int | `1` |  |
+| certController.replicaCount | int | `1` | Number of replicas of the certificate controller. When deploying multiple replicas, the top-level `leaderElect` should be set to `true`. |
 | certController.requeueInterval | string | `"5m"` |  |
 | certController.resources | object | `{}` |  |
 | certController.revisionHistoryLimit | int | `10` | Specifies the amount of historic ReplicaSets k8s should keep (see https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy) |
@@ -237,7 +237,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | readinessProbe.spec.periodSeconds | int | `10` | Period in seconds for K8s to start performing probes. |
 | readinessProbe.spec.successThreshold | int | `1` | Number of successful probes to mark probe successful. |
 | readinessProbe.spec.timeoutSeconds | int | `5` | Specify the maximum amount of time to wait for a probe to respond before considering it fails. |
-| replicaCount | int | `1` |  |
+| replicaCount | int | `1` | Number of replicas of the external-secrets controller. When deploying multiple replicas, `leaderElect` should be set to `true`. |
 | resources | object | `{}` |  |
 | revisionHistoryLimit | int | `10` | Specifies the amount of historic ReplicaSets k8s should keep (see https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy) |
 | runtimeClassName | string | `""` | Pod runtime class name. |
