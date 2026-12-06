@@ -20,6 +20,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -57,6 +58,10 @@ const (
 	errInitAWSProvider        = "unable to initialize aws provider: %s"
 	errInvalidSecretsManager  = "invalid SecretsManager settings: %s"
 	acmClientCacheSize        = 100
+
+	errJWTAuthMultipleSources = "invalid Auth.JWT: only one of serviceAccountRef or oidcToken can be specified"
+	errJWTAuthNoSource        = "invalid Auth.JWT: one of serviceAccountRef or oidcToken must be specified"
+	errJWTAuthOIDCNoRoleArn   = "invalid Auth.JWT.OIDCToken: roleArn is required"
 )
 
 // Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
@@ -100,13 +105,36 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	}
 
 	// case: jwt credentials
-	if prov.Auth.JWTAuth != nil && prov.Auth.JWTAuth.ServiceAccountRef != nil {
-		if err := esutils.ValidateReferentServiceAccountSelector(store, *prov.Auth.JWTAuth.ServiceAccountRef); err != nil {
-			return nil, fmt.Errorf("invalid Auth.JWT.ServiceAccountRef: %w", err)
+	if prov.Auth.JWTAuth != nil {
+		if err := validateJWTAuth(store, prov.Auth.JWTAuth); err != nil {
+			return nil, err
 		}
 	}
 
 	return nil, nil
+}
+
+func validateJWTAuth(store esv1.GenericStore, jwtAuth *esv1.AWSJWTAuth) error {
+	if jwtAuth.ServiceAccountRef != nil && jwtAuth.OIDCToken != nil {
+		return errors.New(errJWTAuthMultipleSources)
+	}
+	if jwtAuth.ServiceAccountRef == nil && jwtAuth.OIDCToken == nil {
+		return errors.New(errJWTAuthNoSource)
+	}
+	if jwtAuth.ServiceAccountRef != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *jwtAuth.ServiceAccountRef); err != nil {
+			return fmt.Errorf("invalid Auth.JWT.ServiceAccountRef: %w", err)
+		}
+	}
+	if jwtAuth.OIDCToken != nil {
+		if jwtAuth.OIDCToken.RoleArn == "" {
+			return errors.New(errJWTAuthOIDCNoRoleArn)
+		}
+		if err := esutils.ValidateReferentSecretSelector(store, jwtAuth.OIDCToken.SecretRef); err != nil {
+			return fmt.Errorf("invalid Auth.JWT.OIDCToken.SecretRef: %w", err)
+		}
+	}
+	return nil
 }
 
 func validateRegion(prov *esv1.AWSProvider) error {

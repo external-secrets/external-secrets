@@ -45,6 +45,7 @@ type ECRAuthorizationTokenSpec struct {
 // AWSAuth tells the controller how to do authentication with aws.
 // Only one of secretRef or jwt can be specified.
 // if none is specified the controller will load credentials using the aws sdk defaults.
+// +kubebuilder:validation:XValidation:rule="!(has(self.jwt) && has(self.jwt.oidcToken) && has(self.secretRef))",message="secretRef cannot be combined with jwt.oidcToken"
 type AWSAuth struct {
 	// +optional
 	SecretRef *AWSAuthSecretRef `json:"secretRef,omitempty"`
@@ -68,9 +69,36 @@ type AWSAuthSecretRef struct {
 	SessionToken *esmeta.SecretKeySelector `json:"sessionTokenSecretRef,omitempty"`
 }
 
-// AWSJWTAuth provides configuration to authenticate against AWS using service account tokens.
+// AWSJWTAuth provides configuration to authenticate against AWS using service account tokens
+// or a JWT stored in a Kubernetes Secret.
+// Only one of serviceAccountRef or oidcToken can be specified.
+// +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:MaxProperties=1
 type AWSJWTAuth struct {
 	ServiceAccountRef *esmeta.ServiceAccountSelector `json:"serviceAccountRef,omitempty"`
+
+	// OIDCToken authenticates with a JWT read from a Secret, e.g. one issued
+	// by an OIDC identity provider other than the cluster's service account issuer.
+	// +optional
+	OIDCToken *AWSOIDCTokenAuth `json:"oidcToken,omitempty"`
+}
+
+// AWSOIDCTokenAuth exchanges a JWT stored in a Kubernetes Secret for AWS credentials
+// using sts:AssumeRoleWithWebIdentity.
+type AWSOIDCTokenAuth struct {
+	// SecretRef references a key in a Secret that holds the JWT.
+	// The token is read from the Secret every time credentials are refreshed.
+	// The Secret is always read from the namespace the generator runs in; for a
+	// ClusterGenerator that is the namespace of the ExternalSecret. secretRef.namespace is ignored.
+	// +required
+	// +kubebuilder:validation:XValidation:rule="has(self.name) && has(self.key)",message="secretRef.name and secretRef.key are required"
+	SecretRef esmeta.SecretKeySelector `json:"secretRef"`
+
+	// RoleArn is the ARN of the IAM role to assume with the JWT.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	RoleArn string `json:"roleArn"`
 }
 
 // ECRAuthorizationToken uses the GetAuthorizationToken API to retrieve an authorization token.
