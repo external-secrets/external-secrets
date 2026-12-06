@@ -21,3 +21,7 @@ const (
 	ProviderWebhook    = "Webhook"
 	CallWebhookHTTPReq = "HTTPRequest"
 )
+
+// pushTemplateKey names the template data a templated method gets on the
+// push path, as `.push.exists`. Reads don't set it.
+const pushTemplateKey = "push"

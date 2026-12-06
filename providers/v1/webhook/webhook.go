@@ -90,8 +90,12 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 }
 
 // ValidateStore validates the provider-specific store configuration.
-func (p *Provider) ValidateStore(_ esv1.GenericStore) (admission.Warnings, error) {
-	return nil, nil
+func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, error) {
+	provider, err := getProvider(store)
+	if err != nil {
+		return nil, err
+	}
+	return nil, webhook.ValidateMethod(provider)
 }
 
 func getProvider(store esv1.GenericStore) (*webhook.Spec, error) {
