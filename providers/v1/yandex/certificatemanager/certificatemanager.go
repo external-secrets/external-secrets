@@ -22,7 +22,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/yandex-cloud/go-sdk/iamkey"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -40,11 +39,6 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 		return nil, errors.New("received invalid Yandex Certificate Manager SecretStore resource")
 	}
 	storeSpecYandexCertificateManager := storeSpec.Provider.YandexCertificateManager
-
-	var authorizedKey *esmeta.SecretKeySelector
-	if storeSpecYandexCertificateManager.Auth.AuthorizedKey.Name != "" {
-		authorizedKey = &storeSpecYandexCertificateManager.Auth.AuthorizedKey
-	}
 
 	var caCertificate *esmeta.SecretKeySelector
 	if storeSpecYandexCertificateManager.CAProvider != nil {
@@ -73,15 +67,15 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 
 	return &ydxcommon.SecretsClientInput{
 		APIEndpoint:     storeSpecYandexCertificateManager.APIEndpoint,
-		AuthorizedKey:   authorizedKey,
+		Auth:            storeSpecYandexCertificateManager.Auth,
 		CACertificate:   caCertificate,
 		ResourceKeyType: resourceKeyType,
 		FolderID:        folderID,
 	}, nil
 }
 
-func newSecretGetter(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (ydxcommon.SecretGetter, error) {
-	grpcClient, err := client.NewGrpcCertificateManagerClient(ctx, apiEndpoint, authorizedKey, caCertificate)
+func newSecretGetter(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (ydxcommon.SecretGetter, error) {
+	grpcClient, err := client.NewGrpcCertificateManagerClient(ctx, apiEndpoint, iamToken, caCertificate)
 	if err != nil {
 		return nil, err
 	}

@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -49,14 +50,25 @@ type YandexCloudProvider struct {
 	adaptInputFunc      AdaptInputFunc
 	newSecretGetterFunc NewSecretGetterFunc
 	newIamTokenFunc     NewIamTokenFunc
+	exchangeClient      *http.Client
+	exchangeClientErr   error
 
-	secretGetteMap       map[string]SecretGetter // apiEndpoint -> SecretGetter
-	secretGetterMapMutex sync.Mutex
-	iamTokenMap          map[iamTokenKey]*IamToken
-	iamTokenMapMutex     sync.Mutex
+	connections      *connectionCache
+	iamTokenMap      map[iamTokenKey]*IamToken
+	iamTokenMapMutex sync.Mutex
+	tokenRequests    map[iamTokenKey]*tokenRequest
+}
+
+type tokenRequest struct {
+	done     chan struct{}
+	token    *IamToken
+	err      error
+	canceled bool
 }
 
 type iamTokenKey struct {
+	workloadIdentity workloadIdentityKey
+	connection       connectionKey
 	authorizedKeyID  string
 	serviceAccountID string
 	privateKeyHash   string
@@ -71,13 +83,16 @@ func InitYandexCloudProvider(
 	newIamTokenFunc NewIamTokenFunc,
 	iamTokenCleanupDelay time.Duration,
 ) *YandexCloudProvider {
+	exchangeClient, exchangeClientErr := newTokenExchangeClient()
 	provider := &YandexCloudProvider{
 		logger:              logger,
 		clock:               clock,
 		adaptInputFunc:      adaptInputFunc,
 		newSecretGetterFunc: newSecretGetterFunc,
 		newIamTokenFunc:     newIamTokenFunc,
-		secretGetteMap:      make(map[string]SecretGetter),
+		exchangeClient:      exchangeClient,
+		exchangeClientErr:   exchangeClientErr,
+		connections:         newConnectionCache(32),
 		iamTokenMap:         make(map[iamTokenKey]*IamToken),
 	}
 
@@ -100,7 +115,7 @@ type NewSecretSetterFunc func()
 type AdaptInputFunc func(store esv1.GenericStore) (*SecretsClientInput, error)
 
 // NewSecretGetterFunc defines a function type to create a new secret getter.
-type NewSecretGetterFunc func(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (SecretGetter, error)
+type NewSecretGetterFunc func(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (SecretGetter, error)
 
 // NewIamTokenFunc defines a function type to create a new IAM token.
 type NewIamTokenFunc func(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (*IamToken, error)
@@ -114,7 +129,7 @@ type IamToken struct {
 // SecretsClientInput contains the input parameters for creating a Yandex Cloud secrets client.
 type SecretsClientInput struct {
 	APIEndpoint     string
-	AuthorizedKey   *esmeta.SecretKeySelector
+	Auth            esv1.YandexAuth
 	CACertificate   *esmeta.SecretKeySelector
 	ResourceKeyType ResourceKeyType
 	FolderID        string
@@ -137,32 +152,24 @@ func (p *YandexCloudProvider) Capabilities() esv1.SecretStoreCapabilities {
 
 // NewClient constructs a Yandex.Cloud Provider.
 func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericStore, kube kclient.Client, namespace string) (esv1.SecretsClient, error) {
-	input, err := p.adaptInputFunc(store)
+	input, err := p.validatedInput(store)
 	if err != nil {
 		return nil, err
 	}
 
-	var authorizedKey *iamkey.Key
-	if input.AuthorizedKey != nil {
-		key, err := resolvers.SecretKeyRef(
-			ctx,
-			kube,
-			store.GetKind(),
-			namespace,
-			input.AuthorizedKey,
-		)
+	var caCertificateData []byte
+	if input.Auth.WorkloadIdentity != nil {
+		caCertificateData, err = configureWorkloadIdentityAPI(input)
 		if err != nil {
 			return nil, err
 		}
-
-		authorizedKey = &iamkey.Key{}
-		err = json.Unmarshal([]byte(key), authorizedKey)
-		if err != nil {
-			return nil, fmt.Errorf("unable to unmarshal authorized key: %w", err)
-		}
 	}
 
-	var caCertificateData []byte
+	authorizedKey, err := resolveAuthorizedKey(ctx, kube, store.GetKind(), namespace, input.Auth.AuthorizedKey)
+	if err != nil {
+		return nil, err
+	}
+
 	if input.CACertificate != nil {
 		caCert, err := resolvers.SecretKeyRef(
 			ctx,
@@ -176,61 +183,122 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		}
 		caCertificateData = []byte(caCert)
 	}
-
-	secretGetter, err := p.getOrCreateSecretGetter(ctx, input.APIEndpoint, authorizedKey, caCertificateData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
+	if caCertificateData != nil {
+		if _, err := tlsConfig(caCertificateData); err != nil {
+			return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
+		}
 	}
 
-	iamToken, err := p.getOrCreateIamToken(ctx, input.APIEndpoint, authorizedKey, caCertificateData)
+	connection := newConnectionKey(input.APIEndpoint, caCertificateData)
+	var iamToken *IamToken
+	if input.Auth.WorkloadIdentity != nil {
+		iamToken, err = p.workloadIdentityToken(ctx, kube, store, input.Auth.WorkloadIdentity)
+	} else {
+		iamToken, err = p.cachedIAMToken(ctx, buildIamTokenKey(authorizedKey, connection), func() (*IamToken, error) {
+			return p.newIamTokenFunc(ctx, input.APIEndpoint, authorizedKey, caCertificateData)
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create IAM token: %w", err)
 	}
+	getter, err := p.connections.acquire(connection, func() (SecretGetter, error) {
+		return p.newSecretGetterFunc(ctx, input.APIEndpoint, iamToken.Token, caCertificateData)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
+	}
+	if !p.clock.CurrentTime().Before(iamToken.ExpiresAt) {
+		_ = getter.release()
+		return nil, fmt.Errorf("IAM token expired at %s during endpoint discovery", iamToken.ExpiresAt)
+	}
 
-	return &yandexCloudSecretsClient{secretGetter, nil, iamToken.Token, input.ResourceKeyType, input.FolderID}, nil
+	return &yandexCloudSecretsClient{
+		secretGetter:    getter.SecretGetter,
+		close:           sync.OnceValue(getter.release),
+		iamToken:        iamToken.Token,
+		resourceKeyType: input.ResourceKeyType,
+		folderID:        input.FolderID,
+	}, nil
 }
 
-func (p *YandexCloudProvider) getOrCreateSecretGetter(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (SecretGetter, error) {
-	p.secretGetterMapMutex.Lock()
-	defer p.secretGetterMapMutex.Unlock()
+func resolveAuthorizedKey(ctx context.Context, kube kclient.Client, storeKind, namespace string, ref esmeta.SecretKeySelector) (*iamkey.Key, error) {
+	if ref.Name == "" {
+		return nil, nil
+	}
+	key, err := resolvers.SecretKeyRef(ctx, kube, storeKind, namespace, &ref)
+	if err != nil {
+		return nil, err
+	}
+	authorizedKey := &iamkey.Key{}
+	if err := json.Unmarshal([]byte(key), authorizedKey); err != nil {
+		return nil, fmt.Errorf("unable to unmarshal authorized key: %w", err)
+	}
+	return authorizedKey, nil
+}
 
-	if _, ok := p.secretGetteMap[apiEndpoint]; !ok {
-		p.logger.Info("creating SecretGetter", "apiEndpoint", apiEndpoint)
-		secretGetter, err := p.newSecretGetterFunc(ctx, apiEndpoint, authorizedKey, caCertificate)
-		if err != nil {
+func (p *YandexCloudProvider) cachedIAMToken(ctx context.Context, key iamTokenKey, create func() (*IamToken, error)) (*IamToken, error) {
+	for {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		p.secretGetteMap[apiEndpoint] = secretGetter
+		p.iamTokenMapMutex.Lock()
+		if token := p.iamTokenMap[key]; token != nil && p.isIamTokenUsable(token) {
+			p.iamTokenMapMutex.Unlock()
+			return token, nil
+		}
+		pending := p.tokenRequests[key]
+		if pending == nil {
+			if p.tokenRequests == nil {
+				p.tokenRequests = make(map[iamTokenKey]*tokenRequest)
+			}
+			pending = &tokenRequest{done: make(chan struct{})}
+			p.tokenRequests[key] = pending
+			p.iamTokenMapMutex.Unlock()
+			return p.refreshIAMToken(ctx, key, pending, create)
+		}
+		p.iamTokenMapMutex.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-pending.done:
+			// The previous request used its caller's context. A live caller
+			// can retry if that request was interrupted by cancellation.
+			if !pending.canceled {
+				return pending.token, pending.err
+			}
+		}
 	}
-	return p.secretGetteMap[apiEndpoint], nil
 }
 
-func (p *YandexCloudProvider) getOrCreateIamToken(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (*IamToken, error) {
+func (p *YandexCloudProvider) refreshIAMToken(ctx context.Context, key iamTokenKey, pending *tokenRequest, create func() (*IamToken, error)) (*IamToken, error) {
+	logger := p.logger
+	tokenDescription := "IAM token"
+	switch {
+	case key.workloadIdentity.cloudSA != "":
+		tokenDescription = "workload identity IAM token"
+		logger = logger.WithValues(
+			"yandexCloudServiceAccountID", key.workloadIdentity.cloudSA,
+			"serviceAccount", key.workloadIdentity.kubernetesSA.String(),
+		)
+	case key.privateKeyHash != "":
+		logger = logger.WithValues("authorizedKeyId", key.authorizedKeyID)
+	default:
+		tokenDescription = "instance SA IAM token"
+	}
+	logger.Info("creating " + tokenDescription)
+	pending.token, pending.err = create()
+	if pending.err == nil {
+		logger.Info("created "+tokenDescription, "expiresAt", pending.token.ExpiresAt)
+	}
+	pending.canceled = pending.err != nil && ctx.Err() != nil
 	p.iamTokenMapMutex.Lock()
-	defer p.iamTokenMapMutex.Unlock()
-
-	iamTokenKey := buildIamTokenKey(authorizedKey)
-	if iamToken, ok := p.iamTokenMap[iamTokenKey]; !ok || !p.isIamTokenUsable(iamToken) {
-		if authorizedKey != nil {
-			p.logger.Info("creating IAM token", "authorizedKeyId", authorizedKey.Id)
-		} else {
-			p.logger.Info("creating instance SA IAM token")
-		}
-
-		iamToken, err := p.newIamTokenFunc(ctx, apiEndpoint, authorizedKey, caCertificate)
-		if err != nil {
-			return nil, err
-		}
-
-		if authorizedKey != nil {
-			p.logger.Info("created IAM token", "authorizedKeyId", authorizedKey.Id, "expiresAt", iamToken.ExpiresAt)
-		} else {
-			p.logger.Info("created instance SA IAM token", "expiresAt", iamToken.ExpiresAt)
-		}
-
-		p.iamTokenMap[iamTokenKey] = iamToken
+	if pending.err == nil {
+		p.iamTokenMap[key] = pending.token
 	}
-	return p.iamTokenMap[iamTokenKey], nil
+	delete(p.tokenRequests, key)
+	close(pending.done)
+	p.iamTokenMapMutex.Unlock()
+	return pending.token, pending.err
 }
 
 func (p *YandexCloudProvider) isIamTokenUsable(iamToken *IamToken) bool {
@@ -238,26 +306,27 @@ func (p *YandexCloudProvider) isIamTokenUsable(iamToken *IamToken) bool {
 	return now.Add(maxSecretsClientLifetime).Before(iamToken.ExpiresAt)
 }
 
-func buildIamTokenKey(authorizedKey *iamkey.Key) iamTokenKey {
+func buildIamTokenKey(authorizedKey *iamkey.Key, connection connectionKey) iamTokenKey {
 	if authorizedKey == nil {
-		return iamTokenKey{}
+		return iamTokenKey{connection: connection}
 	}
 
 	privateKeyHash := sha256.Sum256([]byte(authorizedKey.PrivateKey))
 	return iamTokenKey{
-		authorizedKey.GetId(),
-		authorizedKey.GetServiceAccountId(),
-		hex.EncodeToString(privateKeyHash[:]),
+		connection:       connection,
+		authorizedKeyID:  authorizedKey.GetId(),
+		serviceAccountID: authorizedKey.GetServiceAccountId(),
+		privateKeyHash:   hex.EncodeToString(privateKeyHash[:]),
 	}
 }
 
-// IsIamTokenCached checks if the IAM token for the given authorized key is cached.
+// IsIamTokenCached checks the default API endpoint and system trust roots.
 // Used for testing purposes.
 func (p *YandexCloudProvider) IsIamTokenCached(authorizedKey *iamkey.Key) bool {
 	p.iamTokenMapMutex.Lock()
 	defer p.iamTokenMapMutex.Unlock()
 
-	_, ok := p.iamTokenMap[buildIamTokenKey(authorizedKey)]
+	_, ok := p.iamTokenMap[buildIamTokenKey(authorizedKey, newConnectionKey("", nil))]
 	return ok
 }
 
@@ -276,9 +345,19 @@ func (p *YandexCloudProvider) CleanUpIamTokenMap() {
 
 // ValidateStore validates the provider-specific configuration in the SecretStore resource.
 func (p *YandexCloudProvider) ValidateStore(store esv1.GenericStore) (admission.Warnings, error) {
-	_, err := p.adaptInputFunc(store) // adaptInputFunc validates the input store
+	_, err := p.validatedInput(store)
+	return nil, err
+}
+
+func (p *YandexCloudProvider) validatedInput(store esv1.GenericStore) (*SecretsClientInput, error) {
+	input, err := p.adaptInputFunc(store)
 	if err != nil {
 		return nil, err
 	}
-	return nil, nil
+	if input.Auth.WorkloadIdentity != nil {
+		if err := validateWorkloadIdentity(store, input.Auth); err != nil {
+			return nil, err
+		}
+	}
+	return input, nil
 }

@@ -9675,6 +9675,48 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
+                            jwt:
+                              description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
+                              properties:
+                                serviceAccountRef:
+                                  description: ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+                                  properties:
+                                    audiences:
+                                      description: |-
+                                        Audience specifies the `aud` claim for the service account token
+                                        Some providers automatically extend the audience field based on well-known annotations for workload
+                                        identity (e.g. IRSA or GCP Workload Identity)
+                                      items:
+                                        type: string
+                                      type: array
+                                    name:
+                                      description: The name of the ServiceAccount resource being referred to.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                    namespace:
+                                      description: |-
+                                        Namespace of the resource being referred to.
+                                        Ignored if referent is not cluster-scoped, otherwise defaults to the namespace of the referent.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                      type: string
+                                  required:
+                                    - name
+                                  type: object
+                                  x-kubernetes-validations:
+                                    - message: at least one federation audience is required
+                                      rule: has(self.audiences) && size(self.audiences) > 0
+                                yandexCloudServiceAccountID:
+                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
+                              required:
+                                - serviceAccountRef
+                                - yandexCloudServiceAccountID
+                              type: object
                           type: object
                         caProvider:
                           description: The provider for the CA bundle to use to validate Yandex.Cloud server certificate.
@@ -9763,6 +9805,48 @@ spec:
                                   minLength: 1
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
+                              type: object
+                            jwt:
+                              description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
+                              properties:
+                                serviceAccountRef:
+                                  description: ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+                                  properties:
+                                    audiences:
+                                      description: |-
+                                        Audience specifies the `aud` claim for the service account token
+                                        Some providers automatically extend the audience field based on well-known annotations for workload
+                                        identity (e.g. IRSA or GCP Workload Identity)
+                                      items:
+                                        type: string
+                                      type: array
+                                    name:
+                                      description: The name of the ServiceAccount resource being referred to.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                    namespace:
+                                      description: |-
+                                        Namespace of the resource being referred to.
+                                        Ignored if referent is not cluster-scoped, otherwise defaults to the namespace of the referent.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                      type: string
+                                  required:
+                                    - name
+                                  type: object
+                                  x-kubernetes-validations:
+                                    - message: at least one federation audience is required
+                                      rule: has(self.audiences) && size(self.audiences) > 0
+                                yandexCloudServiceAccountID:
+                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
+                              required:
+                                - serviceAccountRef
+                                - yandexCloudServiceAccountID
                               type: object
                           type: object
                         caProvider:
@@ -23479,6 +23563,48 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
+                            jwt:
+                              description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
+                              properties:
+                                serviceAccountRef:
+                                  description: ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+                                  properties:
+                                    audiences:
+                                      description: |-
+                                        Audience specifies the `aud` claim for the service account token
+                                        Some providers automatically extend the audience field based on well-known annotations for workload
+                                        identity (e.g. IRSA or GCP Workload Identity)
+                                      items:
+                                        type: string
+                                      type: array
+                                    name:
+                                      description: The name of the ServiceAccount resource being referred to.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                    namespace:
+                                      description: |-
+                                        Namespace of the resource being referred to.
+                                        Ignored if referent is not cluster-scoped, otherwise defaults to the namespace of the referent.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                      type: string
+                                  required:
+                                    - name
+                                  type: object
+                                  x-kubernetes-validations:
+                                    - message: at least one federation audience is required
+                                      rule: has(self.audiences) && size(self.audiences) > 0
+                                yandexCloudServiceAccountID:
+                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
+                              required:
+                                - serviceAccountRef
+                                - yandexCloudServiceAccountID
+                              type: object
                           type: object
                         caProvider:
                           description: The provider for the CA bundle to use to validate Yandex.Cloud server certificate.
@@ -23567,6 +23693,48 @@ spec:
                                   minLength: 1
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
+                              type: object
+                            jwt:
+                              description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
+                              properties:
+                                serviceAccountRef:
+                                  description: ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+                                  properties:
+                                    audiences:
+                                      description: |-
+                                        Audience specifies the `aud` claim for the service account token
+                                        Some providers automatically extend the audience field based on well-known annotations for workload
+                                        identity (e.g. IRSA or GCP Workload Identity)
+                                      items:
+                                        type: string
+                                      type: array
+                                    name:
+                                      description: The name of the ServiceAccount resource being referred to.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                    namespace:
+                                      description: |-
+                                        Namespace of the resource being referred to.
+                                        Ignored if referent is not cluster-scoped, otherwise defaults to the namespace of the referent.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                      type: string
+                                  required:
+                                    - name
+                                  type: object
+                                  x-kubernetes-validations:
+                                    - message: at least one federation audience is required
+                                      rule: has(self.audiences) && size(self.audiences) > 0
+                                yandexCloudServiceAccountID:
+                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
+                              required:
+                                - serviceAccountRef
+                                - yandexCloudServiceAccountID
                               type: object
                           type: object
                         caProvider:

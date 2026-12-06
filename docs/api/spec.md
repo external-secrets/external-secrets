@@ -15120,7 +15120,8 @@ External Secrets meta/v1.SecretKeySelector
 <a href="#external-secrets.io/v1.YandexLockboxProvider">YandexLockboxProvider</a>)
 </p>
 <p>
-<p>YandexAuth defines the authentication method for the Yandex provider.</p>
+<p>YandexAuth defines the authentication method for the Yandex provider.
+An empty object selects the instance service account.</p>
 </p>
 <table>
 <thead>
@@ -15142,6 +15143,20 @@ External Secrets meta/v1.SecretKeySelector
 <td>
 <em>(Optional)</em>
 <p>The authorized key used for authentication</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>jwt</code></br>
+<em>
+<a href="#external-secrets.io/v1.YandexWorkloadIdentityAuth">
+YandexWorkloadIdentityAuth
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>WorkloadIdentity configures workload identity federation with Yandex Cloud.</p>
 </td>
 </tr>
 </tbody>
@@ -15318,6 +15333,49 @@ FetchingPolicy
 <td>
 <em>(Optional)</em>
 <p>FetchingPolicy configures the provider to interpret the <code>data.secretKey.remoteRef.key</code> field in ExternalSecret as secret ID or secret name</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="external-secrets.io/v1.YandexWorkloadIdentityAuth">YandexWorkloadIdentityAuth
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1.YandexAuth">YandexAuth</a>)
+</p>
+<p>
+<p>YandexWorkloadIdentityAuth configures authentication with a federated workload identity.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>yandexCloudServiceAccountID</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<p>YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>serviceAccountRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#ServiceAccountSelector">
+External Secrets meta/v1.ServiceAccountSelector
+</a>
+</em>
+</td>
+<td>
+<p>ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.</p>
 </td>
 </tr>
 </tbody>
