@@ -223,7 +223,7 @@ jobs:
           install_components: 'gke-gcloud-auth-plugin'
 
       - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@3e00d2f47c840b194fc2ccc712879146e87f98cb # untagged commit
+        uses: google-github-actions/get-gke-credentials@9ac96d2f6e8ae3d45877262bda8b0014b57d1642 # untagged commit
         with:
           cluster_name: '${{ env.GCP_GKE_CLUSTER }}'
           location: 'europe-west1'
