@@ -48,9 +48,13 @@ const (
 	errMissingClientID            = "missing senhasegura authentication Client ID"
 )
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewClient construct a new secrets client based on provided store.

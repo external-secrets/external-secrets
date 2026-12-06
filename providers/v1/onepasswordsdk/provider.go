@@ -187,9 +187,26 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	return nil, nil
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods implemented for the vault or environment of the store.
+func (p *Provider) Capabilities(store esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	// A 1Password Environment is read-only.
+	if store != nil && store.GetSpec() != nil && store.GetSpec().Provider != nil {
+		if config := store.GetSpec().Provider.OnePasswordSDK; config != nil && config.Environment != "" {
+			return esv1.SecretStoreFineCapabilities{
+				esv1.CapabilityGetSecret,
+				esv1.CapabilityGetSecretMap,
+				esv1.CapabilityGetAllSecrets,
+			}
+		}
+	}
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+	}
 }
 
 // NewProvider creates a new Provider instance.

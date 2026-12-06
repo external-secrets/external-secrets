@@ -130,9 +130,12 @@ const (
 	ResourceKeyTypeName ResourceKeyType = iota
 )
 
-// Capabilities returns the esv1.SecretStoreCapabilities of the Yandex.Cloud provider.
-func (p *YandexCloudProvider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *YandexCloudProvider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+	}
 }
 
 // NewClient constructs a Yandex.Cloud Provider.
