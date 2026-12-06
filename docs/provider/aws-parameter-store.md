@@ -44,18 +44,30 @@ For further information see [AWS Documentation](https://docs.aws.amazon.com/syst
 
 #### Pushing Parameters
 
-The example policy below shows the minimum required permissions for pushing SSM parameters. Like with the fetching policy it restricts the path in which it can push secrets too.
+The example policy below shows the minimum required permissions for pushing SSM parameters. Like with the fetching policy it restricts the path in which it can push secrets too. Comparing the metadata of an existing parameter requires `ssm:DescribeParameters`, which cannot be restricted to a parameter path and therefore needs `"Resource": "*"`.
 
 ``` json
 {
-    "Action": [
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Action": [
         "ssm:GetParameter*",
         "ssm:PutParameter*",
         "ssm:AddTagsToResource",
         "ssm:ListTagsForResource"
-    ],
-    "Effect": "Allow",
-    "Resource": "arn:aws:ssm:us-east-2:1234567889911:parameter/dev-*"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:ssm:us-east-2:1234567889911:parameter/dev-*"
+    },
+    {
+      "Action": [
+        "ssm:DescribeParameters"
+      ],
+      "Effect": "Allow",
+      "Resource": "*"
+    }
+  ]
 }
 ```
 
@@ -143,6 +155,8 @@ To control this behaviour you can set the following provider's `metadata`:
 - tier & policies contains advanced policy configs such as `ExpirationNotification`.
 - encodeAsDecoded if set to true will get the secrets and push them as plain values when pushing the entire secret (instead of encoding them)
 instead of base64 encoding the []byte values from the secret.
+
+Metadata changes are applied on the next reconcile even when the secret value did not change. Tag changes use the tagging APIs and create no new parameter version; a changed `secretType`, `kmsKeyID`, `description` or tier is written with `PutParameter` and creates a new parameter version. Note that Parameter Store does not allow changing the type of an existing parameter: changing `secretType` on an existing parameter reports an error and the parameter has to be recreated.
 
 #### Check successful secret sync
 

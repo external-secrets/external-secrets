@@ -19,6 +19,7 @@ package parameterstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -788,6 +789,198 @@ func TestPushSecretCalledOnlyOnce(t *testing.T) {
 	require.NoError(t, ps.PushSecret(context.TODO(), fakeSecret, psd))
 
 	assert.Equal(t, 0, client.PutParameterCalledN)
+}
+
+func TestSameKMSKey(t *testing.T) {
+	tests := map[string]struct {
+		current string
+		desired string
+		want    bool
+	}{
+		"same alias":             {current: "alias/aws/ssm", desired: "alias/aws/ssm", want: true},
+		"alias and alias ARN":    {current: "arn:aws:kms:us-east-1:123:alias/aws/ssm", desired: "alias/aws/ssm", want: true},
+		"key ID and key ARN":     {current: "arn:aws:kms:us-east-1:123:key/1234", desired: "1234", want: true},
+		"different aliases":      {current: "alias/team-a/key", desired: "alias/team-b/key", want: false},
+		"alias and key ID":       {current: "alias/aws/ssm", desired: "1234", want: false},
+		"current key is missing": {current: "", desired: "alias/aws/ssm", want: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, sameKMSKey(tc.current, tc.desired))
+		})
+	}
+}
+
+func TestPushSecretMetadataWhenValueUnchanged(t *testing.T) {
+	const secretName = remoteKey
+
+	fakeSecret := &corev1.Secret{
+		Data: map[string][]byte{fakeSecretKey: []byte(fakeValue)},
+	}
+	managedByESO := ssmtypes.Tag{Key: &managedBy, Value: &externalSecrets}
+	defaultDescription := fmt.Sprintf("secret '%s:%s'", managedBy, externalSecrets)
+
+	// meta builds a PushSecretMetadata document with the given spec fragment.
+	meta := func(spec string) *apiextensionsv1.JSON {
+		return &apiextensionsv1.JSON{Raw: []byte(`{
+			"apiVersion": "kubernetes.external-secrets.io/v1alpha1",
+			"kind": "PushSecretMetadata",
+			"spec": {` + spec + `}
+		}`)}
+	}
+
+	existingValue := &ssm.GetParameterOutput{Parameter: &ssmtypes.Parameter{
+		Name:  new(secretName),
+		Type:  ssmtypes.ParameterTypeString,
+		Value: &fakeValue,
+	}}
+
+	// currentMetadata describes the parameter as it is stored in AWS, defaulting
+	// to what ESO writes for a plain String parameter.
+	currentMetadata := func(mutate func(*ssmtypes.ParameterMetadata)) *ssm.DescribeParametersOutput {
+		param := ssmtypes.ParameterMetadata{
+			Name:        new(secretName),
+			Type:        ssmtypes.ParameterTypeString,
+			Description: new(defaultDescription),
+			Tier:        ssmtypes.ParameterTierStandard,
+		}
+		mutate(&param)
+		return &ssm.DescribeParametersOutput{Parameters: []ssmtypes.ParameterMetadata{param}}
+	}
+
+	tests := map[string]struct {
+		reason       string
+		metadata     *apiextensionsv1.JSON
+		getParameter *ssm.GetParameterOutput
+		describe     *ssm.DescribeParametersOutput
+		describeErr  error
+		currentTags  []ssmtypes.Tag
+		wantPut      bool
+		wantDescribe bool
+		wantAddedTag *ssmtypes.Tag
+		wantErr      string
+	}{
+		"TagsChanged": {
+			reason:       "tags are reconciled when only the tags of the PushSecret changed",
+			metadata:     meta(`"tags": {"team": "platform"}`),
+			describe:     currentMetadata(func(*ssmtypes.ParameterMetadata) {}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantDescribe: true,
+			wantAddedTag: &ssmtypes.Tag{Key: new("team"), Value: new("platform")},
+		},
+		"NothingChanged": {
+			reason:       "no write happens when value, metadata and tags all match",
+			describe:     currentMetadata(func(*ssmtypes.ParameterMetadata) {}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantDescribe: true,
+		},
+		"KMSKeyChanged": {
+			reason: "a KMS key change is written when the value did not change",
+			metadata: meta(`"secretType": "SecureString",
+				"kmsKeyID": "arn:aws:kms:sa-east-1:00000000000:key/bb123123-b2b0-4f60-ac3a-44a13f0e6b6c"`),
+			describe: currentMetadata(func(p *ssmtypes.ParameterMetadata) {
+				p.Type = ssmtypes.ParameterTypeSecureString
+				p.KeyId = new("alias/aws/ssm")
+			}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantPut:      true,
+			wantDescribe: true,
+		},
+		"KMSKeyUnchanged": {
+			reason: "the default KMS key alias matches and is not rewritten",
+			metadata: meta(`"secretType": "SecureString",
+				"kmsKeyID": "alias/aws/ssm"`),
+			describe: currentMetadata(func(p *ssmtypes.ParameterMetadata) {
+				p.Type = ssmtypes.ParameterTypeSecureString
+				p.KeyId = new("alias/aws/ssm")
+			}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantDescribe: true,
+		},
+		"TypeChanged": {
+			reason:       "a type change is written when the value did not change",
+			metadata:     meta(`"secretType": "SecureString"`),
+			describe:     currentMetadata(func(*ssmtypes.ParameterMetadata) {}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantPut:      true,
+			wantDescribe: true,
+		},
+		"DescriptionChanged": {
+			reason:       "a description change is written when the value did not change",
+			metadata:     meta(`"description": "pushed by the platform team"`),
+			describe:     currentMetadata(func(*ssmtypes.ParameterMetadata) {}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantPut:      true,
+			wantDescribe: true,
+		},
+		"TierChanged": {
+			reason:       "an advanced tier change is written when the value did not change",
+			metadata:     meta(`"tier": {"type": "Advanced"}`),
+			describe:     currentMetadata(func(*ssmtypes.ParameterMetadata) {}),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantPut:      true,
+			wantDescribe: true,
+		},
+		"ValueChanged": {
+			reason:   "a changed value is written without reading the parameter metadata",
+			describe: currentMetadata(func(*ssmtypes.ParameterMetadata) {}),
+			getParameter: &ssm.GetParameterOutput{Parameter: &ssmtypes.Parameter{
+				Name:  new(secretName),
+				Type:  ssmtypes.ParameterTypeString,
+				Value: new("old-value"),
+			}},
+			currentTags: []ssmtypes.Tag{managedByESO},
+			wantPut:     true,
+		},
+		"DescribeFails": {
+			reason:       "failing to read the metadata surfaces as an error",
+			describeErr:  errors.New("AccessDeniedException: not authorized to perform ssm:DescribeParameters"),
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantDescribe: true,
+			wantErr:      "AccessDeniedException",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			describeCalls := 0
+			getParameter := tc.getParameter
+			if getParameter == nil {
+				getParameter = existingValue
+			}
+
+			client := fakeps.Client{
+				GetParameterFn:           fakeps.NewGetParameterFn(getParameter, nil),
+				ListTagsForResourceFn:    fakeps.NewListTagsForResourceFn(&ssm.ListTagsForResourceOutput{TagList: tc.currentTags}, nil),
+				PutParameterFn:           fakeps.NewPutParameterFn(&ssm.PutParameterOutput{}, nil),
+				RemoveTagsFromResourceFn: fakeps.NewRemoveTagsFromResourceFn(&ssm.RemoveTagsFromResourceOutput{}, nil),
+				AddTagsToResourceFn: fakeps.NewAddTagsToResourceFn(&ssm.AddTagsToResourceOutput{}, nil, func(input *ssm.AddTagsToResourceInput) {
+					if tc.wantAddedTag != nil {
+						assert.Contains(t, input.Tags, *tc.wantAddedTag)
+					}
+				}),
+				DescribeParametersFn: func(_ context.Context, input *ssm.DescribeParametersInput, _ ...func(*ssm.Options)) (*ssm.DescribeParametersOutput, error) {
+					describeCalls++
+					require.Len(t, input.ParameterFilters, 1)
+					assert.Equal(t, "Name", aws.ToString(input.ParameterFilters[0].Key))
+					assert.Equal(t, "Equals", aws.ToString(input.ParameterFilters[0].Option))
+					assert.Equal(t, []string{secretName}, input.ParameterFilters[0].Values)
+					return tc.describe, tc.describeErr
+				},
+			}
+			ps := ParameterStore{client: &client}
+			psd := fake.PushSecretData{SecretKey: fakeSecretKey, RemoteKey: remoteKey, Metadata: tc.metadata}
+
+			err := ps.PushSecret(context.TODO(), fakeSecret, psd)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantPut, client.PutParameterCalledN > 0, tc.reason)
+			assert.Equal(t, tc.wantDescribe, describeCalls > 0, tc.reason)
+		})
+	}
 }
 
 // test the ssm<->aws interface
