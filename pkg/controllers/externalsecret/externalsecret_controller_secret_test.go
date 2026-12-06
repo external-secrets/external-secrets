@@ -31,7 +31,7 @@ import (
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
 )
 
-func TestGetProviderSecretDataExternalSecretMetadata(t *testing.T) {
+func TestGetProviderSecretDataCallerMetadata(t *testing.T) {
 	tests := []struct {
 		kind    string
 		extract bool
@@ -67,9 +67,9 @@ func testProviderSecretDataMetadata(t *testing.T, kind string, extract bool) {
 		Webhook: &esv1.WebhookProvider{
 			URL: server.URL,
 			Headers: map[string]string{
-				"X-Name":        `{{ .externalSecret.name }}`,
-				"X-Namespace":   `{{ .externalSecret.namespace }}`,
-				"X-Application": `{{ index .externalSecret.labels "example.com/application" }}`,
+				"X-Name":        `{{ .caller.name }}`,
+				"X-Namespace":   `{{ .caller.namespace }}`,
+				"X-Application": `{{ index .caller.labels "example.com/application" }}`,
 			},
 		},
 	}}
@@ -123,8 +123,8 @@ func TestGetProviderSecretDataWebhookGeneratorMetadata(t *testing.T) {
 		Spec: genv1alpha1.WebhookSpec{
 			URL: server.URL,
 			Headers: map[string]string{
-				"X-Name":        `{{ .externalSecret.name }}`,
-				"X-Application": `{{ index .externalSecret.labels "example.com/application" }}`,
+				"X-Name":        `{{ .caller.name }}`,
+				"X-Application": `{{ index .caller.labels "example.com/application" }}`,
 			},
 		},
 	}

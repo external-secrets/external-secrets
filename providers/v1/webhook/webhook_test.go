@@ -36,7 +36,7 @@ import (
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 )
 
-func TestWebhookExternalSecretMetadataJSONPath(t *testing.T) {
+func TestWebhookCallerMetadataJSONPath(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"payload":{"password":"value"}}`))
 	}))
@@ -46,11 +46,11 @@ func TestWebhookExternalSecretMetadataJSONPath(t *testing.T) {
 		Spec: esv1.SecretStoreSpec{Provider: &esv1.SecretStoreProvider{
 			Webhook: &esv1.WebhookProvider{
 				URL:    server.URL,
-				Result: esv1.WebhookResult{JSONPath: `$.{{ index .externalSecret.labels "example.com/field" }}`},
+				Result: esv1.WebhookResult{JSONPath: `$.{{ index .caller.labels "example.com/field" }}`},
 			},
 		}},
 	}
-	ctx := esutils.WithExternalSecretMetadata(context.Background(), &esv1.ExternalSecret{
+	ctx := esutils.WithCallerMetadata(context.Background(), &esv1.ExternalSecret{
 		Name: "payments", Namespace: "apps",
 		Labels: map[string]string{"example.com/field": "payload"},
 	})

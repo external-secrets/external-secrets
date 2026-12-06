@@ -147,8 +147,12 @@ func (w *Webhook) GetTemplateData(ctx context.Context, ref *esv1.ExternalSecretD
 	if err := w.getTemplatedSecrets(ctx, secrets, data); err != nil {
 		return nil, err
 	}
-	templateData := map[string]any{"externalSecret": nil}
-	if metadata, ok := esutils.ExternalSecretMetadataFromContext(ctx); ok {
+	return withCallerMetadata(ctx, data, urlEncode), nil
+}
+
+func withCallerMetadata(ctx context.Context, data map[string]map[string]string, urlEncode bool) map[string]any {
+	templateData := map[string]any{"caller": nil}
+	if metadata, ok := esutils.CallerMetadataFromContext(ctx); ok {
 		labels := make(map[string]string, len(metadata.Labels))
 		for key, value := range metadata.Labels {
 			if urlEncode {
@@ -160,17 +164,17 @@ func (w *Webhook) GetTemplateData(ctx context.Context, ref *esv1.ExternalSecretD
 			metadata.Name = url.QueryEscape(metadata.Name)
 			metadata.Namespace = url.QueryEscape(metadata.Namespace)
 		}
-		templateData["externalSecret"] = map[string]any{
+		templateData["caller"] = map[string]any{
 			"name":      metadata.Name,
 			"namespace": metadata.Namespace,
 			"labels":    labels,
 		}
 	}
-	// Preserve existing secret aliases, including an alias named externalSecret.
+	// Preserve existing secret aliases, including an alias named caller.
 	for name, values := range data {
 		templateData[name] = values
 	}
-	return templateData, nil
+	return templateData
 }
 
 // GetTemplatePushData prepares the template data for webhook push requests.
@@ -278,7 +282,9 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	}
 	rawData["remoteRef"][remoteKey.GetRemoteKey()] = string(data)
 
-	url, err := ExecuteTemplateString(provider.URL, escapedData)
+	escapedTemplateData := withCallerMetadata(ctx, escapedData, true)
+	rawTemplateData := withCallerMetadata(ctx, rawData, false)
+	url, err := ExecuteTemplateString(provider.URL, escapedTemplateData)
 	if err != nil {
 		return fmt.Errorf("failed to parse url: %w", err)
 	}
@@ -287,12 +293,12 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	if bodyt == "" {
 		bodyt = fmt.Sprintf("{{ .remoteRef.%s }}", remoteKey.GetRemoteKey())
 	}
-	body, err := ExecuteTemplate(bodyt, rawData)
+	body, err := ExecuteTemplate(bodyt, rawTemplateData)
 	if err != nil {
 		return fmt.Errorf("failed to parse body: %w", err)
 	}
 
-	if _, err := w.executeRequest(ctx, provider, body.Bytes(), url, method, rawData); err != nil {
+	if _, err := w.executeRequest(ctx, provider, body.Bytes(), url, method, rawTemplateData); err != nil {
 		return fmt.Errorf("failed to push webhook data: %w", err)
 	}
 

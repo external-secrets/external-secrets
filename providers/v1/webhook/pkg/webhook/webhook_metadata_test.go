@@ -26,18 +26,20 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 )
 
-func TestGetTemplateDataExternalSecret(t *testing.T) {
+func TestGetTemplateDataCaller(t *testing.T) {
 	tests := []struct {
 		name     string
-		resource *esv1.ExternalSecret
+		resource metav1.Object
 		template string
 		want     string
 		wantErr  bool
@@ -48,24 +50,33 @@ func TestGetTemplateDataExternalSecret(t *testing.T) {
 				Name: "payments", Namespace: "apps",
 				Labels: map[string]string{"example.com/application": "payments"},
 			},
-			template: `{{ .externalSecret.name }}/{{ .externalSecret.namespace }}/{{ index .externalSecret.labels "example.com/application" }}`,
+			template: `{{ .caller.name }}/{{ .caller.namespace }}/{{ index .caller.labels "example.com/application" }}`,
 			want:     "payments/apps/payments",
+		},
+		{
+			name: "push caller metadata",
+			resource: &esapi.PushSecret{
+				Name: "publish", Namespace: "apps",
+				Labels: map[string]string{"example.com/application": "payments"},
+			},
+			template: `{{ .caller.name }}/{{ .caller.namespace }}/{{ index .caller.labels "example.com/application" }}`,
+			want:     "publish/apps/payments",
 		},
 		{
 			name: "missing labels",
 			resource: &esv1.ExternalSecret{
 				Name: "payments", Namespace: "apps",
 			},
-			template: `{{ index .externalSecret.labels "missing" }}`,
+			template: `{{ index .caller.labels "missing" }}`,
 		},
 		{
 			name:     "missing resource fails on field access",
-			template: `{{ .externalSecret.name }}`,
+			template: `{{ .caller.name }}`,
 			wantErr:  true,
 		},
 		{
 			name:     "missing resource can be guarded",
-			template: `{{ with .externalSecret }}{{ .name }}{{ else }}none{{ end }}`,
+			template: `{{ with .caller }}{{ .name }}{{ else }}none{{ end }}`,
 			want:     "none",
 		},
 		{
@@ -73,7 +84,7 @@ func TestGetTemplateDataExternalSecret(t *testing.T) {
 			resource: &esv1.ExternalSecret{
 				Annotations: map[string]string{"internal": "not-exposed"},
 			},
-			template: `{{ index .externalSecret "annotations" | default "absent" }}`,
+			template: `{{ index .caller "annotations" | default "absent" }}`,
 			want:     "absent",
 		},
 	}
@@ -81,7 +92,7 @@ func TestGetTemplateDataExternalSecret(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			if tt.resource != nil {
-				ctx = esutils.WithExternalSecretMetadata(ctx, tt.resource)
+				ctx = esutils.WithCallerMetadata(ctx, tt.resource)
 			}
 			webhook := &Webhook{}
 			data, err := webhook.GetTemplateData(ctx, nil, nil, false)
@@ -102,7 +113,7 @@ func TestGetTemplateDataExternalSecret(t *testing.T) {
 	}
 }
 
-func TestWebhookExternalSecretMetadataConcurrentRequests(t *testing.T) {
+func TestWebhookCallerMetadataConcurrentRequests(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -122,14 +133,14 @@ func TestWebhookExternalSecretMetadataConcurrentRequests(t *testing.T) {
 
 	webhook := &Webhook{HTTP: server.Client(), Namespace: "apps"}
 	provider := &Spec{
-		URL:    server.URL + `?name={{ .externalSecret.name }}&application={{ index .externalSecret.labels "example.com/application" }}`,
+		URL:    server.URL + `?name={{ .caller.name }}&application={{ index .caller.labels "example.com/application" }}`,
 		Method: http.MethodPost,
 		Headers: map[string]string{
-			"X-Name":        `{{ .externalSecret.name }}`,
-			"X-Namespace":   `{{ .externalSecret.namespace }}`,
-			"X-Application": `{{ index .externalSecret.labels "example.com/application" }}`,
+			"X-Name":        `{{ .caller.name }}`,
+			"X-Namespace":   `{{ .caller.namespace }}`,
+			"X-Application": `{{ index .caller.labels "example.com/application" }}`,
 		},
-		Body: `{{ index .externalSecret.labels "example.com/application" }}`,
+		Body: `{{ index .caller.labels "example.com/application" }}`,
 	}
 	// Parallel subtests share a single client; each operation must retain its own context.
 	t.Run("requests", func(t *testing.T) {
@@ -138,10 +149,26 @@ func TestWebhookExternalSecretMetadataConcurrentRequests(t *testing.T) {
 				t.Parallel()
 				name := fmt.Sprintf("resource-%d", i)
 				application := fmt.Sprintf("application %d&other=value", i)
-				ctx := esutils.WithExternalSecretMetadata(context.Background(), &esv1.ExternalSecret{
+				var caller metav1.Object = &esv1.ExternalSecret{
 					Name: name, Namespace: "apps",
 					Labels: map[string]string{"example.com/application": application},
-				})
+				}
+				if i%2 == 1 {
+					caller = &esapi.PushSecret{
+						Name: name, Namespace: "apps",
+						Labels: map[string]string{"example.com/application": application},
+					}
+				}
+				ctx := esutils.WithCallerMetadata(context.Background(), caller)
+				if i%2 == 1 {
+					err := webhook.PushWebhookData(ctx, provider, []byte(application), &esapi.PushSecretData{
+						Match: esapi.PushSecretMatch{RemoteRef: esapi.PushSecretRemoteRef{RemoteKey: "key"}},
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
 				got, err := webhook.GetWebhookData(ctx, provider, &esv1.ExternalSecretDataRemoteRef{Key: "key"})
 				if err != nil || string(got) != name+"/"+application {
 					t.Fatalf("response = %q, error = %v, want %q", got, err, name+"/"+application)
@@ -151,13 +178,17 @@ func TestWebhookExternalSecretMetadataConcurrentRequests(t *testing.T) {
 	})
 }
 
-func TestWebhookExternalSecretMetadataIsOptIn(t *testing.T) {
+func TestWebhookCallerMetadataIsOptIn(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
 		}
-		if r.URL.RawQuery != "key=key" || len(body) != 0 {
+		wantBody := ""
+		if r.Method == http.MethodPost {
+			wantBody = "value"
+		}
+		if r.URL.RawQuery != "key=key" || string(body) != wantBody {
 			t.Errorf("unexpected request URL/body: %s %q", r.URL, body)
 		}
 		for key, values := range r.Header {
@@ -169,16 +200,25 @@ func TestWebhookExternalSecretMetadataIsOptIn(t *testing.T) {
 	}))
 	defer server.Close()
 	webhook := &Webhook{HTTP: server.Client()}
-	ctx := esutils.WithExternalSecretMetadata(context.Background(), &esv1.ExternalSecret{
+	ctx := esutils.WithCallerMetadata(context.Background(), &esv1.ExternalSecret{
 		Name: "private-context", Labels: map[string]string{"application": "private-context"},
 	})
 	got, err := webhook.GetWebhookData(ctx, &Spec{URL: server.URL + "?key={{ .remoteRef.key }}"}, &esv1.ExternalSecretDataRemoteRef{Key: "key"})
 	if err != nil || string(got) != "value" {
 		t.Fatalf("response = %q, error = %v, want value", got, err)
 	}
+	ctx = esutils.WithCallerMetadata(context.Background(), &esapi.PushSecret{
+		Name: "private-context", Labels: map[string]string{"application": "private-context"},
+	})
+	err = webhook.PushWebhookData(ctx, &Spec{URL: server.URL + "?key={{ .remoteRef.remoteKey }}"}, []byte("value"), &esapi.PushSecretData{
+		Match: esapi.PushSecretMatch{RemoteRef: esapi.PushSecretRemoteRef{RemoteKey: "key"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestGetTemplateDataPreservesExternalSecretAlias(t *testing.T) {
+func TestGetTemplateDataPreservesCallerAlias(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -191,16 +231,16 @@ func TestGetTemplateDataPreservesExternalSecretAlias(t *testing.T) {
 		Kube:      fake.NewClientBuilder().WithScheme(scheme).WithObjects(credentials).Build(),
 		Namespace: "apps",
 	}
-	ctx := esutils.WithExternalSecretMetadata(context.Background(), &esv1.ExternalSecret{
+	ctx := esutils.WithCallerMetadata(context.Background(), &esv1.ExternalSecret{
 		Name: "requester",
 	})
 	data, err := webhook.GetTemplateData(ctx, nil, []Secret{{
-		Name: "externalSecret", SecretRef: esmeta.SecretKeySelector{Name: "credentials"},
+		Name: "caller", SecretRef: esmeta.SecretKeySelector{Name: "credentials"},
 	}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := ExecuteTemplateString(`{{ .externalSecret.name }}`, data)
+	got, err := ExecuteTemplateString(`{{ .caller.name }}`, data)
 	if err != nil || got != "legacy-value" {
 		t.Fatalf("template result = %q, error = %v, want legacy-value", got, err)
 	}
