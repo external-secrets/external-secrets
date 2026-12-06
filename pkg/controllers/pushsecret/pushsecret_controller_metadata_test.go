@@ -30,7 +30,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -142,7 +141,7 @@ func testReconcileCallerMetadata(t *testing.T, kind string, generator bool) {
 		ClusterSecretStoreEnabled: true,
 	}
 	ctx := context.Background()
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: ps.Name, Namespace: ps.Namespace}}
+	req := ctrl.Request{Name: ps.Name, Namespace: ps.Namespace}
 	_, err := reconciler.Reconcile(ctx, req)
 	require.NoError(t, err)
 	synced := &esapi.PushSecret{}
