@@ -13,14 +13,15 @@ Webhook calls are expected to produce valid JSON objects. All keys within that J
 
 ## Caller Metadata
 
-The generator's URL, headers, and body templates can use `.caller.name`,
-`.caller.namespace`, and `.caller.labels` from the `ExternalSecret` or
+The generator's URL, headers, and body templates can use `.caller.kind`,
+`.caller.name`, `.caller.namespace`, and `.caller.labels` from the `ExternalSecret` or
 `PushSecret` invoking it. Nothing is forwarded automatically. For example:
 
 ```yaml
 {% raw %}
 spec:
   headers:
+    X-Caller-Kind: '{{ .caller.kind }}'
     X-Caller-Name: '{{ .caller.name }}'
     X-Application: '{{ index .caller.labels "example.com/application" }}'
 {% endraw %}

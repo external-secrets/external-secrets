@@ -27,14 +27,16 @@ type callerMetadataKey struct{}
 
 // CallerMetadata is the requesting resource's metadata, not an authenticated identity.
 type CallerMetadata struct {
+	Kind      string
 	Name      string
 	Namespace string
 	Labels    map[string]string
 }
 
-// WithCallerMetadata snapshots metadata for the current operation.
-func WithCallerMetadata(ctx context.Context, caller metav1.Object) context.Context {
+// WithCallerMetadata snapshots metadata with the kind supplied by the reconciler.
+func WithCallerMetadata(ctx context.Context, caller metav1.Object, kind string) context.Context {
 	return context.WithValue(ctx, callerMetadataKey{}, CallerMetadata{
+		Kind:      kind,
 		Name:      caller.GetName(),
 		Namespace: caller.GetNamespace(),
 		Labels:    maps.Clone(caller.GetLabels()),

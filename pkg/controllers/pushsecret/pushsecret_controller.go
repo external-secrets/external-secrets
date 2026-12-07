@@ -201,7 +201,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, fmt.Errorf("get resource: %w", err)
 	}
 
-	ctx = esutils.WithCallerMetadata(ctx, &ps)
+	ctx = esutils.WithCallerMetadata(ctx, &ps, esapi.PushSecretKind)
 
 	if r.shouldSkipClusterSecretStore(&ps) {
 		log.V(1).Info("skipping PushSecret, ClusterSecretStore feature is disabled")

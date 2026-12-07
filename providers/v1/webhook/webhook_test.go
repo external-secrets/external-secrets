@@ -53,7 +53,7 @@ func TestWebhookCallerMetadataJSONPath(t *testing.T) {
 	ctx := esutils.WithCallerMetadata(context.Background(), &esv1.ExternalSecret{
 		Name: "payments", Namespace: "apps",
 		Labels: map[string]string{"example.com/field": "payload"},
-	})
+	}, esv1.ExtSecretKind)
 	client, err := NewProvider().NewClient(ctx, store, nil, "apps")
 	if err != nil {
 		t.Fatal(err)

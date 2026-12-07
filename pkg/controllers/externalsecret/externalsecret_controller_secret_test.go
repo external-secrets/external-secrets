@@ -53,6 +53,7 @@ func testProviderSecretDataMetadata(t *testing.T, kind string, extract bool) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Name") != "payments" || r.Header.Get("X-Namespace") != "apps" ||
+			r.Header.Get("X-Kind") != "ExternalSecret" ||
 			r.Header.Get("X-Application") != "payments" {
 			t.Errorf("missing requesting metadata: %v", r.Header)
 		}
@@ -67,6 +68,7 @@ func testProviderSecretDataMetadata(t *testing.T, kind string, extract bool) {
 		Webhook: &esv1.WebhookProvider{
 			URL: server.URL,
 			Headers: map[string]string{
+				"X-Kind":        `{{ .caller.kind }}`,
 				"X-Name":        `{{ .caller.name }}`,
 				"X-Namespace":   `{{ .caller.namespace }}`,
 				"X-Application": `{{ index .caller.labels "example.com/application" }}`,
@@ -109,7 +111,8 @@ func testProviderSecretDataMetadata(t *testing.T, kind string, extract bool) {
 
 func TestGetProviderSecretDataWebhookGeneratorMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Name") != "payments" || r.Header.Get("X-Application") != "payments" {
+		if r.Header.Get("X-Name") != "payments" || r.Header.Get("X-Application") != "payments" ||
+			r.Header.Get("X-Kind") != "ExternalSecret" {
 			t.Errorf("missing requesting metadata in generator request: %v", r.Header)
 		}
 		_, _ = w.Write([]byte(`{"password":"value"}`))
@@ -123,6 +126,7 @@ func TestGetProviderSecretDataWebhookGeneratorMetadata(t *testing.T) {
 		Spec: genv1alpha1.WebhookSpec{
 			URL: server.URL,
 			Headers: map[string]string{
+				"X-Kind":        `{{ .caller.kind }}`,
 				"X-Name":        `{{ .caller.name }}`,
 				"X-Application": `{{ index .caller.labels "example.com/application" }}`,
 			},

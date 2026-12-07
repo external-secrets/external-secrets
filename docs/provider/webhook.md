@@ -186,11 +186,14 @@ Each secret has a `name` property which determines the name of the object in the
 #### Caller metadata
 
 Webhook templates in a `SecretStore`, `ClusterSecretStore`, or Webhook generator
-can access the requesting resource's `metadata.name`, `metadata.namespace`, and
-`metadata.labels` through `caller`. The caller is the `ExternalSecret` or
+can access the requesting resource's kind, `metadata.name`, `metadata.namespace`,
+and `metadata.labels` through `caller`. The caller is the `ExternalSecret` or
 `PushSecret` that invokes the store or generator, not the generator itself, the
 source or generated Kubernetes Secret, or the remote secret. Namespace labels,
 annotations, and secret values are not included.
+
+`caller.kind` is set explicitly by the reconciler to `ExternalSecret` or
+`PushSecret`, so callers with the same name and namespace can be distinguished.
 
 Store administrators explicitly choose which metadata to send. Nothing is
 automatically added to requests:
@@ -201,6 +204,7 @@ spec:
   provider:
     webhook:
       headers:
+        X-Caller-Kind: '{{ .caller.kind }}'
         X-Caller-Name: '{{ .caller.name }}'
         X-Caller-Namespace: '{{ .caller.namespace }}'
         X-Application: '{{ index .caller.labels "example.com/application" }}'

@@ -35,10 +35,11 @@ func TestCallerMetadataContext(t *testing.T) {
 		Name: "payments", Namespace: "apps",
 		Labels: map[string]string{"example.com/application": "payments"},
 	}
-	ctx := WithCallerMetadata(parent, resource)
+	ctx := WithCallerMetadata(parent, resource, esv1.ExtSecretKind)
 	resource.Labels["example.com/application"] = "changed"
 	metadata, ok := CallerMetadataFromContext(ctx)
 	require.True(t, ok)
+	require.Equal(t, "ExternalSecret", metadata.Kind)
 	require.Equal(t, "payments", metadata.Name)
 	require.Equal(t, "apps", metadata.Namespace)
 	require.Equal(t, "payments", metadata.Labels["example.com/application"])
@@ -51,12 +52,14 @@ func TestCallerMetadataContext(t *testing.T) {
 	require.False(t, ok)
 
 	pushSecret := &esapi.PushSecret{Name: "other", Namespace: "other-apps"}
-	child := WithCallerMetadata(ctx, pushSecret)
+	child := WithCallerMetadata(ctx, pushSecret, esapi.PushSecretKind)
 	other, ok := CallerMetadataFromContext(child)
 	require.True(t, ok)
+	require.Equal(t, "PushSecret", other.Kind)
 	require.Equal(t, "other", other.Name)
 	require.Equal(t, "other-apps", other.Namespace)
 	require.Empty(t, other.Labels)
 	metadata, _ = CallerMetadataFromContext(ctx)
+	require.Equal(t, "ExternalSecret", metadata.Kind)
 	require.Equal(t, "payments", metadata.Name)
 }

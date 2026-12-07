@@ -59,6 +59,7 @@ func testReconcileCallerMetadata(t *testing.T, kind string, generator bool) {
 		requests[r.Method+" "+r.URL.Path]++
 		mu.Unlock()
 		if r.Header.Get("X-Name") != "publish" || r.Header.Get("X-Namespace") != "apps" ||
+			r.Header.Get("X-Kind") != "PushSecret" ||
 			r.Header.Get("X-Application") != "payments" ||
 			r.URL.Query().Get("caller") != "publish" {
 			t.Errorf("incorrect caller metadata: headers=%v query=%v", r.Header, r.URL.Query())
@@ -88,6 +89,7 @@ func testReconcileCallerMetadata(t *testing.T, kind string, generator bool) {
 	require.NoError(t, esapi.AddToScheme(scheme))
 	require.NoError(t, genv1alpha1.AddToScheme(scheme))
 	headers := map[string]string{
+		"X-Kind":        `{{ .caller.kind }}`,
 		"X-Name":        `{{ .caller.name }}`,
 		"X-Namespace":   `{{ .caller.namespace }}`,
 		"X-Application": `{{ index .caller.labels "example.com/application" }}`,

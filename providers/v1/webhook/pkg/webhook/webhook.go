@@ -161,10 +161,12 @@ func withCallerMetadata(ctx context.Context, data map[string]map[string]string, 
 			labels[key] = value
 		}
 		if urlEncode {
+			metadata.Kind = url.QueryEscape(metadata.Kind)
 			metadata.Name = url.QueryEscape(metadata.Name)
 			metadata.Namespace = url.QueryEscape(metadata.Namespace)
 		}
 		templateData["caller"] = map[string]any{
+			"kind":      metadata.Kind,
 			"name":      metadata.Name,
 			"namespace": metadata.Namespace,
 			"labels":    labels,

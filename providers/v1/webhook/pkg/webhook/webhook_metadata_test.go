@@ -40,30 +40,34 @@ func TestGetTemplateDataCaller(t *testing.T) {
 	tests := []struct {
 		name     string
 		resource metav1.Object
+		kind     string
 		template string
 		want     string
 		wantErr  bool
 	}{
 		{
 			name: "resource metadata",
+			kind: esv1.ExtSecretKind,
 			resource: &esv1.ExternalSecret{
 				Name: "payments", Namespace: "apps",
 				Labels: map[string]string{"example.com/application": "payments"},
 			},
-			template: `{{ .caller.name }}/{{ .caller.namespace }}/{{ index .caller.labels "example.com/application" }}`,
-			want:     "payments/apps/payments",
+			template: `{{ .caller.kind }}/{{ .caller.name }}/{{ .caller.namespace }}/{{ index .caller.labels "example.com/application" }}`,
+			want:     "ExternalSecret/payments/apps/payments",
 		},
 		{
 			name: "push caller metadata",
+			kind: esapi.PushSecretKind,
 			resource: &esapi.PushSecret{
-				Name: "publish", Namespace: "apps",
+				Name: "payments", Namespace: "apps",
 				Labels: map[string]string{"example.com/application": "payments"},
 			},
-			template: `{{ .caller.name }}/{{ .caller.namespace }}/{{ index .caller.labels "example.com/application" }}`,
-			want:     "publish/apps/payments",
+			template: `{{ .caller.kind }}/{{ .caller.name }}/{{ .caller.namespace }}/{{ index .caller.labels "example.com/application" }}`,
+			want:     "PushSecret/payments/apps/payments",
 		},
 		{
 			name: "missing labels",
+			kind: esv1.ExtSecretKind,
 			resource: &esv1.ExternalSecret{
 				Name: "payments", Namespace: "apps",
 			},
@@ -81,6 +85,7 @@ func TestGetTemplateDataCaller(t *testing.T) {
 		},
 		{
 			name: "annotations are not exposed",
+			kind: esv1.ExtSecretKind,
 			resource: &esv1.ExternalSecret{
 				Annotations: map[string]string{"internal": "not-exposed"},
 			},
@@ -92,7 +97,7 @@ func TestGetTemplateDataCaller(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			if tt.resource != nil {
-				ctx = esutils.WithCallerMetadata(ctx, tt.resource)
+				ctx = esutils.WithCallerMetadata(ctx, tt.resource, tt.kind)
 			}
 			webhook := &Webhook{}
 			data, err := webhook.GetTemplateData(ctx, nil, nil, false)
@@ -121,45 +126,54 @@ func TestWebhookCallerMetadataConcurrentRequests(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if r.URL.Query().Get("name") != r.Header.Get("X-Name") ||
+		wantKind := "ExternalSecret"
+		if r.URL.Query().Get("operation") == "push" {
+			wantKind = "PushSecret"
+		}
+		if r.Header.Get("X-Kind") != wantKind ||
+			r.URL.Query().Get("kind") != r.Header.Get("X-Kind") ||
+			r.URL.Query().Get("name") != r.Header.Get("X-Name") ||
 			r.URL.Query().Get("application") != r.Header.Get("X-Application") ||
 			r.Header.Get("X-Namespace") != "apps" ||
-			string(body) != r.Header.Get("X-Application") {
+			string(body) != r.Header.Get("X-Kind")+"/"+r.Header.Get("X-Application") {
 			t.Errorf("inconsistent request context: query=%v headers=%v body=%q", r.URL.Query(), r.Header, body)
 		}
-		_, _ = w.Write([]byte(r.Header.Get("X-Name") + "/" + r.Header.Get("X-Application")))
+		_, _ = w.Write([]byte(r.Header.Get("X-Kind") + "/" + r.Header.Get("X-Name") + "/" + r.Header.Get("X-Application")))
 	}))
 	defer server.Close()
 
 	webhook := &Webhook{HTTP: server.Client(), Namespace: "apps"}
 	provider := &Spec{
-		URL:    server.URL + `?name={{ .caller.name }}&application={{ index .caller.labels "example.com/application" }}`,
+		URL:    server.URL + `?operation={{ if .remoteRef.remoteKey }}push{{ else }}read{{ end }}&kind={{ .caller.kind }}&name={{ .caller.name }}&application={{ index .caller.labels "example.com/application" }}`,
 		Method: http.MethodPost,
 		Headers: map[string]string{
+			"X-Kind":        `{{ .caller.kind }}`,
 			"X-Name":        `{{ .caller.name }}`,
 			"X-Namespace":   `{{ .caller.namespace }}`,
 			"X-Application": `{{ index .caller.labels "example.com/application" }}`,
 		},
-		Body: `{{ index .caller.labels "example.com/application" }}`,
+		Body: `{{ .caller.kind }}/{{ index .caller.labels "example.com/application" }}`,
 	}
-	// Parallel subtests share a single client; each operation must retain its own context.
+	// Parallel pairs share a client, name, namespace and labels, but differ in kind.
 	t.Run("requests", func(t *testing.T) {
 		for i := range 20 {
 			t.Run(fmt.Sprintf("resource-%d", i), func(t *testing.T) {
 				t.Parallel()
-				name := fmt.Sprintf("resource-%d", i)
-				application := fmt.Sprintf("application %d&other=value", i)
+				name := fmt.Sprintf("resource-%d", i/2)
+				application := fmt.Sprintf("application %d&other=value", i/2)
+				kind := esv1.ExtSecretKind
 				var caller metav1.Object = &esv1.ExternalSecret{
 					Name: name, Namespace: "apps",
 					Labels: map[string]string{"example.com/application": application},
 				}
 				if i%2 == 1 {
+					kind = esapi.PushSecretKind
 					caller = &esapi.PushSecret{
 						Name: name, Namespace: "apps",
 						Labels: map[string]string{"example.com/application": application},
 					}
 				}
-				ctx := esutils.WithCallerMetadata(context.Background(), caller)
+				ctx := esutils.WithCallerMetadata(context.Background(), caller, kind)
 				if i%2 == 1 {
 					err := webhook.PushWebhookData(ctx, provider, []byte(application), &esapi.PushSecretData{
 						Match: esapi.PushSecretMatch{RemoteRef: esapi.PushSecretRemoteRef{RemoteKey: "key"}},
@@ -170,8 +184,8 @@ func TestWebhookCallerMetadataConcurrentRequests(t *testing.T) {
 					return
 				}
 				got, err := webhook.GetWebhookData(ctx, provider, &esv1.ExternalSecretDataRemoteRef{Key: "key"})
-				if err != nil || string(got) != name+"/"+application {
-					t.Fatalf("response = %q, error = %v, want %q", got, err, name+"/"+application)
+				if err != nil || string(got) != kind+"/"+name+"/"+application {
+					t.Fatalf("response = %q, error = %v, want %q", got, err, kind+"/"+name+"/"+application)
 				}
 			})
 		}
@@ -202,14 +216,14 @@ func TestWebhookCallerMetadataIsOptIn(t *testing.T) {
 	webhook := &Webhook{HTTP: server.Client()}
 	ctx := esutils.WithCallerMetadata(context.Background(), &esv1.ExternalSecret{
 		Name: "private-context", Labels: map[string]string{"application": "private-context"},
-	})
+	}, esv1.ExtSecretKind)
 	got, err := webhook.GetWebhookData(ctx, &Spec{URL: server.URL + "?key={{ .remoteRef.key }}"}, &esv1.ExternalSecretDataRemoteRef{Key: "key"})
 	if err != nil || string(got) != "value" {
 		t.Fatalf("response = %q, error = %v, want value", got, err)
 	}
 	ctx = esutils.WithCallerMetadata(context.Background(), &esapi.PushSecret{
 		Name: "private-context", Labels: map[string]string{"application": "private-context"},
-	})
+	}, esapi.PushSecretKind)
 	err = webhook.PushWebhookData(ctx, &Spec{URL: server.URL + "?key={{ .remoteRef.remoteKey }}"}, []byte("value"), &esapi.PushSecretData{
 		Match: esapi.PushSecretMatch{RemoteRef: esapi.PushSecretRemoteRef{RemoteKey: "key"}},
 	})
@@ -233,7 +247,7 @@ func TestGetTemplateDataPreservesCallerAlias(t *testing.T) {
 	}
 	ctx := esutils.WithCallerMetadata(context.Background(), &esv1.ExternalSecret{
 		Name: "requester",
-	})
+	}, esv1.ExtSecretKind)
 	data, err := webhook.GetTemplateData(ctx, nil, []Secret{{
 		Name: "caller", SecretRef: esmeta.SecretKeySelector{Name: "credentials"},
 	}}, false)
