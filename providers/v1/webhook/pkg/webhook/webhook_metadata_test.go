@@ -156,40 +156,57 @@ func TestWebhookCallerMetadataConcurrentRequests(t *testing.T) {
 	}
 	// Parallel pairs share a client, name, namespace and labels, but differ in kind.
 	t.Run("requests", func(t *testing.T) {
-		for i := range 20 {
-			t.Run(fmt.Sprintf("resource-%d", i), func(t *testing.T) {
-				t.Parallel()
-				name := fmt.Sprintf("resource-%d", i/2)
-				application := fmt.Sprintf("application %d&other=value", i/2)
-				kind := esv1.ExtSecretKind
-				var caller metav1.Object = &esv1.ExternalSecret{
-					Name: name, Namespace: "apps",
-					Labels: map[string]string{"example.com/application": application},
-				}
-				if i%2 == 1 {
-					kind = esapi.PushSecretKind
-					caller = &esapi.PushSecret{
+		for i := range 10 {
+			name := fmt.Sprintf("resource-%d", i)
+			application := fmt.Sprintf("application %d&other=value", i)
+			tests := []struct {
+				kind   string
+				caller metav1.Object
+			}{
+				{
+					kind: esv1.ExtSecretKind,
+					caller: &esv1.ExternalSecret{
 						Name: name, Namespace: "apps",
 						Labels: map[string]string{"example.com/application": application},
-					}
-				}
-				ctx := esutils.WithCallerMetadata(context.Background(), caller, kind)
-				if i%2 == 1 {
-					err := webhook.PushWebhookData(ctx, provider, []byte(application), &esapi.PushSecretData{
-						Match: esapi.PushSecretMatch{RemoteRef: esapi.PushSecretRemoteRef{RemoteKey: "key"}},
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
-				got, err := webhook.GetWebhookData(ctx, provider, &esv1.ExternalSecretDataRemoteRef{Key: "key"})
-				if err != nil || string(got) != kind+"/"+name+"/"+application {
-					t.Fatalf("response = %q, error = %v, want %q", got, err, kind+"/"+name+"/"+application)
-				}
-			})
+					},
+				},
+				{
+					kind: esapi.PushSecretKind,
+					caller: &esapi.PushSecret{
+						Name: name, Namespace: "apps",
+						Labels: map[string]string{"example.com/application": application},
+					},
+				},
+			}
+			for _, tt := range tests {
+				t.Run(tt.kind+"/"+name, func(t *testing.T) {
+					t.Parallel()
+					testWebhookCallerMetadataRequest(t, webhook, provider, tt.caller, tt.kind)
+				})
+			}
 		}
 	})
+}
+
+func testWebhookCallerMetadataRequest(t *testing.T, webhook *Webhook, provider *Spec, caller metav1.Object, kind string) {
+	t.Helper()
+
+	ctx := esutils.WithCallerMetadata(context.Background(), caller, kind)
+	application := caller.GetLabels()["example.com/application"]
+	if kind == esapi.PushSecretKind {
+		err := webhook.PushWebhookData(ctx, provider, []byte(application), &esapi.PushSecretData{
+			Match: esapi.PushSecretMatch{RemoteRef: esapi.PushSecretRemoteRef{RemoteKey: "key"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := webhook.GetWebhookData(ctx, provider, &esv1.ExternalSecretDataRemoteRef{Key: "key"})
+	want := kind + "/" + caller.GetName() + "/" + application
+	if err != nil || string(got) != want {
+		t.Fatalf("response = %q, error = %v, want %q", got, err, want)
+	}
 }
 
 func TestWebhookCallerMetadataIsOptIn(t *testing.T) {
