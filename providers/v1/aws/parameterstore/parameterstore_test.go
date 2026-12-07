@@ -803,12 +803,69 @@ func TestSameKMSKey(t *testing.T) {
 		"different aliases":      {current: "alias/team-a/key", desired: "alias/team-b/key", want: false},
 		"alias and key ID":       {current: "alias/aws/ssm", desired: "1234", want: false},
 		"current key is missing": {current: "", desired: "alias/aws/ssm", want: false},
+		"cross-account alias ARNs": {
+			current: "arn:aws:kms:us-east-1:111111111111:alias/foo",
+			desired: "arn:aws:kms:us-east-1:222222222222:alias/foo",
+			want:    false,
+		},
+		"cross-region key ARNs": {
+			current: "arn:aws:kms:us-east-1:111111111111:key/1234",
+			desired: "arn:aws:kms:us-west-2:111111111111:key/1234",
+			want:    false,
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, sameKMSKey(tc.current, tc.desired))
 		})
 	}
+}
+
+func TestParameterMetadataDiffersPaginates(t *testing.T) {
+	const secretName = "/test/parameter"
+
+	// page returns a DescribeParameters fake that serves the given pages in
+	// order and records the NextToken of every call.
+	page := func(pages ...*ssm.DescribeParametersOutput) (fakeps.DescribeParametersFn, *[]string) {
+		var tokens []string
+		return func(_ context.Context, input *ssm.DescribeParametersInput, _ ...func(*ssm.Options)) (*ssm.DescribeParametersOutput, error) {
+			tokens = append(tokens, aws.ToString(input.NextToken))
+			return pages[len(tokens)-1], nil
+		}, &tokens
+	}
+
+	stored := &ssm.DescribeParametersOutput{Parameters: []ssmtypes.ParameterMetadata{{
+		Name:        new(secretName),
+		Type:        ssmtypes.ParameterTypeString,
+		Description: new("old description"),
+		Tier:        ssmtypes.ParameterTierStandard,
+	}}}
+
+	t.Run("match on the second page", func(t *testing.T) {
+		describe, tokens := page(&ssm.DescribeParametersOutput{NextToken: new("page-2")}, stored)
+		ps := ParameterStore{client: &fakeps.Client{DescribeParametersFn: describe}}
+
+		differs, err := ps.parameterMetadataDiffers(context.TODO(), secretName, ssm.PutParameterInput{
+			Type:        ssmtypes.ParameterTypeString,
+			Description: new("new description"),
+		})
+		require.NoError(t, err)
+		assert.True(t, differs, "a description change reported on a later page must be detected")
+		assert.Equal(t, []string{"", "page-2"}, *tokens)
+	})
+
+	t.Run("pagination ends without the parameter", func(t *testing.T) {
+		describe, tokens := page(&ssm.DescribeParametersOutput{NextToken: new("page-2")}, &ssm.DescribeParametersOutput{})
+		ps := ParameterStore{client: &fakeps.Client{DescribeParametersFn: describe}}
+
+		differs, err := ps.parameterMetadataDiffers(context.TODO(), secretName, ssm.PutParameterInput{
+			Type:        ssmtypes.ParameterTypeString,
+			Description: new("new description"),
+		})
+		require.NoError(t, err)
+		assert.False(t, differs, "a parameter that never shows up must not be rewritten")
+		assert.Equal(t, []string{"", "page-2"}, *tokens)
+	})
 }
 
 func TestPushSecretMetadataWhenValueUnchanged(t *testing.T) {

@@ -350,25 +350,34 @@ func isManagedByESO(tags map[string]string) bool {
 
 // parameterMetadataDiffers reports whether an attribute that this push would
 // write (type, description, KMS key, tier) differs from the stored parameter.
-// It costs one DescribeParameters call, so it only runs when the value itself
-// did not change.
+// It runs only when the value itself did not change, and then costs one
+// DescribeParameters call per page until the parameter shows up.
 func (pm *ParameterStore) parameterMetadataDiffers(ctx context.Context, secretName string, desired ssm.PutParameterInput) (bool, error) {
-	out, err := pm.client.DescribeParameters(ctx, &ssm.DescribeParametersInput{
-		ParameterFilters: []ssmTypes.ParameterStringFilter{{
-			Key:    new("Name"),
-			Option: new("Equals"),
-			Values: []string{secretName},
-		}},
-	})
-	metrics.ObserveAPICall(ProviderAWSPS, CallAWSPSDescribeParameter, err)
-	if err != nil {
-		return false, fmt.Errorf("error describing parameter %v: %w", secretName, err)
+	// A page can come back empty while NextToken is set, even though the filter
+	// matches the parameter, so keep paging until it is found or the listing ends.
+	var nextToken *string
+	for {
+		out, err := pm.client.DescribeParameters(ctx, &ssm.DescribeParametersInput{
+			NextToken: nextToken,
+			ParameterFilters: []ssmTypes.ParameterStringFilter{{
+				Key:    new("Name"),
+				Option: new("Equals"),
+				Values: []string{secretName},
+			}},
+		})
+		metrics.ObserveAPICall(ProviderAWSPS, CallAWSPSDescribeParameter, err)
+		if err != nil {
+			return false, fmt.Errorf("error describing parameter %v: %w", secretName, err)
+		}
+		if len(out.Parameters) > 0 {
+			return metadataDiffers(out.Parameters[0], desired), nil
+		}
+		if aws.ToString(out.NextToken) == "" {
+			// Without metadata there is nothing to compare, so leave the parameter alone.
+			return false, nil
+		}
+		nextToken = out.NextToken
 	}
-	// Without metadata there is nothing to compare, so leave the parameter alone.
-	if len(out.Parameters) == 0 {
-		return false, nil
-	}
-	return metadataDiffers(out.Parameters[0], desired), nil
 }
 
 func metadataDiffers(current ssmTypes.ParameterMetadata, desired ssm.PutParameterInput) bool {
@@ -393,11 +402,20 @@ func metadataDiffers(current ssmTypes.ParameterMetadata, desired ssm.PutParamete
 
 // sameKMSKey compares two KMS key references. Parameter Store accepts a key ID,
 // a key ARN, an alias, or an alias ARN and reports the reference back as it was
-// stored. Mapping an alias to its key ID would need kms:DescribeKey, so an alias
-// and a key ID for the same key are treated as different here.
+// stored. Two ARNs must match exactly, because the account and region are part
+// of the reference: an ARN from another account is a different key even when the
+// alias or key ID at the end is the same. When at least one side is not an ARN,
+// only the name is compared, so a bare "alias/foo" from config matches the alias
+// ARN Parameter Store reports. Mapping an alias to its key ID would need
+// kms:DescribeKey, so an alias and a key ID for the same key are treated as
+// different here.
 func sameKMSKey(current, desired string) bool {
 	if current == desired {
 		return true
+	}
+	// ARNs from different accounts or regions can share an alias or key ID.
+	if strings.HasPrefix(current, "arn:") && strings.HasPrefix(desired, "arn:") {
+		return false
 	}
 	normalize := func(ref string) string {
 		if i := strings.Index(ref, ":key/"); i >= 0 {

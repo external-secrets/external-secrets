@@ -55,6 +55,7 @@ The example policy below shows the minimum required permissions for pushing SSM 
         "ssm:GetParameter*",
         "ssm:PutParameter*",
         "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource",
         "ssm:ListTagsForResource"
       ],
       "Effect": "Allow",
@@ -157,6 +158,8 @@ To control this behaviour you can set the following provider's `metadata`:
 instead of base64 encoding the []byte values from the secret.
 
 Metadata changes are applied on the next reconcile even when the secret value did not change. Tag changes use the tagging APIs and create no new parameter version; a changed `secretType`, `kmsKeyID`, `description` or tier is written with `PutParameter` and creates a new parameter version. Note that Parameter Store does not allow changing the type of an existing parameter: changing `secretType` on an existing parameter reports an error and the parameter has to be recreated.
+
+A change that only touches the tier policies of an existing parameter is not applied while the secret value is unchanged: this path only compares the type, description, KMS key and tier, so the policies are rewritten only when a new parameter version is written. For the same reason a tier that is dropped from the metadata is not reverted, because no tier is sent in that case. Set a new secret value to rewrite the policies.
 
 #### Check successful secret sync
 
