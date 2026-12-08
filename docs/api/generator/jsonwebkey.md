@@ -41,13 +41,20 @@ The generator creates a new key on every run. To keep a key, use one of these tw
 
 ### PushSecret to a provider
 
-A `PushSecret` with `updatePolicy: IfNotExists` writes the key to the provider once and never overwrites it:
+A `PushSecret` with `updatePolicy: IfNotExists` writes each entry only if it does not exist in the provider yet, so it never overwrites the key:
 
 ```yaml
 {% include 'generator-jsonwebkey-pushsecret.yaml' %}
 ```
 
 The key lives in the provider and survives the deletion of any Kubernetes Secret. Writing `publicJwk` to its own provider secret lets verifiers read only the public key.
+
+!!! warning "A failed first push can leave a mismatched pair"
+    The `PushSecret` writes the entries of `data` one after the other, and the generator does not keep the key pair. If the first push writes `jwk` but fails on `publicJwk`, the next reconcile generates a new pair, skips the existing `jwk` and writes the `publicJwk` of the new pair. The provider then holds the private key of one pair and the public key of another, and signatures do not verify. In the same way, when `secretStoreRefs` lists more than one store and the push fails on only some of them, the stores end up with different keys.
+
+    To detect a mismatch, compare the public key fields of the provider secrets: `x` and `y` for EC keys, `n` and `e` for RSA keys, `x` for EdDSA keys must be equal in `jwk` and `publicJwk`, and in every store. With the default `kid`, comparing `kid` is enough, because it is the thumbprint of the key. Check this after any first push that failed.
+
+    To fix a mismatch, delete `jwk` and `publicJwk` in every store. If the provider keeps deleted secrets for recovery, delete them permanently. The `PushSecret` writes a new pair at its next refresh. To push right away, change the `PushSecret`, for example by adding an annotation.
 
 ### ExternalSecret with CreatedOnce
 
