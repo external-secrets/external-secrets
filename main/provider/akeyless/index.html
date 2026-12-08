@@ -3124,6 +3124,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#aws_iam-on-eks-with-iam-roles-for-service-accounts-irsa" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        aws_iam on EKS with IAM Roles for Service Accounts (IRSA)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#creating-an-akeyless-credentials-secret" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5354,6 +5365,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#aws_iam-on-eks-with-iam-roles-for-service-accounts-irsa" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        aws_iam on EKS with IAM Roles for Service Accounts (IRSA)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#creating-an-akeyless-credentials-secret" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5649,7 +5671,7 @@ to set your SecretStore with an authentication method from Akeyless.</p>
 <tbody>
 <tr>
 <td><code>aws_iam</code></td>
-<td>-</td>
+<td>- (optionally <code>serviceAccountRef</code>)</td>
 </tr>
 <tr>
 <td><code>gcp</code></td>
@@ -5677,7 +5699,7 @@ to set your SecretStore with an authentication method from Akeyless.</p>
 </tr>
 </tbody>
 </table>
-<p>For <code>azure_ad</code> on AKS Workload Identity, set <code>authSecretRef.serviceAccountRef</code> to a ServiceAccount annotated with <code>azure.workload.identity/client-id</code> and <code>azure.workload.identity/tenant-id</code>. This field is only used when <code>accessType</code> is <code>azure_ad</code>; other access types ignore it.</p>
+<p>For <code>azure_ad</code> on AKS Workload Identity, set <code>authSecretRef.serviceAccountRef</code> to a ServiceAccount annotated with <code>azure.workload.identity/client-id</code> and <code>azure.workload.identity/tenant-id</code>. This field is only used when <code>accessType</code> is <code>azure_ad</code> or <code>aws_iam</code>; other access types ignore it.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">external-secrets.io/v1</span>
 <span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">SecretStore</span>
 <span class="nt">metadata</span><span class="p">:</span>
@@ -5702,6 +5724,54 @@ to set your SecretStore with an authentication method from Akeyless.</p>
 <span class="w">          </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">akeyless-wi-sa</span>
 </code></pre></div>
 <p>For <code>ClusterSecretStore</code>, set <code>serviceAccountRef.namespace</code> when the ServiceAccount is not in the same namespace as the consuming <code>ExternalSecret</code>; otherwise the ServiceAccount is resolved from that namespace. Sovereign Azure clouds (US Government, China) are supported when <code>AZURE_ENVIRONMENT</code> or <code>AZURE_CLOUD</code> is set accordingly, matching the non-WI <code>GetCloudId</code> path.</p>
+<h4 id="aws_iam-on-eks-with-iam-roles-for-service-accounts-irsa">aws_iam on EKS with IAM Roles for Service Accounts (IRSA)</h4>
+<p>By default, <code>aws_iam</code> authenticates with the AWS identity of the ESO controller pod, so every SecretStore appears in Akeyless as the same IAM role. To give each SecretStore its own identity, set <code>authSecretRef.serviceAccountRef</code> to a ServiceAccount annotated with <code>eks.amazonaws.com/role-arn</code>. ESO then:</p>
+<ol>
+<li>Requests a token for that ServiceAccount via the TokenRequest API, with audience <code>sts.amazonaws.com</code> (or the value of the <code>eks.amazonaws.com/audience</code> annotation).</li>
+<li>Calls <code>AssumeRoleWithWebIdentity</code> for the annotated role.</li>
+<li>Uses the resulting temporary credentials to authenticate to the Akeyless AWS IAM auth method.</li>
+</ol>
+<div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v1</span>
+<span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ServiceAccount</span>
+<span class="nt">metadata</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">akeyless-irsa-sa</span>
+<span class="w">  </span><span class="nt">namespace</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">app-test</span>
+<span class="w">  </span><span class="nt">annotations</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">eks.amazonaws.com/role-arn</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">arn:aws:iam::123456789012:role/akeyless-app-test</span>
+<span class="nn">---</span>
+<span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">external-secrets.io/v1</span>
+<span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">SecretStore</span>
+<span class="nt">metadata</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">akeyless-aws-iam-irsa</span>
+<span class="w">  </span><span class="nt">namespace</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">app-test</span>
+<span class="nt">spec</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">provider</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">akeyless</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">akeylessGWApiURL</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;https://api.akeyless.io&quot;</span>
+<span class="w">      </span><span class="nt">authSecretRef</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">secretRef</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">accessID</span><span class="p">:</span>
+<span class="w">            </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">akeyless-secret-creds</span>
+<span class="w">            </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">accessId</span>
+<span class="w">          </span><span class="nt">accessType</span><span class="p">:</span><span class="w"> </span><span class="c1"># aws_iam</span>
+<span class="w">            </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">akeyless-secret-creds</span>
+<span class="w">            </span><span class="nt">key</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">accessType</span>
+<span class="w">        </span><span class="nt">serviceAccountRef</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">akeyless-irsa-sa</span>
+</code></pre></div>
+<p>Requirements:</p>
+<ul>
+<li>The IAM role's trust policy must allow <code>sts:AssumeRoleWithWebIdentity</code> from the cluster's OIDC provider for the subject <code>system:serviceaccount:&lt;namespace&gt;:&lt;serviceaccount&gt;</code>.</li>
+<li>The Akeyless AWS IAM auth method referenced by <code>accessID</code> must be bound to that role (for example with <code>bound-role-name</code> or <code>bound-arn</code>).</li>
+<li>The ESO controller needs <code>get</code> on <code>serviceaccounts</code> (to read the role annotation) and <code>create</code> on <code>serviceaccounts/token</code>. The Helm chart grants both by default (<code>create</code> is controlled by <code>rbac.serviceAccountTokenCreate: true</code>); a custom role must grant both.</li>
+<li>STS is called in the controller's <code>AWS_REGION</code>. If it is not set, ESO uses the default region of the role's partition: <code>us-east-1</code> for <code>aws</code>, <code>us-gov-west-1</code> for <code>aws-us-gov</code> and <code>cn-north-1</code> for <code>aws-cn</code>. For any other partition, set <code>AWS_REGION</code> on the ESO controller.</li>
+</ul>
+<p>The STS session name is <code>eso-akeyless-&lt;namespace&gt;-&lt;serviceaccount&gt;</code>. Names longer than the STS limit of 64 characters are shortened and end in a hash of the namespace and ServiceAccount. Shorter names are not hashed, so different namespace and ServiceAccount pairs can produce the same session name (for example <code>a-b</code>/<code>c</code> and <code>a</code>/<code>b-c</code>). Use the role ARN together with the session name to attribute events when ServiceAccounts share a role.</p>
+<div class="admonition note">
+<p class="admonition-title">Upgrading</p>
+<p>Before this release, <code>serviceAccountRef</code> was ignored for <code>aws_iam</code>. A store that already sets <code>serviceAccountRef</code> together with <code>accessType: aws_iam</code> will now authenticate as that ServiceAccount's IAM role instead of the controller's. Remove <code>serviceAccountRef</code> from such stores before upgrading if you want to keep the controller identity.</p>
+</div>
+<p>A <code>SecretStore</code> can only reference a ServiceAccount in its own namespace. For a <code>ClusterSecretStore</code>, set <code>serviceAccountRef.namespace</code>; otherwise the ServiceAccount is resolved from the namespace of the consuming <code>ExternalSecret</code>. If <code>serviceAccountRef</code> is not set, the controller pod identity is used as before. EKS Pod Identity associations are not used on this path because they are not exposed through the ServiceAccount.</p>
 <p>For more information see <a href="https://docs.akeyless.io/docs/access-and-authentication-methods">Akeyless Authentication Methods</a></p>
 <h4 id="creating-an-akeyless-credentials-secret">Creating an Akeyless Credentials Secret</h4>
 <p>Create a secret containing your credentials using the following example as a guide:</p>
