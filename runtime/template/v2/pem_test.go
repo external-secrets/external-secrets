@@ -17,9 +17,19 @@ limitations under the License.
 package template
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"slices"
 	"testing"
+	"time"
+
+	gopkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
 const (
@@ -427,4 +437,218 @@ func TestCertSANs(t *testing.T) {
 			}
 		})
 	}
+}
+
+type generatedCert struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pem  string
+}
+
+func generateTestCert(t *testing.T, cn string, ski, aki []byte, isCA bool, key *ecdsa.PrivateKey, parent *generatedCert) generatedCert {
+	t.Helper()
+	if key == nil {
+		var err error
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatalf("failed to generate key for %s: %v", cn, err)
+		}
+	}
+	now := time.Now().Add(-time.Hour)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             now,
+		NotAfter:              now.Add(24 * time.Hour),
+		BasicConstraintsValid: true,
+		IsCA:                  isCA,
+		SubjectKeyId:          ski,
+		AuthorityKeyId:        aki,
+	}
+	if isCA {
+		tmpl.KeyUsage = x509.KeyUsageCertSign | x509.KeyUsageCRLSign
+	} else {
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	}
+	signerCert := tmpl
+	signerKey := key
+	if parent != nil {
+		signerCert = parent.cert
+		signerKey = parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, signerCert, &key.PublicKey, signerKey)
+	if err != nil {
+		t.Fatalf("failed to create cert %s: %v", cn, err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("failed to parse cert %s: %v", cn, err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertificate, Bytes: der})
+	return generatedCert{cert: parsed, key: key, pem: string(pemBytes)}
+}
+
+func TestFilterCertChainCrossSigned(t *testing.T) {
+	globalRootSKI := []byte{1, 1, 1, 1}
+	g5RootSKI := []byte{5, 5, 5, 5}
+	g5CA1SKI := []byte{5, 1, 5, 1}
+	leafSKI := []byte{9, 9, 9, 9}
+	unrelatedSKI := []byte{7, 7, 7, 7}
+
+	// Self-signed Global Root CA (omitted AKI, matching RFC 5280 roots)
+	globalRoot := generateTestCert(t, "Global Root CA", globalRootSKI, nil, true, nil, nil)
+
+	// G5 Root key shared by self-signed G5 root and G5 cross-signed by Global Root CA
+	g5Key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("failed to generate g5 key: %v", err)
+	}
+	g5SelfNoAKI := generateTestCert(t, "Root G5", g5RootSKI, nil, true, g5Key, nil)
+	g5SelfSameAKI := generateTestCert(t, "Root G5", g5RootSKI, g5RootSKI, true, g5Key, nil)
+	g5Cross := generateTestCert(t, "Root G5", g5RootSKI, globalRootSKI, true, g5Key, &globalRoot)
+
+	// Intermediate CA1 signed by G5
+	g5CA1 := generateTestCert(t, "G5 Intermediate CA1", g5CA1SKI, g5RootSKI, true, nil, &g5SelfNoAKI)
+
+	// Leaf signed by G5 Intermediate CA1
+	leaf := generateTestCert(t, "*.example.com", leafSKI, g5CA1SKI, false, nil, &g5CA1)
+
+	// Extra certs for disjunct/negative cases
+	unrelatedRoot := generateTestCert(t, "Unrelated Root CA", unrelatedSKI, nil, true, nil, nil)
+	secondLeaf := generateTestCert(t, "other.example.com", []byte{8, 8, 8, 8}, g5CA1SKI, false, nil, &g5CA1)
+
+	expectedFullChain := leaf.pem + g5CA1.pem + g5Cross.pem + globalRoot.pem
+	expectedIntermediates := g5CA1.pem + g5Cross.pem
+
+	orders := []struct {
+		name   string
+		bundle string
+	}{
+		{
+			name:   "issue 7425 order (no AKI on self-signed G5)",
+			bundle: globalRoot.pem + g5Cross.pem + g5SelfNoAKI.pem + g5CA1.pem + leaf.pem,
+		},
+		{
+			name:   "self-signed G5 before cross-signed G5 (no AKI)",
+			bundle: globalRoot.pem + g5SelfNoAKI.pem + g5Cross.pem + g5CA1.pem + leaf.pem,
+		},
+		{
+			name:   "leaf-first with self-signed G5 before cross-signed G5 (no AKI)",
+			bundle: leaf.pem + g5CA1.pem + g5SelfNoAKI.pem + g5Cross.pem + globalRoot.pem,
+		},
+		{
+			name:   "leaf-first with cross-signed G5 before self-signed G5 (no AKI)",
+			bundle: leaf.pem + g5CA1.pem + g5Cross.pem + g5SelfNoAKI.pem + globalRoot.pem,
+		},
+		{
+			name:   "issue 7425 order (self-referencing AKI on self-signed G5)",
+			bundle: globalRoot.pem + g5Cross.pem + g5SelfSameAKI.pem + g5CA1.pem + leaf.pem,
+		},
+		{
+			name:   "self-signed G5 before cross-signed G5 (self-referencing AKI)",
+			bundle: globalRoot.pem + g5SelfSameAKI.pem + g5Cross.pem + g5CA1.pem + leaf.pem,
+		},
+	}
+
+	for _, tc := range orders {
+		t.Run(tc.name, func(t *testing.T) {
+			gotChain, err := fetchCertChains([]byte(tc.bundle))
+			if err != nil {
+				t.Fatalf("fetchCertChains() unexpected error = %v", err)
+			}
+			if string(gotChain) != expectedFullChain {
+				t.Errorf("fetchCertChains() mismatch:\ngot:\n%s\nwant:\n%s", string(gotChain), expectedFullChain)
+			}
+
+			gotLeaf, err := filterCertChain(certTypeLeaf, tc.bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(leaf) unexpected error = %v", err)
+			}
+			if gotLeaf != leaf.pem {
+				t.Errorf("filterCertChain(leaf) mismatch")
+			}
+
+			gotIntermediate, err := filterCertChain(certTypeIntermediate, tc.bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(intermediate) unexpected error = %v", err)
+			}
+			if gotIntermediate != expectedIntermediates {
+				t.Errorf("filterCertChain(intermediate) mismatch")
+			}
+
+			gotRoot, err := filterCertChain(certTypeRoot, tc.bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(root) unexpected error = %v", err)
+			}
+			if gotRoot != globalRoot.pem {
+				t.Errorf("filterCertChain(root) mismatch")
+			}
+		})
+	}
+
+	t.Run("cross-signed bundle without cross-signing root", func(t *testing.T) {
+		for _, bundle := range []string{
+			leaf.pem + g5CA1.pem + g5SelfNoAKI.pem + g5Cross.pem,
+			g5Cross.pem + g5SelfNoAKI.pem + g5CA1.pem + leaf.pem,
+		} {
+			gotChain, err := fetchCertChains([]byte(bundle))
+			if err != nil {
+				t.Fatalf("fetchCertChains() unexpected error = %v", err)
+			}
+			wantChain := leaf.pem + g5CA1.pem + g5Cross.pem
+			if string(gotChain) != wantChain {
+				t.Errorf("fetchCertChains() mismatch")
+			}
+			gotIntermediate, err := filterCertChain(certTypeIntermediate, bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(intermediate) unexpected error = %v", err)
+			}
+			if gotIntermediate != expectedIntermediates {
+				t.Errorf("filterCertChain(intermediate) mismatch")
+			}
+			gotRoot, err := filterCertChain(certTypeRoot, bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(root) unexpected error = %v", err)
+			}
+			if gotRoot != "" {
+				t.Errorf("filterCertChain(root) = %q, want empty", gotRoot)
+			}
+		}
+	})
+
+	t.Run("pkcs12cert orders cross-signed bundle leaf-first", func(t *testing.T) {
+		pfx, err := gopkcs12.Modern.Encode(
+			leaf.key,
+			leaf.cert,
+			[]*x509.Certificate{globalRoot.cert, g5Cross.cert, g5SelfNoAKI.cert, g5CA1.cert},
+			"",
+		)
+		if err != nil {
+			t.Fatalf("failed to encode pkcs12: %v", err)
+		}
+		got, err := pkcs12cert(string(pfx))
+		if err != nil {
+			t.Fatalf("pkcs12cert() unexpected error = %v", err)
+		}
+		if got != expectedFullChain {
+			t.Errorf("pkcs12cert() did not produce expected leaf-first chain")
+		}
+	})
+
+	t.Run("truly disjunct root alongside cross-signed chain still fails", func(t *testing.T) {
+		bundle := globalRoot.pem + g5Cross.pem + g5SelfNoAKI.pem + g5CA1.pem + leaf.pem + unrelatedRoot.pem
+		_, err := filterCertChain(certTypeLeaf, bundle)
+		if err == nil || err.Error() != errFoundDisjunctCert {
+			t.Errorf("filterCertChain() error = %v, want %q", err, errFoundDisjunctCert)
+		}
+	})
+
+	t.Run("multiple leaf certificates still fail", func(t *testing.T) {
+		bundle := leaf.pem + secondLeaf.pem + g5CA1.pem + g5SelfNoAKI.pem
+		_, err := filterCertChain(certTypeLeaf, bundle)
+		if err == nil || err.Error() != errFoundDisjunctCert {
+			t.Errorf("filterCertChain() error = %v, want %q", err, errFoundDisjunctCert)
+		}
+	})
 }
