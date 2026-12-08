@@ -266,7 +266,18 @@ func (p *YandexCloudProvider) exchangeToken(ctx context.Context, endpoint, subje
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Yandex IAM token exchange returned HTTP %d", resp.StatusCode)
+		message := fmt.Sprintf("Yandex IAM token exchange returned HTTP %d", resp.StatusCode)
+		var result struct {
+			Error            string `json:"error"`
+			ErrorDescription string `json:"error_description"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&result); err == nil && result.Error != "" {
+			message += ": " + result.Error
+			if result.ErrorDescription != "" {
+				message += ": " + result.ErrorDescription
+			}
+		}
+		return nil, errors.New(message)
 	}
 	return p.parseTokenExchangeResponse(resp.Body)
 }
