@@ -868,6 +868,32 @@ func TestParameterMetadataDiffersPaginates(t *testing.T) {
 	})
 }
 
+func TestParameterMetadataDiffersAccessDeniedFallsBack(t *testing.T) {
+	const secretName = "/test/parameter"
+
+	t.Run("access denied keeps the metadata untouched", func(t *testing.T) {
+		describe := fakeps.NewDescribeParametersFn(nil, &ssmtypes.AccessDeniedException{})
+		ps := ParameterStore{client: &fakeps.Client{DescribeParametersFn: describe}}
+
+		differs, err := ps.parameterMetadataDiffers(context.TODO(), secretName, ssm.PutParameterInput{
+			Type: ssmtypes.ParameterTypeString,
+		})
+		require.NoError(t, err, "a missing ssm:DescribeParameters permission must not fail the push")
+		assert.False(t, differs, "metadata must be treated as unchanged on access denied")
+	})
+
+	t.Run("other errors still fail", func(t *testing.T) {
+		describe := fakeps.NewDescribeParametersFn(nil, errors.New("throttled"))
+		ps := ParameterStore{client: &fakeps.Client{DescribeParametersFn: describe}}
+
+		differs, err := ps.parameterMetadataDiffers(context.TODO(), secretName, ssm.PutParameterInput{
+			Type: ssmtypes.ParameterTypeString,
+		})
+		require.Error(t, err)
+		assert.False(t, differs)
+	})
+}
+
 func TestPushSecretMetadataWhenValueUnchanged(t *testing.T) {
 	const secretName = remoteKey
 
@@ -988,6 +1014,12 @@ func TestPushSecretMetadataWhenValueUnchanged(t *testing.T) {
 			}},
 			currentTags: []ssmtypes.Tag{managedByESO},
 			wantPut:     true,
+		},
+		"DescribeAccessDeniedFallsBack": {
+			reason:       "a missing ssm:DescribeParameters permission keeps the previous behaviour instead of failing the push",
+			describeErr:  &ssmtypes.AccessDeniedException{},
+			currentTags:  []ssmtypes.Tag{managedByESO},
+			wantDescribe: true,
 		},
 		"DescribeFails": {
 			reason:       "failing to read the metadata surfaces as an error",
