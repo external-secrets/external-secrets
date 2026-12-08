@@ -25,14 +25,9 @@ import (
 	"github.com/external-secrets/external-secrets/runtime/cache"
 )
 
-const defaultAPIEndpoint = "api.cloud.yandex.net:443"
-
 type connectionKey string
 
 func newConnectionKey(endpoint string, ca []byte) connectionKey {
-	if endpoint == "" {
-		endpoint = defaultAPIEndpoint
-	}
 	return connectionKey(fmt.Sprintf("%s/%x", endpoint, sha256.Sum256(ca)))
 }
 

@@ -138,7 +138,6 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 				require.Equal(t, want, getters, "gRPC connections created")
 			}
 			check(1)
-			input.APIEndpoint = defaultAPIEndpoint
 			check(1)
 			input.APIEndpoint = "custom.example:443"
 			check(2)
