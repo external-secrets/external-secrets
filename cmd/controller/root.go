@@ -153,9 +153,11 @@ var rootCmd = &cobra.Command{
 		metricsServerOpts := setupMetricServerOptions()
 
 		mgrOpts := ctrl.Options{
-			Scheme:                 scheme,
-			Metrics:                metricsServerOpts,
-			HealthProbeBindAddress: liveAddr,
+			Scheme:  scheme,
+			Metrics: metricsServerOpts,
+			// The probe endpoints are served by addProbeServer below so that a
+			// failing readiness check answers 503 instead of 500.
+			HealthProbeBindAddress: "0",
 			WebhookServer: webhook.NewServer(webhook.Options{
 				Port: 9443,
 			}),
@@ -304,12 +306,12 @@ var rootCmd = &cobra.Command{
 			}
 		}
 
-		if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-			setupLog.Error(err, "unable to add controller healthz check")
-			os.Exit(1)
-		}
-		if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
-			setupLog.Error(err, "unable to add controller readyz check")
+		if err := addProbeServer(mgr, liveAddr, map[string]healthz.Checker{
+			"healthz": healthz.Ping,
+		}, map[string]healthz.Checker{
+			"readyz": healthz.Ping,
+		}); err != nil {
+			setupLog.Error(err, "unable to add health probe server", "addr", liveAddr)
 			os.Exit(1)
 		}
 

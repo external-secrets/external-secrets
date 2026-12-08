@@ -103,9 +103,11 @@ var webhookCmd = &cobra.Command{
 		metricsServerOpts := setupMetricServerOptions()
 
 		mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-			Scheme:                 scheme,
-			Metrics:                metricsServerOpts,
-			HealthProbeBindAddress: healthzAddr,
+			Scheme:  scheme,
+			Metrics: metricsServerOpts,
+			// The probe endpoints are served by addProbeServer below so that a
+			// failing readiness check answers 503 instead of 500.
+			HealthProbeBindAddress: "0",
 			WebhookServer: webhook.NewServer(webhook.Options{
 				CertDir: certDir,
 				Port:    port,
@@ -129,15 +131,14 @@ var webhookCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-			setupLog.Error(err, "unable to add webhook healthz check")
-			os.Exit(1)
-		}
-		err = mgr.AddReadyzCheck("certs", func(_ *http.Request) error {
-			return crds.CheckCerts(c, dnsName, time.Now().Add(time.Hour))
-		})
-		if err != nil {
-			setupLog.Error(err, "unable to add certs readyz check")
+		if err := addProbeServer(mgr, healthzAddr, map[string]healthz.Checker{
+			"healthz": healthz.Ping,
+		}, map[string]healthz.Checker{
+			"certs": func(_ *http.Request) error {
+				return crds.CheckCerts(c, dnsName, time.Now().Add(time.Hour))
+			},
+		}); err != nil {
+			setupLog.Error(err, "unable to add health probe server", "addr", healthzAddr)
 			os.Exit(1)
 		}
 
