@@ -71,6 +71,11 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 	// the head of the list will be the leaf node (whose parent will be intermediate certs)
 	// (head) leaf -> intermediates -> root (tail)
 	for i := range nodes {
+		// self-signed roots terminate a chain and must not link to another node
+		// (for example, a cross-signed variant sharing the same SubjectKeyId)
+		if isRootCertificate(nodes[i].cert) {
+			continue
+		}
 		for j := range nodes {
 			// ignore same node to prevent generating a cycle
 			if i == j {
@@ -78,10 +83,15 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 			}
 			// if ith node AuthorityKeyId is same as jth node SubjectKeyId, jth node was used
 			// to sign the ith certificate
-			if bytes.Equal(nodes[i].cert.AuthorityKeyId, nodes[j].cert.SubjectKeyId) {
+			if len(nodes[j].cert.SubjectKeyId) > 0 && bytes.Equal(nodes[i].cert.AuthorityKeyId, nodes[j].cert.SubjectKeyId) {
 				nodes[j].isParent = true
-				nodes[i].parent = nodes[j]
-				break
+				// When both a self-signed root and a cross-signed intermediate share the
+				// same SubjectKeyId, deterministically prefer the non-root (cross-signed)
+				// certificate so the full cross-signed chain is preserved regardless of
+				// input order while marking both variants as referenced issuers.
+				if nodes[i].parent == nil || (isRootCertificate(nodes[i].parent.cert) && !isRootCertificate(nodes[j].cert)) {
+					nodes[i].parent = nodes[j]
+				}
 			}
 		}
 	}
