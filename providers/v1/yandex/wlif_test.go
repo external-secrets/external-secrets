@@ -19,11 +19,10 @@ package yandex_test
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -36,6 +35,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	authv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -98,11 +98,11 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 	api := startProviderAPI(t)
 	addr := api.Listener.Addr().String()
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
-	caFile := filepath.Join(t.TempDir(), "api-ca.pem")
-	require.NoError(t, os.WriteFile(caFile, cert, 0o600))
-	t.Setenv("YANDEX_WLIF_API_ENDPOINT", addr)
-	t.Setenv("YANDEX_WLIF_API_CA_FILE", caFile)
-	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+	caSecret := &corev1.Secret{
+		Name: "api-ca", Namespace: "identity",
+		Data: map[string][]byte{"ca.crt": cert},
+	}
+	kube := fake.NewClientBuilder().WithObjects(caSecret).WithInterceptorFuncs(interceptor.Funcs{
 		SubResourceCreate: func(_ context.Context, _ kclient.Client, sub string, sa, body kclient.Object, _ ...kclient.SubResourceCreateOption) error {
 			require.Equal(t, "token", sub)
 			require.Equal(t, "identity", sa.GetNamespace())
@@ -118,16 +118,19 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 			ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 		},
 	}
+	caProvider := &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "api-ca", Key: "ca.crt"}}
 	lockStore := &esv1.SecretStore{Name: "lockbox", Namespace: "identity"}
 	lockStore.Spec.Provider = &esv1.SecretStoreProvider{
-		YandexLockbox: &esv1.YandexLockboxProvider{Auth: auth},
+		YandexLockbox: &esv1.YandexLockboxProvider{APIEndpoint: addr, CAProvider: caProvider, Auth: auth},
 	}
 
 	clusterAuth := auth.DeepCopy()
 	clusterAuth.WorkloadIdentity.ServiceAccountRef.Namespace = new("identity")
+	clusterCAProvider := caProvider.DeepCopy()
+	clusterCAProvider.Certificate.Namespace = new("identity")
 	certStore := &esv1.ClusterSecretStore{Name: "certificates"}
 	certStore.Spec.Provider = &esv1.SecretStoreProvider{
-		YandexCertificateManager: &esv1.YandexCertificateManagerProvider{APIEndpoint: addr, Auth: *clusterAuth},
+		YandexCertificateManager: &esv1.YandexCertificateManagerProvider{APIEndpoint: addr, CAProvider: clusterCAProvider, Auth: *clusterAuth},
 	}
 
 	for _, tc := range []struct {
@@ -154,33 +157,40 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 	}
 }
 
-func TestWorkloadIdentityRejectsStoreDiscoveryOverrides(t *testing.T) {
-	t.Setenv("YANDEX_WLIF_API_ENDPOINT", "")
-	t.Setenv("YANDEX_WLIF_API_CA_FILE", "")
+func TestWorkloadIdentityRejectsInvalidCAProvider(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		endpoint string
-		ca       *esv1.YandexCAProvider
-		wantErr  string
+		name    string
+		caData  []byte
+		wantErr string
 	}{
-		{name: "untrusted discovery address", endpoint: "untrusted.invalid:443", wantErr: "apiEndpoint"},
-		{name: "store-selected trust roots", ca: &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "ca", Key: "cert"}}, wantErr: "caProvider"},
+		{name: "missing CA Secret", wantErr: `cannot get Kubernetes secret "api-ca" from namespace "identity"`},
+		{name: "invalid CA certificate", caData: []byte("not a certificate"), wantErr: "unable to read trusted CA certificates"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &esv1.SecretStore{Name: "lockbox", Namespace: "identity"}
 			store.Spec.Provider = &esv1.SecretStoreProvider{YandexLockbox: &esv1.YandexLockboxProvider{
-				APIEndpoint: tc.endpoint,
-				CAProvider:  tc.ca,
+				CAProvider: &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "api-ca", Key: "ca.crt"}},
 				Auth: esv1.YandexAuth{WorkloadIdentity: &esv1.YandexWorkloadIdentityAuth{
 					YandexCloudServiceAccountID: "cloud-sa",
 					ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 				}},
 			}}
-			// An empty fake also ensures we reject the Store before resolving its
-			// CA Secret or requesting a Kubernetes token.
-			kube := fake.NewClientBuilder().Build()
-			_, err := lockbox.NewProvider().NewClient(t.Context(), store, kube, "identity")
+			tokenRequested := false
+			builder := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+				SubResourceCreate: func(context.Context, kclient.Client, string, kclient.Object, kclient.Object, ...kclient.SubResourceCreateOption) error {
+					tokenRequested = true
+					return errors.New("unexpected TokenRequest before resolving the CA")
+				},
+			})
+			if tc.caData != nil {
+				builder.WithObjects(&corev1.Secret{
+					Name: "api-ca", Namespace: "identity",
+					Data: map[string][]byte{"ca.crt": tc.caData},
+				})
+			}
+			_, err := lockbox.NewProvider().NewClient(t.Context(), store, builder.Build(), "identity")
 			require.ErrorContains(t, err, tc.wantErr)
+			require.False(t, tokenRequested, "invalid CA configuration must fail before issuing credentials")
 		})
 	}
 }

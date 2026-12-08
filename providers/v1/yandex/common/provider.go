@@ -157,19 +157,12 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		return nil, err
 	}
 
-	var caCertificateData []byte
-	if input.Auth.WorkloadIdentity != nil {
-		caCertificateData, err = configureWorkloadIdentityAPI(input)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	authorizedKey, err := resolveAuthorizedKey(ctx, kube, store.GetKind(), namespace, input.Auth.AuthorizedKey)
 	if err != nil {
 		return nil, err
 	}
 
+	var caCertificateData []byte
 	if input.CACertificate != nil {
 		caCert, err := resolvers.SecretKeyRef(
 			ctx,
