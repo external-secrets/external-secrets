@@ -147,6 +147,11 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 			return nil, fmt.Errorf(errInvalidWISARef, err)
 		}
 	}
+	if g.Auth.WorkloadIdentityFederation != nil {
+		if err := validateWIFExpirationSeconds(g.Auth.WorkloadIdentityFederation); err != nil {
+			return nil, err
+		}
+	}
 	return nil, nil
 }
 

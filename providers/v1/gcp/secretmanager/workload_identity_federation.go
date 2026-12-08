@@ -48,11 +48,12 @@ type workloadIdentityFederation struct {
 
 // k8sSATokenReader holds the data for generating the federated token.
 type k8sSATokenReader struct {
-	audience         string
-	subjectTokenType string
-	saTokenGenerator saTokenGenerator
-	saAudience       []string
-	serviceAccount   types.NamespacedName
+	audience          string
+	subjectTokenType  string
+	saTokenGenerator  saTokenGenerator
+	saAudience        []string
+	serviceAccount    types.NamespacedName
+	expirationSeconds *int64
 }
 
 type awsSecurityCredentialsReader struct {
@@ -169,12 +170,28 @@ func (w *workloadIdentityFederation) TokenSource(ctx context.Context) (oauth2.To
 	if (w.config.ServiceAccountRef != nil || w.config.AwsSecurityCredentials != nil) && w.config.Audience == "" {
 		return nil, fmt.Errorf("%s: audience must be provided, when serviceAccountRef or awsSecurityCredentials is provided", invalidConfigErrPrefix)
 	}
+	if err := validateWIFExpirationSeconds(w.config); err != nil {
+		return nil, err
+	}
 
 	config, err := w.readCredConfig(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return externalaccount.NewTokenSource(ctx, *config)
+}
+
+func validateWIFExpirationSeconds(wif *esv1.GCPWorkloadIdentityFederation) error {
+	if wif == nil || wif.ExpirationSeconds == nil {
+		return nil
+	}
+	if wif.ServiceAccountRef == nil {
+		return fmt.Errorf("invalid workloadIdentityFederation config: expirationSeconds only applies to serviceAccountRef")
+	}
+	if *wif.ExpirationSeconds < minSATokenExpirationSeconds {
+		return fmt.Errorf("invalid workloadIdentityFederation config: expirationSeconds must be at least %d", minSATokenExpirationSeconds)
+	}
+	return nil
 }
 
 // updateServiceAccountImpersonationURL sets cfg.ServiceAccountImpersonationURL for GCP service account
@@ -339,10 +356,11 @@ func (w *workloadIdentityFederation) updateExternalAccountConfigWithSubjectToken
 		ns = *w.config.ServiceAccountRef.Namespace
 	}
 	config.SubjectTokenSupplier = &k8sSATokenReader{
-		audience:         w.config.Audience,
-		subjectTokenType: workloadIdentitySubjectTokenType,
-		saTokenGenerator: w.saTokenGenerator,
-		saAudience:       w.config.ServiceAccountRef.Audiences,
+		audience:          w.config.Audience,
+		subjectTokenType:  workloadIdentitySubjectTokenType,
+		saTokenGenerator:  w.saTokenGenerator,
+		saAudience:        w.config.ServiceAccountRef.Audiences,
+		expirationSeconds: w.config.ExpirationSeconds,
 		serviceAccount: types.NamespacedName{
 			Name:      w.config.ServiceAccountRef.Name,
 			Namespace: ns,
@@ -461,7 +479,7 @@ func (r *k8sSATokenReader) SubjectToken(ctx context.Context, options externalacc
 		)
 	}
 
-	resp, err := r.saTokenGenerator.Generate(ctx, r.saAudience, r.serviceAccount.Name, r.serviceAccount.Namespace)
+	resp, err := r.saTokenGenerator.Generate(ctx, r.saAudience, r.serviceAccount.Name, r.serviceAccount.Namespace, r.expirationSeconds)
 	metrics.ObserveAPICall(ProviderGCPSM, CallGCPSMGenerateSAToken, err)
 	if err != nil {
 		return "", fmt.Errorf(errFetchPodToken, err)

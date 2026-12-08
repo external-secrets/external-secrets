@@ -7218,6 +7218,21 @@ when serviceAccountRef is set, it also overrides the &ldquo;iam.gke.io/gcp-servi
 on that ServiceAccount.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>expirationSeconds</code></br>
+<em>
+int64
+</em>
+</td>
+<td>
+<p>ExpirationSeconds is the requested duration of validity, in seconds, for the projected Kubernetes
+ServiceAccount token obtained via the TokenRequest API. Only valid when serviceAccountRef is set.
+Defaults to 900 (15 minutes). Kubernetes rejects TokenRequest values below 600 (10 minutes) and may
+clamp values above the API server&rsquo;s configured maximum. Without service account impersonation, Google
+STS caps the exchanged access token lifetime to the subject token&rsquo;s remaining lifetime (up to 1 hour).</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="external-secrets.io/v1.GcpIDTokenAuthCredentials">GcpIDTokenAuthCredentials

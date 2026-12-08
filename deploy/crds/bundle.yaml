@@ -5277,6 +5277,16 @@ spec:
                                     - key
                                     - name
                                   type: object
+                                expirationSeconds:
+                                  description: |-
+                                    ExpirationSeconds is the requested duration of validity, in seconds, for the projected Kubernetes
+                                    ServiceAccount token obtained via the TokenRequest API. Only valid when serviceAccountRef is set.
+                                    Defaults to 900 (15 minutes). Kubernetes rejects TokenRequest values below 600 (10 minutes) and may
+                                    clamp values above the API server's configured maximum. Without service account impersonation, Google
+                                    STS caps the exchanged access token lifetime to the subject token's remaining lifetime (up to 1 hour).
+                                  format: int64
+                                  minimum: 600
+                                  type: integer
                                 externalTokenEndpoint:
                                   description: |-
                                     externalTokenEndpoint is the endpoint explicitly set up to provide tokens, which will be matched against the
@@ -5326,6 +5336,9 @@ spec:
                                     - name
                                   type: object
                               type: object
+                              x-kubernetes-validations:
+                                - message: expirationSeconds only applies to serviceAccountRef
+                                  rule: '!has(self.expirationSeconds) || has(self.serviceAccountRef)'
                           type: object
                         location:
                           description: Location optionally defines a location for a secret
@@ -19081,6 +19094,16 @@ spec:
                                     - key
                                     - name
                                   type: object
+                                expirationSeconds:
+                                  description: |-
+                                    ExpirationSeconds is the requested duration of validity, in seconds, for the projected Kubernetes
+                                    ServiceAccount token obtained via the TokenRequest API. Only valid when serviceAccountRef is set.
+                                    Defaults to 900 (15 minutes). Kubernetes rejects TokenRequest values below 600 (10 minutes) and may
+                                    clamp values above the API server's configured maximum. Without service account impersonation, Google
+                                    STS caps the exchanged access token lifetime to the subject token's remaining lifetime (up to 1 hour).
+                                  format: int64
+                                  minimum: 600
+                                  type: integer
                                 externalTokenEndpoint:
                                   description: |-
                                     externalTokenEndpoint is the endpoint explicitly set up to provide tokens, which will be matched against the
@@ -19130,6 +19153,9 @@ spec:
                                     - name
                                   type: object
                               type: object
+                              x-kubernetes-validations:
+                                - message: expirationSeconds only applies to serviceAccountRef
+                                  rule: '!has(self.expirationSeconds) || has(self.serviceAccountRef)'
                           type: object
                         location:
                           description: Location optionally defines a location for a secret
@@ -29112,6 +29138,16 @@ spec:
                                     - key
                                     - name
                                   type: object
+                                expirationSeconds:
+                                  description: |-
+                                    ExpirationSeconds is the requested duration of validity, in seconds, for the projected Kubernetes
+                                    ServiceAccount token obtained via the TokenRequest API. Only valid when serviceAccountRef is set.
+                                    Defaults to 900 (15 minutes). Kubernetes rejects TokenRequest values below 600 (10 minutes) and may
+                                    clamp values above the API server's configured maximum. Without service account impersonation, Google
+                                    STS caps the exchanged access token lifetime to the subject token's remaining lifetime (up to 1 hour).
+                                  format: int64
+                                  minimum: 600
+                                  type: integer
                                 externalTokenEndpoint:
                                   description: |-
                                     externalTokenEndpoint is the endpoint explicitly set up to provide tokens, which will be matched against the
@@ -29161,6 +29197,9 @@ spec:
                                     - name
                                   type: object
                               type: object
+                              x-kubernetes-validations:
+                                - message: expirationSeconds only applies to serviceAccountRef
+                                  rule: '!has(self.expirationSeconds) || has(self.serviceAccountRef)'
                           type: object
                         projectID:
                           description: ProjectID defines which project to use to authenticate with
@@ -31457,6 +31496,16 @@ spec:
                             - key
                             - name
                           type: object
+                        expirationSeconds:
+                          description: |-
+                            ExpirationSeconds is the requested duration of validity, in seconds, for the projected Kubernetes
+                            ServiceAccount token obtained via the TokenRequest API. Only valid when serviceAccountRef is set.
+                            Defaults to 900 (15 minutes). Kubernetes rejects TokenRequest values below 600 (10 minutes) and may
+                            clamp values above the API server's configured maximum. Without service account impersonation, Google
+                            STS caps the exchanged access token lifetime to the subject token's remaining lifetime (up to 1 hour).
+                          format: int64
+                          minimum: 600
+                          type: integer
                         externalTokenEndpoint:
                           description: |-
                             externalTokenEndpoint is the endpoint explicitly set up to provide tokens, which will be matched against the
@@ -31506,6 +31555,9 @@ spec:
                             - name
                           type: object
                       type: object
+                      x-kubernetes-validations:
+                        - message: expirationSeconds only applies to serviceAccountRef
+                          rule: '!has(self.expirationSeconds) || has(self.serviceAccountRef)'
                   type: object
                 projectID:
                   description: ProjectID defines which project to use to authenticate with
