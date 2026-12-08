@@ -27,6 +27,7 @@ spec:
         key: string
         name: string
         namespace: string
+      expirationSeconds: 600
       externalTokenEndpoint: string
       gcpServiceAccountEmail: "my-gsa@my-project.iam.gserviceaccount.com"
       serviceAccountRef:

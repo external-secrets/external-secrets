@@ -26,7 +26,9 @@ import (
 	"golang.org/x/oauth2/google/externalaccount"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	k8sv1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -38,7 +40,7 @@ type workloadIdentityFederationTest struct {
 	name                   string
 	wifConfig              *esv1.GCPWorkloadIdentityFederation
 	kubeObjects            []client.Object
-	genSAToken             func(context.Context, []string, string, string) (*authv1.TokenRequest, error)
+	genSAToken             func(context.Context, []string, string, string, *int64) (*authv1.TokenRequest, error)
 	expectError            string
 	expectTokenSource      bool
 	assertImpersonation    bool
@@ -186,7 +188,7 @@ func createInvalidK8sExternalAccountConfigWithUnallowedTokenURL(audience string)
 	return string(data)
 }
 
-func defaultSATokenGenerator(_ context.Context, _ []string, _, _ string) (*authv1.TokenRequest, error) {
+func defaultSATokenGenerator(_ context.Context, _ []string, _, _ string, _ *int64) (*authv1.TokenRequest, error) {
 	return &authv1.TokenRequest{
 		Status: authv1.TokenRequestStatus{
 			Token: testSAToken,
@@ -415,7 +417,7 @@ func TestWorkloadIdentityFederation(t *testing.T) {
 					Namespace: testNamespace,
 				},
 			},
-			genSAToken: func(c context.Context, s1 []string, s2, s3 string) (*authv1.TokenRequest, error) {
+			genSAToken: func(c context.Context, s1 []string, s2, s3 string, _ *int64) (*authv1.TokenRequest, error) {
 				return &authv1.TokenRequest{
 					Status: authv1.TokenRequestStatus{
 						Token: testSAToken,
@@ -455,7 +457,7 @@ func TestWorkloadIdentityFederation(t *testing.T) {
 					},
 				},
 			},
-			genSAToken: func(c context.Context, s1 []string, s2, s3 string) (*authv1.TokenRequest, error) {
+			genSAToken: func(c context.Context, s1 []string, s2, s3 string, _ *int64) (*authv1.TokenRequest, error) {
 				return &authv1.TokenRequest{
 					Status: authv1.TokenRequestStatus{
 						Token: testSAToken,
@@ -661,6 +663,78 @@ func TestWorkloadIdentityFederation(t *testing.T) {
 				},
 			},
 			expectError: "invalid workloadIdentityFederation config: exactly one of credConfig, awsSecurityCredentials or serviceAccountRef must be provided",
+		},
+		{
+			name: "serviceAccountRef with custom expirationSeconds succeeds",
+			wifConfig: &esv1.GCPWorkloadIdentityFederation{
+				Audience: testAudience,
+				ServiceAccountRef: &esmeta.ServiceAccountSelector{
+					Name:      testServiceAccount,
+					Namespace: &testNamespace,
+					Audiences: []string{testAudience},
+				},
+				ExpirationSeconds: new(int64(3600)),
+			},
+			kubeObjects: []client.Object{
+				&corev1.ServiceAccount{
+					Name:      testServiceAccount,
+					Namespace: testNamespace,
+				},
+			},
+			expectTokenSource: true,
+		},
+		{
+			name: "serviceAccountRef with expirationSeconds below minimum fails",
+			wifConfig: &esv1.GCPWorkloadIdentityFederation{
+				Audience: testAudience,
+				ServiceAccountRef: &esmeta.ServiceAccountSelector{
+					Name:      testServiceAccount,
+					Namespace: &testNamespace,
+					Audiences: []string{testAudience},
+				},
+				ExpirationSeconds: new(int64(599)),
+			},
+			expectError: "invalid workloadIdentityFederation config: expirationSeconds must be at least 600",
+		},
+		{
+			name: "serviceAccountRef with non-positive expirationSeconds fails",
+			wifConfig: &esv1.GCPWorkloadIdentityFederation{
+				Audience: testAudience,
+				ServiceAccountRef: &esmeta.ServiceAccountSelector{
+					Name:      testServiceAccount,
+					Namespace: &testNamespace,
+					Audiences: []string{testAudience},
+				},
+				ExpirationSeconds: new(int64(0)),
+			},
+			expectError: "invalid workloadIdentityFederation config: expirationSeconds must be at least 600",
+		},
+		{
+			name: "expirationSeconds with credConfig fails",
+			wifConfig: &esv1.GCPWorkloadIdentityFederation{
+				CredConfig: &esv1.ConfigMapReference{
+					Name:      testConfigMapName,
+					Key:       testConfigMapKey,
+					Namespace: testNamespace,
+				},
+				ExpirationSeconds: new(int64(3600)),
+			},
+			expectError: "invalid workloadIdentityFederation config: expirationSeconds only applies to serviceAccountRef",
+		},
+		{
+			name: "expirationSeconds with awsSecurityCredentials fails",
+			wifConfig: &esv1.GCPWorkloadIdentityFederation{
+				Audience: testAudience,
+				AwsSecurityCredentials: &esv1.AwsCredentialsConfig{
+					Region: testAwsRegion,
+					AwsCredentialsSecretRef: &esv1.SecretReference{
+						Name:      "aws-creds",
+						Namespace: testNamespace,
+					},
+				},
+				ExpirationSeconds: new(int64(3600)),
+			},
+			expectError: "invalid workloadIdentityFederation config: expirationSeconds only applies to serviceAccountRef",
 		},
 	}
 
@@ -975,6 +1049,97 @@ func TestK8sSATokenReader(t *testing.T) {
 		`invalid subject token request, audience is //iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/test-pool/providers/test-provider(expected //iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/test-pool/providers/test-provider) and subject_token_type is invalid-type(expected urn:ietf:params:oauth:token-type:jwt)`,
 		err.Error(),
 	)
+}
+
+func TestWIFExpirationSecondsPropagation(t *testing.T) {
+	tests := []struct {
+		name              string
+		expirationSeconds *int64
+		wantTTL           int64
+	}{
+		{
+			name:              "defaults TokenRequest expirationSeconds to 900 when unset",
+			expirationSeconds: nil,
+			wantTTL:           defaultSATokenExpirationSeconds,
+		},
+		{
+			name:              "propagates custom expirationSeconds to TokenRequest",
+			expirationSeconds: new(int64(3600)),
+			wantTTL:           3600,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var capturedReq *authv1.TokenRequest
+			fakeCoreV1 := &capturingFakeK8sV1{
+				onCreateToken: func(req *authv1.TokenRequest) {
+					capturedReq = req.DeepCopy()
+				},
+			}
+			sa := &corev1.ServiceAccount{
+				Name:      testServiceAccount,
+				Namespace: testNamespace,
+			}
+			wif := &workloadIdentityFederation{
+				kubeClient:       clientfake.NewClientBuilder().WithObjects(sa).Build(),
+				saTokenGenerator: &k8sSATokenGenerator{corev1: fakeCoreV1},
+				config: &esv1.GCPWorkloadIdentityFederation{
+					Audience: testAudience,
+					ServiceAccountRef: &esmeta.ServiceAccountSelector{
+						Name:      testServiceAccount,
+						Namespace: &testNamespace,
+						Audiences: []string{testAudience},
+					},
+					ExpirationSeconds: tc.expirationSeconds,
+				},
+				isClusterKind: true,
+				namespace:     testNamespace,
+			}
+
+			cfg, err := wif.readCredConfig(t.Context())
+			assert.NoError(t, err)
+			assert.NotNil(t, cfg.SubjectTokenSupplier)
+
+			token, err := cfg.SubjectTokenSupplier.SubjectToken(t.Context(), externalaccount.SupplierOptions{
+				Audience:         testAudience,
+				SubjectTokenType: workloadIdentitySubjectTokenType,
+			})
+			assert.NoError(t, err)
+			assert.Equal(t, defaultSAToken, token)
+			assert.NotNil(t, capturedReq)
+			assert.NotNil(t, capturedReq.Spec.ExpirationSeconds)
+			assert.Equal(t, tc.wantTTL, *capturedReq.Spec.ExpirationSeconds)
+		})
+	}
+}
+
+type capturingFakeK8sV1 struct {
+	fakeK8sV1
+	onCreateToken func(*authv1.TokenRequest)
+}
+
+func (m *capturingFakeK8sV1) ServiceAccounts(_ string) k8sv1.ServiceAccountInterface {
+	return &capturingFakeK8sV1SA{
+		onCreateToken: m.onCreateToken,
+	}
+}
+
+type capturingFakeK8sV1SA struct {
+	fakeK8sV1SA
+	onCreateToken func(*authv1.TokenRequest)
+}
+
+func (ma *capturingFakeK8sV1SA) CreateToken(
+	ctx context.Context,
+	name string,
+	tokenRequest *authv1.TokenRequest,
+	opts metav1.CreateOptions,
+) (*authv1.TokenRequest, error) {
+	if ma.onCreateToken != nil {
+		ma.onCreateToken(tokenRequest)
+	}
+	return ma.fakeK8sV1SA.CreateToken(ctx, name, tokenRequest, opts)
 }
 
 func TestAWSSecurityCredentialsReader(t *testing.T) {

@@ -51,6 +51,9 @@ import (
 const (
 	gcpSAAnnotation = "iam.gke.io/gcp-service-account"
 
+	defaultSATokenExpirationSeconds = int64(15 * 60)
+	minSATokenExpirationSeconds     = int64(10 * 60)
+
 	errFetchPodToken  = "unable to fetch pod token: %w"
 	errFetchIBToken   = "unable to fetch identitybindingtoken: %w"
 	errGenAccessToken = "unable to generate gcp access token: %w"
@@ -113,7 +116,7 @@ type idBindTokenGenerator interface {
 
 // interface to kubernetes serviceaccount token request API.
 type saTokenGenerator interface {
-	Generate(context.Context, []string, string, string) (*authenticationv1.TokenRequest, error)
+	Generate(ctx context.Context, audiences []string, name, namespace string, expirationSeconds *int64) (*authenticationv1.TokenRequest, error)
 }
 
 func newWorkloadIdentity(ctx context.Context, projectID string) (*workloadIdentity, error) {
@@ -199,7 +202,7 @@ func (w *workloadIdentity) TokenSource(ctx context.Context, auth esv1.GCPSMAuth,
 	}
 	gcpSA := sa.Annotations[gcpSAAnnotation]
 
-	resp, err := w.saTokenGenerator.Generate(ctx, audiences, saKey.Name, saKey.Namespace)
+	resp, err := w.saTokenGenerator.Generate(ctx, audiences, saKey.Name, saKey.Namespace, nil)
 	metrics.ObserveAPICall(ProviderGCPSM, CallGCPSMGenerateSAToken, err)
 	if err != nil {
 		return nil, fmt.Errorf(errFetchPodToken, err)
@@ -265,9 +268,15 @@ type k8sSATokenGenerator struct {
 	corev1 clientcorev1.CoreV1Interface
 }
 
-func (g *k8sSATokenGenerator) Generate(ctx context.Context, audiences []string, name, namespace string) (*authenticationv1.TokenRequest, error) {
+func (g *k8sSATokenGenerator) Generate(ctx context.Context, audiences []string, name, namespace string, expirationSeconds *int64) (*authenticationv1.TokenRequest, error) {
 	// Request a serviceaccount token for the pod
-	ttl := int64((15 * time.Minute).Seconds())
+	ttl := defaultSATokenExpirationSeconds
+	if expirationSeconds != nil {
+		if *expirationSeconds < minSATokenExpirationSeconds {
+			return nil, fmt.Errorf("expirationSeconds must be at least %d", minSATokenExpirationSeconds)
+		}
+		ttl = *expirationSeconds
+	}
 	return g.corev1.
 		ServiceAccounts(namespace).
 		CreateToken(ctx, name,
