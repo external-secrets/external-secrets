@@ -44,7 +44,7 @@ For further information see [AWS Documentation](https://docs.aws.amazon.com/syst
 
 #### Pushing Parameters
 
-The example policy below shows the minimum required permissions for pushing SSM parameters. Like with the fetching policy it restricts the path in which it can push secrets too. Comparing the metadata of an existing parameter requires `ssm:DescribeParameters`, which cannot be restricted to a parameter path and therefore needs `"Resource": "*"`.
+The example policy below shows the minimum required permissions for pushing SSM parameters. Like with the fetching policy it restricts the path in which it can push secrets too. Comparing the metadata of an existing parameter requires `ssm:DescribeParameters`, which cannot be restricted to a parameter path and therefore needs `"Resource": "*"`. Deployments that do not grant this permission keep the previous behaviour: the metadata of an existing parameter is not reconciled and the push succeeds.
 
 ``` json
 {

@@ -367,6 +367,16 @@ func (pm *ParameterStore) parameterMetadataDiffers(ctx context.Context, secretNa
 		})
 		metrics.ObserveAPICall(ProviderAWSPS, CallAWSPSDescribeParameter, err)
 		if err != nil {
+			// Deployments created before the metadata comparison existed may
+			// lack ssm:DescribeParameters in their IAM policy. Keep the previous
+			// behaviour (leave the stored metadata untouched) instead of failing
+			// the push; any other error still fails it. See the required
+			// permission in docs/provider/aws-parameter-store.md.
+			var accessDenied *ssmTypes.AccessDeniedException
+			if errors.As(err, &accessDenied) {
+				logger.Info("ssm:DescribeParameters access denied, skipping parameter metadata comparison", "secret", secretName)
+				return false, nil
+			}
 			return false, fmt.Errorf("error describing parameter %v: %w", secretName, err)
 		}
 		if len(out.Parameters) > 0 {
