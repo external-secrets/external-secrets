@@ -1,9 +1,13 @@
+global:
+  # Makes the chart render VAULT_ADDR with https. Setting VAULT_ADDR in
+  # extraEnvironmentVars duplicates the chart's own entry, which Helm 4's
+  # server-side apply rejects.
+  tlsDisable: false
 injector:
   enabled: false
 server:
   extraEnvironmentVars:
     VAULT_CACERT: /etc/vault-config/vault-server-ca.pem
-    VAULT_ADDR: https://127.0.0.1:8200
   volumeMounts:
     - name: tls-config
       mountPath: /etc/vault-config
