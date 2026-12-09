@@ -35,6 +35,7 @@ var _ esv1.SecretsClient = &yandexCloudSecretsClient{}
 // Implementation of v1beta1.SecretsClient.
 type yandexCloudSecretsClient struct {
 	secretGetter    SecretGetter
+	secretSetter    SecretSetter
 	iamToken        string
 	resourceKeyType ResourceKeyType
 	folderID        string

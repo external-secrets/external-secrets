@@ -17,10 +17,14 @@ limitations under the License.
 package ydxcommon
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"sync"
+	"time"
 )
+
+const endpointDiscoveryTimeout = 3 * time.Second
 
 type connectionKey string
 
@@ -37,26 +41,19 @@ func newConnectionCache() *connectionCache {
 	return &connectionCache{getters: make(map[connectionKey]SecretGetter)}
 }
 
-func (c *connectionCache) getOrCreate(connection connectionKey, create func() (SecretGetter, error)) (SecretGetter, error) {
+func (c *connectionCache) getOrCreate(ctx context.Context, connection connectionKey, create func(context.Context) (SecretGetter, error)) (SecretGetter, error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if g, ok := c.getters[connection]; ok {
-		c.mu.Unlock()
 		return g, nil
 	}
-	c.mu.Unlock()
 
-	// Endpoint discovery is a network call. Do not hold up other stores while it runs.
-	getter, err := create()
+	ctx, cancel := context.WithTimeout(ctx, endpointDiscoveryTimeout)
+	defer cancel()
+	getter, err := create(ctx)
 	if err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
-	if g, ok := c.getters[connection]; ok {
-		c.mu.Unlock()
-		_ = getter.Close()
-		return g, nil
-	}
 	c.getters[connection] = getter
-	c.mu.Unlock()
 	return getter, nil
 }

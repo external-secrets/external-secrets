@@ -30,38 +30,55 @@ import (
 	"github.com/yandex-cloud/go-sdk/iamkey"
 	corev1 "k8s.io/api/core/v1"
 	certutil "k8s.io/client-go/util/cert"
+	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
-type trackedGetter struct {
-	SecretGetter
-	closes atomic.Int32
+type fakeGetter struct{ SecretGetter }
+
+type fakeCacheKey string
+
+func (k fakeCacheKey) String() string { return string(k) }
+
+type fakeTokenCreator struct {
+	key iamtokencreator.CacheKey
+	fn  func(context.Context) (*IamToken, error)
 }
 
-func (g *trackedGetter) Close() error {
-	g.closes.Add(1)
-	return nil
+func (c fakeTokenCreator) CacheKey() iamtokencreator.CacheKey { return c.key }
+
+func (c fakeTokenCreator) Create(ctx context.Context) (*IamToken, error) { return c.fn(ctx) }
+
+func fakeTokenCreators(newToken func(authorizedKey *iamkey.Key) *IamToken) NewIAMTokenCreatorFunc {
+	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, input *SecretsClientInput, authorizedKey *iamkey.Key, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := NewIAMTokenCreator(ctx, kube, store, input, authorizedKey, caCertificate, clk)
+		if err != nil {
+			return nil, err
+		}
+		return fakeTokenCreator{creator.CacheKey(), func(context.Context) (*IamToken, error) { return newToken(authorizedKey), nil }}, nil
+	}
 }
 
 func TestConnectionCacheRetainsConnectionsAcrossClients(t *testing.T) {
 	ctx := t.Context()
 	store := &esv1.SecretStore{}
 	input := SecretsClientInput{}
-	var created []*trackedGetter
+	var created []*fakeGetter
 	p := InitYandexCloudProvider(logr.Discard(), clock.NewRealClock(),
 		func(esv1.GenericStore) (*SecretsClientInput, error) { return &input, nil },
 		func(context.Context, string, string, []byte) (SecretGetter, error) {
-			g := &trackedGetter{}
+			g := &fakeGetter{}
 			created = append(created, g)
 			return g, nil
 		},
-		func(context.Context, string, *iamkey.Key, []byte) (*IamToken, error) {
-			return &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}, nil
-		}, 0)
+		fakeTokenCreators(func(*iamkey.Key) *IamToken {
+			return &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}
+		}), 0)
 	kube := fake.NewClientBuilder().WithObjects(&corev1.Secret{
 		Name:      "ca",
 		Namespace: "ns",
@@ -77,7 +94,6 @@ func TestConnectionCacheRetainsConnectionsAcrossClients(t *testing.T) {
 	}
 	openAndClose("")
 
-	// An explicitly empty CA must fail even with a cached system-roots connection and IAM token.
 	input.CACertificate = &esmeta.SecretKeySelector{Name: "ca", Key: "ca.crt"}
 	_, err := p.NewClient(ctx, store, kube, "ns")
 	require.ErrorContains(t, err, "unable to read trusted CA certificates")
@@ -91,9 +107,6 @@ func TestConnectionCacheRetainsConnectionsAcrossClients(t *testing.T) {
 	}
 	openAndClose("")
 	require.Len(t, created, endpoints+1)
-	for _, getter := range created {
-		require.Zero(t, getter.closes.Load())
-	}
 }
 
 func TestLegacyTokenTrustScope(t *testing.T) {
@@ -122,17 +135,17 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 				func(esv1.GenericStore) (*SecretsClientInput, error) { return &input, nil },
 				func(context.Context, string, string, []byte) (SecretGetter, error) {
 					getters++
-					return &trackedGetter{}, nil
+					return &fakeGetter{}, nil
 				},
-				func(_ context.Context, _ string, key *iamkey.Key, _ []byte) (*IamToken, error) {
+				fakeTokenCreators(func(key *iamkey.Key) *IamToken {
 					if tc.ref.Name != "" {
 						require.Equal(t, "key", key.GetId())
 					} else {
 						require.Nil(t, key)
 					}
 					tokens++
-					return &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}, nil
-				}, 0)
+					return &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}
+				}), 0)
 			check := func(want int) {
 				t.Helper()
 				client, err := p.NewClient(ctx, &esv1.SecretStore{}, kube, "ns")
@@ -156,151 +169,114 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 }
 
 func TestConnectionCacheConcurrentDiscovery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cache := newConnectionCache()
-		other := &trackedGetter{}
-		_, err := cache.getOrCreate("other", func() (SecretGetter, error) { return other, nil })
-		require.NoError(t, err)
-		expectHit := func() (SecretGetter, error) { return nil, errors.New("unexpected discovery") }
-		first, second := &trackedGetter{}, &trackedGetter{}
-		resume := make(chan struct{})
-		var slow SecretGetter
-		var slowErr error
-		go func() {
-			slow, slowErr = cache.getOrCreate("api", func() (SecretGetter, error) {
-				<-resume
-				return first, nil
-			})
-		}()
-		synctest.Wait()
-		hit, err := cache.getOrCreate("other", expectHit)
-		require.NoError(t, err)
-		require.Same(t, other, hit)
-		winner, err := cache.getOrCreate("api", func() (SecretGetter, error) { return second, nil })
-		require.NoError(t, err)
-		require.Same(t, second, winner)
-		close(resume)
-		synctest.Wait()
-		require.NoError(t, slowErr)
-		require.Same(t, winner, slow)
-		require.EqualValues(t, 1, first.closes.Load(), "discarded duplicate")
+	ctx := t.Context()
+	cache := newConnectionCache()
+	getter := &fakeGetter{}
+	started, resume := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	type result struct {
+		getter SecretGetter
+		err    error
+	}
+	results := make(chan result, 2)
+	fetch := func() {
+		g, err := cache.getOrCreate(ctx, "api", func(context.Context) (SecretGetter, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+			}
+			<-resume
+			return getter, nil
+		})
+		results <- result{g, err}
+	}
+	go fetch()
+	<-started
+	go fetch()
+	close(resume)
+	for range 2 {
+		r := <-results
+		require.NoError(t, r.err)
+		require.Same(t, getter, r.getter)
+	}
+	require.EqualValues(t, 1, calls.Load(), "concurrent callers share one discovery")
 
-		failure := errors.New("discovery failed")
-		_, err = cache.getOrCreate("rotated", func() (SecretGetter, error) { return nil, failure })
-		require.ErrorIs(t, err, failure)
-		hit, err = cache.getOrCreate("api", expectHit)
-		require.NoError(t, err)
-		require.Same(t, winner, hit)
-		rotated := &trackedGetter{}
-		next, err := cache.getOrCreate("rotated", func() (SecretGetter, error) { return rotated, nil })
-		require.NoError(t, err)
-		require.Same(t, rotated, next)
-		require.Zero(t, second.closes.Load())
-		require.Zero(t, other.closes.Load())
-		require.Zero(t, rotated.closes.Load())
+	failure := errors.New("discovery failed")
+	_, err := cache.getOrCreate(ctx, "rotated", func(context.Context) (SecretGetter, error) { return nil, failure })
+	require.ErrorIs(t, err, failure)
+	rotated := &fakeGetter{}
+	next, err := cache.getOrCreate(ctx, "rotated", func(context.Context) (SecretGetter, error) { return rotated, nil })
+	require.NoError(t, err)
+	require.Same(t, rotated, next, "failed discovery is not cached")
+}
+
+func TestConnectionCacheDiscoveryTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		_, err := newConnectionCache().getOrCreate(t.Context(), "api", func(ctx context.Context) (SecretGetter, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, endpointDiscoveryTimeout, time.Since(start))
 	})
 }
 
-func TestIAMTokenCacheConcurrentRefresh(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		slowKey := iamTokenKey{serviceAccountID: "slow"}
-		readyKey := iamTokenKey{serviceAccountID: "ready"}
-		token := &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}
-		p := &YandexCloudProvider{clock: clock.NewRealClock(), iamTokenMap: map[iamTokenKey]*IamToken{readyKey: token}}
-		resume := make(chan struct{})
-		calls := atomic.Int32{}
-		create := func() (*IamToken, error) {
-			calls.Add(1)
+func TestIAMTokenCacheDoesNotBlockOtherKeys(t *testing.T) {
+	ctx := t.Context()
+	readyKey := fakeCacheKey("ready")
+	token := &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}
+	p := &YandexCloudProvider{clock: clock.NewRealClock(), iamTokenMap: map[iamtokencreator.CacheKey]*IamToken{readyKey: token}}
+	started, resume := make(chan struct{}), make(chan struct{})
+	slow := make(chan error, 1)
+	go func() {
+		_, err := p.cachedIAMToken(ctx, fakeTokenCreator{fakeCacheKey("slow"), func(context.Context) (*IamToken, error) {
+			close(started)
 			<-resume
 			return token, nil
-		}
-		fetch := func(ctx context.Context, key iamTokenKey) <-chan error {
-			result := make(chan error, 1)
-			go func() {
-				_, err := p.cachedIAMToken(ctx, key, create)
-				result <- err
-			}()
-			return result
-		}
-		first := fetch(ctx, slowKey)
-		synctest.Wait()
-		waiter := fetch(ctx, slowKey)
-		waitCtx, cancel := context.WithCancel(ctx)
-		cancelledWaiter := fetch(waitCtx, slowKey)
-		hit := fetch(ctx, readyKey)
-		synctest.Wait()
-		cancel()
-		require.ErrorIs(t, <-cancelledWaiter, context.Canceled)
-		require.NoError(t, <-hit)
-		require.EqualValues(t, 1, calls.Load())
+		}})
+		slow <- err
+	}()
+	<-started
 
-		close(resume)
-		require.NoError(t, <-first)
-		require.NoError(t, <-waiter)
-		require.EqualValues(t, 1, calls.Load())
-	})
-}
-
-func TestIAMTokenCacheRetriesAfterOwnerCancellation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p := &YandexCloudProvider{clock: clock.NewRealClock(), iamTokenMap: make(map[iamTokenKey]*IamToken)}
-		key := iamTokenKey{serviceAccountID: "test"}
-		ownerCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		first := make(chan error, 1)
-		go func() {
-			_, err := p.cachedIAMToken(ownerCtx, key, func() (*IamToken, error) {
-				<-ownerCtx.Done()
-				return nil, ownerCtx.Err()
-			})
-			first <- err
-		}()
-		synctest.Wait()
-
-		// This waiter remains live when the caller doing the exchange cancels.
-		// Its own IAM failure must also leave the cache ready for a new attempt.
-		failure := errors.New("IAM unavailable")
-		waiter := make(chan error, 1)
-		go func() {
-			_, err := p.cachedIAMToken(t.Context(), key, func() (*IamToken, error) { return nil, failure })
-			waiter <- err
-		}()
-		synctest.Wait()
-		cancel()
-		require.ErrorIs(t, <-first, context.Canceled)
-		require.ErrorIs(t, <-waiter, failure)
-		want := &IamToken{Token: "token", ExpiresAt: time.Now().Add(time.Hour)}
-		token, err := p.cachedIAMToken(t.Context(), key, func() (*IamToken, error) { return want, nil })
-		require.NoError(t, err)
-		require.Same(t, want, token)
-		require.Same(t, want, p.iamTokenMap[key])
-	})
-}
-
-func TestNewClientTokenExpiresDuringDiscovery(t *testing.T) {
-	ctx := t.Context()
-	now := clock.NewFakeClock()
-	getter := &trackedGetter{}
-	p := InitYandexCloudProvider(logr.Discard(), now,
-		func(esv1.GenericStore) (*SecretsClientInput, error) { return &SecretsClientInput{}, nil },
-		func(context.Context, string, string, []byte) (SecretGetter, error) {
-			now.AddDuration(time.Hour)
-			return getter, nil
-		},
-		func(context.Context, string, *iamkey.Key, []byte) (*IamToken, error) {
-			return &IamToken{Token: "test", ExpiresAt: now.CurrentTime().Add(time.Hour)}, nil
-		}, 0)
-	store := &esv1.SecretStore{}
-	kube := fake.NewClientBuilder().Build()
-
-	client, err := p.NewClient(ctx, store, kube, "ns")
-	require.ErrorContains(t, err, "during endpoint discovery")
-	require.Nil(t, client)
-	require.Zero(t, getter.closes.Load())
-
-	client, err = p.NewClient(ctx, store, kube, "ns")
+	hit, err := p.cachedIAMToken(ctx, fakeTokenCreator{readyKey, nil})
 	require.NoError(t, err)
-	require.NoError(t, client.Close(ctx))
-	require.Zero(t, getter.closes.Load())
+	require.Same(t, token, hit)
+	other := &IamToken{Token: "other", ExpiresAt: time.Now().Add(time.Hour)}
+	created, err := p.cachedIAMToken(ctx, fakeTokenCreator{fakeCacheKey("other"), func(context.Context) (*IamToken, error) { return other, nil }})
+	require.NoError(t, err, "other keys are not blocked by a slow store")
+	require.Same(t, other, created)
+
+	close(resume)
+	require.NoError(t, <-slow)
+}
+
+func TestIAMTokenCacheRetriesAfterFailure(t *testing.T) {
+	p := &YandexCloudProvider{clock: clock.NewRealClock(), iamTokenMap: make(map[iamtokencreator.CacheKey]*IamToken)}
+	key := fakeCacheKey("test")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := p.cachedIAMToken(canceled, fakeTokenCreator{key, func(ctx context.Context) (*IamToken, error) { return nil, ctx.Err() }})
+	require.ErrorIs(t, err, context.Canceled)
+	failure := errors.New("IAM unavailable")
+	_, err = p.cachedIAMToken(t.Context(), fakeTokenCreator{key, func(context.Context) (*IamToken, error) { return nil, failure }})
+	require.ErrorIs(t, err, failure)
+
+	want := &IamToken{Token: "token", ExpiresAt: time.Now().Add(time.Hour)}
+	token, err := p.cachedIAMToken(t.Context(), fakeTokenCreator{key, func(context.Context) (*IamToken, error) { return want, nil }})
+	require.NoError(t, err)
+	require.Same(t, want, token)
+	require.Same(t, want, p.iamTokenMap[key])
+}
+
+func TestIAMTokenCacheTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &YandexCloudProvider{clock: clock.NewRealClock(), iamTokenMap: make(map[iamtokencreator.CacheKey]*IamToken)}
+		start := time.Now()
+		_, err := p.cachedIAMToken(t.Context(), fakeTokenCreator{fakeCacheKey("test"), func(ctx context.Context) (*IamToken, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, iamTokenTimeout, time.Since(start))
+	})
 }

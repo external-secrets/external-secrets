@@ -37,6 +37,7 @@ import (
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/certificatemanager/client"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
 const (
@@ -996,11 +997,28 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 		func(_ context.Context, _ string, _ string, _ []byte) (ydxcommon.SecretGetter, error) {
 			return newCertificateManagerSecretGetter(client.NewFakeCertificateManagerClient(fakeCertificateManagerServer))
 		},
-		func(_ context.Context, _ string, authorizedKey *iamkey.Key, _ []byte) (*ydxcommon.IamToken, error) {
-			return fakeCertificateManagerServer.NewIamToken(authorizedKey), nil
-		},
+		fakeIAMTokenCreators(fakeCertificateManagerServer),
 		0,
 	)
+}
+
+func fakeIAMTokenCreators(server *client.FakeCertificateManagerServer) ydxcommon.NewIAMTokenCreatorFunc {
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, input *ydxcommon.SecretsClientInput, authorizedKey *iamkey.Key, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, input, authorizedKey, caCertificate, clk)
+		if err != nil {
+			return nil, err
+		}
+		return fakeIAMTokenCreator{creator, func() *ydxcommon.IamToken { return server.NewIamToken(authorizedKey) }}, nil
+	}
+}
+
+type fakeIAMTokenCreator struct {
+	iamtokencreator.Creator
+	newToken func() *ydxcommon.IamToken
+}
+
+func (c fakeIAMTokenCreator) Create(context.Context) (*ydxcommon.IamToken, error) {
+	return c.newToken(), nil
 }
 
 func newYandexCertificateManagerSecretStore(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {

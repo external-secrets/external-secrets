@@ -27,7 +27,6 @@ import (
 
 // Real/gRPC implementation of LockboxClient.
 type grpcLockboxClient struct {
-	conn                 *grpc.ClientConn
 	lockboxPayloadClient api.PayloadServiceClient
 }
 
@@ -43,14 +42,7 @@ func NewGrpcLockboxClient(ctx context.Context, apiEndpoint, iamToken string, caC
 	if err != nil {
 		return nil, err
 	}
-	return &grpcLockboxClient{
-		conn:                 conn,
-		lockboxPayloadClient: api.NewPayloadServiceClient(conn),
-	}, nil
-}
-
-func (c *grpcLockboxClient) Close() error {
-	return c.conn.Close()
+	return &grpcLockboxClient{api.NewPayloadServiceClient(conn)}, nil
 }
 
 func (c *grpcLockboxClient) GetPayloadEntries(ctx context.Context, iamToken, secretID, versionID string) ([]*api.Payload_Entry, error) {

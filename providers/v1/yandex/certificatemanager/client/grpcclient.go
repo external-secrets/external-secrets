@@ -27,7 +27,6 @@ import (
 
 // Real/gRPC implementation of CertificateManagerClient.
 type grpcCertificateManagerClient struct {
-	conn                            *grpc.ClientConn
 	certificateContentServiceClient api.CertificateContentServiceClient
 }
 
@@ -43,14 +42,7 @@ func NewGrpcCertificateManagerClient(ctx context.Context, apiEndpoint, iamToken 
 	if err != nil {
 		return nil, err
 	}
-	return &grpcCertificateManagerClient{
-		conn:                            conn,
-		certificateContentServiceClient: api.NewCertificateContentServiceClient(conn),
-	}, nil
-}
-
-func (c *grpcCertificateManagerClient) Close() error {
-	return c.conn.Close()
+	return &grpcCertificateManagerClient{api.NewCertificateContentServiceClient(conn)}, nil
 }
 
 func (c *grpcCertificateManagerClient) GetCertificateContent(ctx context.Context, iamToken, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {

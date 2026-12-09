@@ -32,10 +32,6 @@ type lockboxSecretGetter struct {
 	lockboxClient client.LockboxClient
 }
 
-func (g *lockboxSecretGetter) Close() error {
-	return g.lockboxClient.Close()
-}
-
 func newLockboxSecretGetter(lockboxClient client.LockboxClient) (ydxcommon.SecretGetter, error) {
 	return &lockboxSecretGetter{
 		lockboxClient: lockboxClient,

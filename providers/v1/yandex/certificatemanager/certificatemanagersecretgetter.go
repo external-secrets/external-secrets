@@ -38,10 +38,6 @@ type certificateManagerSecretGetter struct {
 	certificateManagerClient client.CertificateManagerClient
 }
 
-func (g *certificateManagerSecretGetter) Close() error {
-	return g.certificateManagerClient.Close()
-}
-
 func newCertificateManagerSecretGetter(certificateManagerClient client.CertificateManagerClient) (ydxcommon.SecretGetter, error) {
 	return &certificateManagerSecretGetter{
 		certificateManagerClient: certificateManagerClient,

@@ -89,7 +89,7 @@ func NewProvider() esv1.Provider {
 		clock.NewRealClock(),
 		adaptInput,
 		newSecretGetter,
-		ydxcommon.NewIamToken,
+		ydxcommon.NewIAMTokenCreator,
 		time.Hour,
 	)
 }

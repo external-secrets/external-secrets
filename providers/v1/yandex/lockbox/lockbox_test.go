@@ -36,6 +36,7 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/lockbox/client"
 )
 
@@ -952,11 +953,28 @@ func newLockboxProvider(clock clock.Clock, fakeLockboxServer *client.FakeLockbox
 		func(context.Context, string, string, []byte) (ydxcommon.SecretGetter, error) {
 			return newLockboxSecretGetter(client.NewFakeLockboxClient(fakeLockboxServer))
 		},
-		func(_ context.Context, _ string, authorizedKey *iamkey.Key, _ []byte) (*ydxcommon.IamToken, error) {
-			return fakeLockboxServer.NewIamToken(authorizedKey), nil
-		},
+		fakeIAMTokenCreators(fakeLockboxServer),
 		0,
 	)
+}
+
+func fakeIAMTokenCreators(server *client.FakeLockboxServer) ydxcommon.NewIAMTokenCreatorFunc {
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, input *ydxcommon.SecretsClientInput, authorizedKey *iamkey.Key, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, input, authorizedKey, caCertificate, clk)
+		if err != nil {
+			return nil, err
+		}
+		return fakeIAMTokenCreator{creator, func() *ydxcommon.IamToken { return server.NewIamToken(authorizedKey) }}, nil
+	}
+}
+
+type fakeIAMTokenCreator struct {
+	iamtokencreator.Creator
+	newToken func() *ydxcommon.IamToken
+}
+
+func (c fakeIAMTokenCreator) Create(context.Context) (*ydxcommon.IamToken, error) {
+	return c.newToken(), nil
 }
 
 func newYandexLockboxSecretStore(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {

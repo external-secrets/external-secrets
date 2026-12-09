@@ -90,7 +90,6 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 	}))
 	t.Cleanup(exchange.Close)
 	t.Setenv("YANDEX_TOKEN_EXCHANGE_ENDPOINT", exchange.URL+"/stand/oauth/token")
-	t.Setenv("YANDEX_TOKEN_EXCHANGE_SERVER_NAME", "")
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = exchange.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })

@@ -37,8 +37,6 @@ type fakeLockboxClient struct {
 	fakeLockboxServer *FakeLockboxServer
 }
 
-func (c *fakeLockboxClient) Close() error { return nil }
-
 // NewFakeLockboxClient creates a new fake LockboxClient.
 func NewFakeLockboxClient(fakeLockboxServer *FakeLockboxServer) LockboxClient {
 	return &fakeLockboxClient{fakeLockboxServer}
