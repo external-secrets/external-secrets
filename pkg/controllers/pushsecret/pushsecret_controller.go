@@ -252,6 +252,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	default:
 	}
 
+	// do not push secrets for a PushSecret that is being deleted
+	if !ps.ObjectMeta.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
 	timeSinceLastRefresh := 0 * time.Second
 	if !ps.Status.RefreshTime.IsZero() {
 		timeSinceLastRefresh = time.Since(ps.Status.RefreshTime.Time)
@@ -271,9 +276,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		isSecretSelector := ps.Spec.Selector.Secret != nil && ps.Spec.Selector.Secret.Name != ""
 		if apierrors.IsNotFound(err) && isSecretSelector &&
-			ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete &&
-			len(ps.Status.SyncedPushSecrets) > 0 {
-			return ctrl.Result{}, r.handleSourceSecretDeleted(ctx, &ps, mgr)
+			ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
+			// Nothing watches the source Secret, so keep polling at the refresh
+			// interval to push it again once it is recreated.
+			if len(ps.Status.SyncedPushSecrets) > 0 {
+				if err := r.handleSourceSecretDeleted(ctx, &ps, mgr); err != nil {
+					return ctrl.Result{}, err
+				}
+				return ctrl.Result{RequeueAfter: refreshInt}, nil
+			}
+			if cond := GetPushSecretCondition(ps.Status.Conditions, esapi.PushSecretReady); cond != nil && cond.Reason == esapi.ReasonSourceDeleted {
+				return ctrl.Result{RequeueAfter: refreshInt}, nil
+			}
 		}
 		r.markAsFailed(errFailedGetSecret, err, &ps, nil)
 		return ctrl.Result{}, err
