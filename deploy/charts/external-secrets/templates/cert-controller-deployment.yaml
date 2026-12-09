@@ -90,7 +90,7 @@ spec:
           - --enable-http2=true
           {{- end }}
           {{- if (.Values.certController.tls.minVersion | default .Values.tls.minVersion) }}
-          - --tls-min-version={{ .Values.certController.tls.minVersion | default .Values.tls.minVersion }}
+          - --tls-min-version={{ include "external-secrets.tlsMinVersion" (.Values.certController.tls.minVersion | default .Values.tls.minVersion) }}
           {{- end }}
           {{- if (.Values.certController.tls.ciphers | default .Values.tls.ciphers) }}
           - --tls-ciphers={{ .Values.certController.tls.ciphers | default .Values.tls.ciphers }}

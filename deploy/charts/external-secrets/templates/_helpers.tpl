@@ -301,3 +301,13 @@ Decide whether to render the ServiceMonitor resource.
     {{- fail (printf "Invalid renderMode '%s'. Must be one of: skipIfMissing, failIfMissing, alwaysRender." $mode) -}}
   {{- end -}}
 {{- end -}}
+
+{{/*
+Return a TLS minimum version, refusing the ones removed in 3.0 before anything is applied.
+*/}}
+{{- define "external-secrets.tlsMinVersion" -}}
+  {{- if has . (list "1.0" "1.1") -}}
+    {{- fail (printf "TLS minimum version %q is no longer supported. Use \"1.2\" or \"1.3\", or leave tls.minVersion, webhook.tls.minVersion and certController.tls.minVersion empty." .) -}}
+  {{- end -}}
+  {{- . -}}
+{{- end -}}

@@ -57,13 +57,21 @@ var webhookCmd = &cobra.Command{
 	Run: func(_ *cobra.Command, _ []string) {
 		setupLogger()
 
+		// The webhook listener always serves TLS and cannot be run in insecure HTTP mode.
+		// Checked before waiting for certificates: an invalid flag also stops the certcontroller, which then never writes them.
+		webhookTLSOpts, err := buildTLSConfigFuncs(tlsCiphers, tlsMinVersion, tlsCurvePreferences, enableHTTP2)
+		if err != nil {
+			setupLog.Error(err, "unable to configure TLS for webhook server")
+			os.Exit(1)
+		}
+
 		c := crds.CertInfo{
 			CertDir:  certDir,
 			CertName: "tls.crt",
 			KeyName:  "tls.key",
 			CAName:   "ca.crt",
 		}
-		err := waitForCerts(c, time.Minute*2)
+		err = waitForCerts(c, time.Minute*2)
 		if err != nil {
 			setupLog.Error(err, "unable to validate certificates")
 			os.Exit(1)
@@ -91,13 +99,6 @@ var webhookCmd = &cobra.Command{
 				}
 			}
 		}(c, dnsName, certCheckInterval)
-
-		// The webhook listener always serves TLS and cannot be run in insecure HTTP mode.
-		webhookTLSOpts, err := buildTLSConfigFuncs(tlsCiphers, tlsMinVersion, tlsCurvePreferences, enableHTTP2)
-		if err != nil {
-			setupLog.Error(err, "unable to configure TLS for webhook server")
-			os.Exit(1)
-		}
 
 		metricsServerOpts := setupMetricServerOptions()
 

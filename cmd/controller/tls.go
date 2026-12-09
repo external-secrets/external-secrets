@@ -19,6 +19,7 @@ package controller
 import (
 	"crypto/tls"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,16 +86,23 @@ func parseCurveID(name string) (tls.CurveID, error) {
 	case "P-521", "P521":
 		return tls.CurveP521, nil
 	}
-	id, err := strconv.ParseUint(name, 10, 16)
-	for _, curve := range []tls.CurveID{
-		tls.CurveP256, tls.CurveP384, tls.CurveP521, tls.X25519,
-		tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024, tls.MLKEM1024,
-	} {
-		if name == curve.String() || (err == nil && id == uint64(curve)) {
-			return curve, nil
+
+	if number, err := strconv.ParseUint(name, 10, 16); err == nil {
+		if id := tls.CurveID(number); goKnowsCurve(id) {
+			return id, nil
 		}
 	}
-	return 0, fmt.Errorf("unknown TLS curve preference %q; use a Go curve name or a supported decimal CurveID", name)
+	for candidate := range math.MaxUint16 + 1 {
+		if id := tls.CurveID(candidate); id.String() == name && goKnowsCurve(id) {
+			return id, nil
+		}
+	}
+	return 0, fmt.Errorf("unknown TLS curve preference %q; use a curve name or decimal CurveID known to this Go toolchain", name)
+}
+
+func goKnowsCurve(id tls.CurveID) bool {
+	nameOfUnknownCurve := fmt.Sprintf("CurveID(%d)", uint16(id))
+	return id.String() != nameOfUnknownCurve
 }
 
 // buildTLSConfigFuncs validates flags once and returns TLS configuration callbacks.
@@ -110,14 +118,6 @@ func buildTLSConfigFuncs(ciphers, minVer string, curves []string, http2 bool) ([
 	curveIDs, err := parseCurvePreferences(curves)
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse tls curve preferences: %w", err)
-	}
-
-	// controller-runtime puts TLS on its listener, so net/http cannot validate these cipher suites.
-	if http2 && minVersion < tls.VersionTLS13 && len(cipherIDs) > 0 &&
-		!slices.Contains(cipherIDs, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256) &&
-		!slices.Contains(cipherIDs, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256) {
-		return nil, fmt.Errorf("http2: --tls-ciphers must include TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 " +
-			"or TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, or set --tls-min-version=1.3")
 	}
 
 	var opts []func(*tls.Config)

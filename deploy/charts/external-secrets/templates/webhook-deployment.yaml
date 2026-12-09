@@ -88,7 +88,7 @@ spec:
           - --enable-http2=true
           {{- end }}
           {{- if (.Values.webhook.tls.minVersion | default .Values.tls.minVersion) }}
-          - --tls-min-version={{ .Values.webhook.tls.minVersion | default .Values.tls.minVersion }}
+          - --tls-min-version={{ include "external-secrets.tlsMinVersion" (.Values.webhook.tls.minVersion | default .Values.tls.minVersion) }}
           {{- end }}
           {{- if (.Values.webhook.tls.ciphers | default .Values.tls.ciphers) }}
           - --tls-ciphers={{ .Values.webhook.tls.ciphers | default .Values.tls.ciphers }}

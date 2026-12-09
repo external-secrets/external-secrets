@@ -33,18 +33,19 @@ func setupMetricServerOptions() server.Options {
 		os.Exit(1)
 	}
 
+	// Validated even for plain HTTP metrics, so an invalid TLS flag stops every component and not only the webhook.
+	metricsTLSOpts, err := buildTLSConfigFuncs(tlsCiphers, tlsMinVersion, tlsCurvePreferences, enableHTTP2)
+	if err != nil {
+		setupLog.Error(err, "unable to configure TLS for metrics server")
+		os.Exit(1)
+	}
+
 	// Configure metrics server options
 	metricsServerOpts := server.Options{
 		BindAddress: metricsAddr,
 	}
 
 	if metricsSecure {
-		metricsTLSOpts, err := buildTLSConfigFuncs(tlsCiphers, tlsMinVersion, tlsCurvePreferences, enableHTTP2)
-		if err != nil {
-			setupLog.Error(err, "unable to configure TLS for metrics server")
-			os.Exit(1)
-		}
-
 		metricsServerOpts.SecureServing = true
 		metricsServerOpts.CertDir = metricsCertDir
 		metricsServerOpts.CertName = metricsCertName
