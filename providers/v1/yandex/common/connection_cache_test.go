@@ -19,6 +19,7 @@ package ydxcommon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -46,7 +47,7 @@ func (g *trackedGetter) Close() error {
 	return nil
 }
 
-func TestConnectionCacheCloseAfterEviction(t *testing.T) {
+func TestConnectionCacheRetainsConnectionsAcrossClients(t *testing.T) {
 	ctx := t.Context()
 	store := &esv1.SecretStore{}
 	input := SecretsClientInput{}
@@ -61,35 +62,38 @@ func TestConnectionCacheCloseAfterEviction(t *testing.T) {
 		func(context.Context, string, *iamkey.Key, []byte) (*IamToken, error) {
 			return &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}, nil
 		}, 0)
-	p.connections = newConnectionCache(1)
 	kube := fake.NewClientBuilder().WithObjects(&corev1.Secret{
 		Name:      "ca",
 		Namespace: "ns",
 		Data:      map[string][]byte{"ca.crt": {}},
 	}).Build()
-	first, err := p.NewClient(ctx, store, kube, "ns")
-	require.NoError(t, err)
-	second, err := p.NewClient(ctx, store, kube, "ns")
-	require.NoError(t, err)
-	require.Len(t, created, 1)
+	openAndClose := func(endpoint string) {
+		t.Helper()
+		input.APIEndpoint = endpoint
+		client, err := p.NewClient(ctx, store, kube, "ns")
+		require.NoError(t, err)
+		require.NoError(t, client.Close(ctx))
+		require.NoError(t, client.Close(ctx))
+	}
+	openAndClose("")
 
 	// An explicitly empty CA must fail even with a cached system-roots connection and IAM token.
 	input.CACertificate = &esmeta.SecretKeySelector{Name: "ca", Key: "ca.crt"}
-	_, err = p.NewClient(ctx, store, kube, "ns")
+	_, err := p.NewClient(ctx, store, kube, "ns")
 	require.ErrorContains(t, err, "unable to read trusted CA certificates")
 	input.CACertificate = nil
 
-	input.APIEndpoint = "new-api.example:443"
-	third, err := p.NewClient(ctx, store, kube, "ns")
-	require.NoError(t, err)
-	require.Len(t, created, 2)
-	require.NoError(t, first.Close(ctx))
-	require.NoError(t, first.Close(ctx))
-	require.Zero(t, created[0].closes.Load())
-	require.NoError(t, second.Close(ctx))
-	require.EqualValues(t, 1, created[0].closes.Load())
-	require.NoError(t, third.Close(ctx))
-	require.Zero(t, created[1].closes.Load())
+	const endpoints = 40
+	for range 2 {
+		for i := range endpoints {
+			openAndClose(fmt.Sprintf("api-%d.example:443", i))
+		}
+	}
+	openAndClose("")
+	require.Len(t, created, endpoints+1)
+	for _, getter := range created {
+		require.Zero(t, getter.closes.Load())
+	}
 }
 
 func TestLegacyTokenTrustScope(t *testing.T) {
@@ -153,36 +157,47 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 
 func TestConnectionCacheConcurrentDiscovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cache := newConnectionCache(1)
+		cache := newConnectionCache()
+		other := &trackedGetter{}
+		_, err := cache.getOrCreate("other", func() (SecretGetter, error) { return other, nil })
+		require.NoError(t, err)
+		expectHit := func() (SecretGetter, error) { return nil, errors.New("unexpected discovery") }
 		first, second := &trackedGetter{}, &trackedGetter{}
 		resume := make(chan struct{})
-		var slow *sharedGetter
+		var slow SecretGetter
 		var slowErr error
 		go func() {
-			slow, slowErr = cache.acquire("api", func() (SecretGetter, error) {
+			slow, slowErr = cache.getOrCreate("api", func() (SecretGetter, error) {
 				<-resume
 				return first, nil
 			})
 		}()
 		synctest.Wait()
-		winner, err := cache.acquire("api", func() (SecretGetter, error) { return second, nil })
+		hit, err := cache.getOrCreate("other", expectHit)
 		require.NoError(t, err)
+		require.Same(t, other, hit)
+		winner, err := cache.getOrCreate("api", func() (SecretGetter, error) { return second, nil })
+		require.NoError(t, err)
+		require.Same(t, second, winner)
 		close(resume)
 		synctest.Wait()
 		require.NoError(t, slowErr)
 		require.Same(t, winner, slow)
 		require.EqualValues(t, 1, first.closes.Load(), "discarded duplicate")
-		require.NoError(t, slow.release())
-		require.NoError(t, winner.release())
 
 		failure := errors.New("discovery failed")
-		_, err = cache.acquire("rotated", func() (SecretGetter, error) { return nil, failure })
+		_, err = cache.getOrCreate("rotated", func() (SecretGetter, error) { return nil, failure })
 		require.ErrorIs(t, err, failure)
-		require.Zero(t, second.closes.Load(), "failed creation should preserve cached connections")
-		next, err := cache.acquire("rotated", func() (SecretGetter, error) { return &trackedGetter{}, nil })
+		hit, err = cache.getOrCreate("api", expectHit)
 		require.NoError(t, err)
-		require.NoError(t, next.release())
-		require.EqualValues(t, 1, second.closes.Load(), "evicted connection")
+		require.Same(t, winner, hit)
+		rotated := &trackedGetter{}
+		next, err := cache.getOrCreate("rotated", func() (SecretGetter, error) { return rotated, nil })
+		require.NoError(t, err)
+		require.Same(t, rotated, next)
+		require.Zero(t, second.closes.Load())
+		require.Zero(t, other.closes.Load())
+		require.Zero(t, rotated.closes.Load())
 	})
 }
 
@@ -266,33 +281,26 @@ func TestIAMTokenCacheRetriesAfterOwnerCancellation(t *testing.T) {
 func TestNewClientTokenExpiresDuringDiscovery(t *testing.T) {
 	ctx := t.Context()
 	now := clock.NewFakeClock()
-	const slowEndpoint = "slow.example:443"
-	input := SecretsClientInput{APIEndpoint: slowEndpoint}
-	expiredGetter := &trackedGetter{}
+	getter := &trackedGetter{}
 	p := InitYandexCloudProvider(logr.Discard(), now,
-		func(esv1.GenericStore) (*SecretsClientInput, error) { return &input, nil },
-		func(_ context.Context, endpoint, _ string, _ []byte) (SecretGetter, error) {
-			if endpoint == slowEndpoint {
-				now.AddDuration(time.Hour)
-				return expiredGetter, nil
-			}
-			return &trackedGetter{}, nil
+		func(esv1.GenericStore) (*SecretsClientInput, error) { return &SecretsClientInput{}, nil },
+		func(context.Context, string, string, []byte) (SecretGetter, error) {
+			now.AddDuration(time.Hour)
+			return getter, nil
 		},
 		func(context.Context, string, *iamkey.Key, []byte) (*IamToken, error) {
 			return &IamToken{Token: "test", ExpiresAt: now.CurrentTime().Add(time.Hour)}, nil
 		}, 0)
-	p.connections = newConnectionCache(1)
 	store := &esv1.SecretStore{}
 	kube := fake.NewClientBuilder().Build()
 
 	client, err := p.NewClient(ctx, store, kube, "ns")
 	require.ErrorContains(t, err, "during endpoint discovery")
 	require.Nil(t, client)
-	require.Zero(t, expiredGetter.closes.Load(), "the cache still owns the connection")
+	require.Zero(t, getter.closes.Load())
 
-	input.APIEndpoint = "fast.example:443"
 	client, err = p.NewClient(ctx, store, kube, "ns")
 	require.NoError(t, err)
 	require.NoError(t, client.Close(ctx))
-	require.EqualValues(t, 1, expiredGetter.closes.Load(), "eviction must release the last reference")
+	require.Zero(t, getter.closes.Load())
 }

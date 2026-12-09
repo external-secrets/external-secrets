@@ -35,7 +35,6 @@ var _ esv1.SecretsClient = &yandexCloudSecretsClient{}
 // Implementation of v1beta1.SecretsClient.
 type yandexCloudSecretsClient struct {
 	secretGetter    SecretGetter
-	close           func() error
 	iamToken        string
 	resourceKeyType ResourceKeyType
 	folderID        string
@@ -71,5 +70,5 @@ func (c *yandexCloudSecretsClient) GetAllSecrets(_ context.Context, _ esv1.Exter
 }
 
 func (c *yandexCloudSecretsClient) Close(_ context.Context) error {
-	return c.close()
+	return nil
 }

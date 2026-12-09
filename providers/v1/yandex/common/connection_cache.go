@@ -20,9 +20,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"sync"
-	"sync/atomic"
-
-	"github.com/external-secrets/external-secrets/runtime/cache"
 )
 
 type connectionKey string
@@ -31,32 +28,18 @@ func newConnectionKey(endpoint string, ca []byte) connectionKey {
 	return connectionKey(fmt.Sprintf("%s/%x", endpoint, sha256.Sum256(ca)))
 }
 
-type sharedGetter struct {
-	SecretGetter
-	refs atomic.Int64 // one reference from the cache and one from each active SecretsClient
-}
-
-func (g *sharedGetter) release() error {
-	if g.refs.Add(-1) == 0 {
-		return g.SecretGetter.Close()
-	}
-	return nil
-}
-
 type connectionCache struct {
-	mu      sync.Mutex // acquire a reference before another goroutine can evict the entry
-	getters *cache.Cache[*sharedGetter]
+	mu      sync.Mutex
+	getters map[connectionKey]SecretGetter
 }
 
-func newConnectionCache(size int) *connectionCache {
-	return &connectionCache{getters: cache.Must(size, func(g *sharedGetter) { _ = g.release() })}
+func newConnectionCache() *connectionCache {
+	return &connectionCache{getters: make(map[connectionKey]SecretGetter)}
 }
 
-func (c *connectionCache) acquire(connection connectionKey, create func() (SecretGetter, error)) (*sharedGetter, error) {
-	key := cache.Key{Name: string(connection)}
+func (c *connectionCache) getOrCreate(connection connectionKey, create func() (SecretGetter, error)) (SecretGetter, error) {
 	c.mu.Lock()
-	if g, ok := c.getters.Get("", key); ok {
-		g.refs.Add(1)
+	if g, ok := c.getters[connection]; ok {
 		c.mu.Unlock()
 		return g, nil
 	}
@@ -68,15 +51,12 @@ func (c *connectionCache) acquire(connection connectionKey, create func() (Secre
 		return nil, err
 	}
 	c.mu.Lock()
-	if g, ok := c.getters.Get("", key); ok {
-		g.refs.Add(1)
+	if g, ok := c.getters[connection]; ok {
 		c.mu.Unlock()
 		_ = getter.Close()
 		return g, nil
 	}
-	g := &sharedGetter{SecretGetter: getter}
-	g.refs.Store(2)
-	c.getters.Add("", key, g)
+	c.getters[connection] = getter
 	c.mu.Unlock()
-	return g, nil
+	return getter, nil
 }

@@ -92,7 +92,7 @@ func InitYandexCloudProvider(
 		newIamTokenFunc:     newIamTokenFunc,
 		exchangeClient:      exchangeClient,
 		exchangeClientErr:   exchangeClientErr,
-		connections:         newConnectionCache(32),
+		connections:         newConnectionCache(),
 		iamTokenMap:         make(map[iamTokenKey]*IamToken),
 	}
 
@@ -194,20 +194,18 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 	if err != nil {
 		return nil, fmt.Errorf("failed to create IAM token: %w", err)
 	}
-	getter, err := p.connections.acquire(connection, func() (SecretGetter, error) {
+	getter, err := p.connections.getOrCreate(connection, func() (SecretGetter, error) {
 		return p.newSecretGetterFunc(ctx, input.APIEndpoint, iamToken.Token, caCertificateData)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
 	if !p.clock.CurrentTime().Before(iamToken.ExpiresAt) {
-		_ = getter.release()
 		return nil, fmt.Errorf("IAM token expired at %s during endpoint discovery", iamToken.ExpiresAt)
 	}
 
 	return &yandexCloudSecretsClient{
-		secretGetter:    getter.SecretGetter,
-		close:           sync.OnceValue(getter.release),
+		secretGetter:    getter,
 		iamToken:        iamToken.Token,
 		resourceKeyType: input.ResourceKeyType,
 		folderID:        input.FolderID,
