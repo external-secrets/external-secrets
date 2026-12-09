@@ -685,4 +685,19 @@ func TestFilterCertChainCrossSigned(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("additional leaf reusing intermediate key still fails as multiple leaves", func(t *testing.T) {
+		sharedKeyLeaf := generateTestCert(t, "reused-key.example.com", g5CA1SKI, g5CA1SKI, false, g5CA1.key, &g5CA1)
+
+		for _, bundle := range []string{
+			g5SelfNoAKI.pem + g5CA1.pem + sharedKeyLeaf.pem + leaf.pem,
+			g5SelfNoAKI.pem + sharedKeyLeaf.pem + g5CA1.pem + leaf.pem,
+			leaf.pem + sharedKeyLeaf.pem + g5CA1.pem + g5SelfNoAKI.pem,
+		} {
+			_, err := filterCertChain(certTypeLeaf, bundle)
+			if err == nil || err.Error() != errFoundDisjunctCert {
+				t.Errorf("filterCertChain() error = %v, want %q", err, errFoundDisjunctCert)
+			}
+		}
+	})
 }
