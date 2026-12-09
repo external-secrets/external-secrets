@@ -107,9 +107,14 @@ Every operation is unary: one request, then one response or one error.
   The one exception is referent authentication, kept exactly as v1 has it so
   that every v1 manifest migrates by moving its `spec.provider` block into its
   own CR: a configuration shared through a `ClusterSecretStore` or a
-  `ClusterGenerator`, whose references without a namespace resolve in each
-  caller's namespace. Without a caller there is nothing to resolve them in, so
-  the provider middleware checks everything else and answers `UNKNOWN`, and
+  `ClusterGenerator`, where some credential resolves in each caller's
+  namespace. What decides it is where a reference resolves, not whether it
+  names a namespace: a reference resolves in `credentialNamespace` when it has
+  no namespace, or whenever `allowExplicitCredentialNamespace` is false
+  (a `ClusterGenerator`, whose explicit namespaces are refused or ignored,
+  P9). During `Validate` that namespace is empty. Without a caller there is
+  nothing to resolve such a reference in, so the provider middleware checks
+  everything else and answers `UNKNOWN`, and
   the core reports `Ready=True` with reason `DeferredValidation`: no flood
   gate, and each caller's credentials are checked when that caller uses the
   store. A failure is an error code, never a result value: a missing or invalid
@@ -1152,7 +1157,11 @@ by design, is answered in layers:
    - an explicit namespace is refused through a `SecretStore`, refused or
      ignored through a generator (never read), and honoured through a
      `ClusterSecretStore`;
-   - an empty `credentialNamespace` makes `Validate` answer `UNKNOWN`;
+   - `Validate` answers `UNKNOWN` exactly when a credential reference would
+     resolve in the empty `credentialNamespace` (it has no namespace, or
+     `allowExplicitCredentialNamespace` is false); a `ClusterSecretStore`
+     configuration whose references all carry their namespace gets `VALID`
+     or an error;
    - an inconsistent `RequestContext` is refused;
    - nothing under `external-secrets.io` or `generators.external-secrets.io` is
      ever read.

@@ -66,14 +66,17 @@ validates the call: what it may send, and what it gets back.
 3. For a `ClusterSecretStore`, `conditions` admit the caller namespace.
 4. The configuration kind is in the runtime config's `status.serves`, and the
    operation is in the configuration's `Capabilities`. A call that cannot
-   succeed is dropped and never sent (`ProviderConfigNotServed`, `store does
-   not support <Operation>`).
+   succeed is never sent. That is not a provider middleware error: the core
+   reports it on the object that asked, as `ProviderConfigNotServed` or
+   `store does not support <Operation>`.
 5. The `RequestContext` is built by the core and matches the table in
    PROTOCOL.md "Request context": the credential namespace and the
    explicit-namespace flag are computed per call, annotations are filtered to
    `provider.external-secrets.io/`.
-6. The call carries exactly the call metadata of PROTOCOL.md P11, the runtime
-   config's deadline, and at most 16 MiB.
+6. The call carries exactly the entries in [PROTOCOL.md](./PROTOCOL.md) "Call
+   metadata" (P11: request id, deadline from the runtime config's
+   `spec.timeout`, and the bearer token only with the reserved
+   `serviceAccountToken` auth), and at most 16 MiB.
 
 **After a call:**
 
@@ -87,8 +90,9 @@ validates the call: what it may send, and what it gets back.
    to it stop (PROTOCOL.md "Contract enforcement").
 4. A `Validate` answer with an unset result is treated as `Internal`, never as
    valid.
-5. For `Generate`, state from a configuration without `Cleanup` is ignored; with
-   `Cleanup`, it is stored unchanged.
+5. For `Generate`, state returned for a configuration without the `Cleanup`
+   capability (a stateless generator) is ignored; with `Cleanup`, it is stored
+   unchanged.
 6. `Describe` is answered on the pinned or negotiated version, or the runtime
    config is `IncompatibleProtocol`.
 
@@ -117,10 +121,14 @@ or a namespaced generator, and every configuration behind a
 Referent authentication is the one exception, and it is kept exactly as v1
 has it, so that every v1 referent manifest migrates by moving its
 `spec.provider` block into its own CR: one configuration shared through a
-`ClusterSecretStore` (or a `ClusterGenerator`), whose credential references
-without a namespace resolve in each caller's namespace. Without a caller
-there is nothing to resolve them in, so the provider middleware checks
-everything else and answers `UNKNOWN`. The core reports `Ready=True` with
+`ClusterSecretStore` (or a `ClusterGenerator`), where some credential
+resolves in each caller's namespace. What counts is where a reference
+resolves, not whether it names a namespace: through a `ClusterSecretStore`,
+references without a namespace resolve in the caller's; through a
+`ClusterGenerator`, every reference does, because explicit namespaces are
+refused or ignored (PROTOCOL.md P9). Without a caller there is nothing to
+resolve them in, so the provider middleware checks everything else and
+answers `UNKNOWN`. The core reports `Ready=True` with
 reason `DeferredValidation` and applies no flood gate; each caller's
 credentials are checked when that caller uses the store, and failures surface
 on that caller's `ExternalSecret` or `PushSecret`.
@@ -175,6 +183,13 @@ type the marker sits on: a spec-level type when the rule reads only the spec,
 the root type when it needs to know the kind or reach `metadata`. Rules that
 exist today are not repeated.
 
+Two CEL details apply to every rule. `namespace` is a CEL reserved word, so a
+field named `namespace` is written `__namespace__`, as Kubernetes requires.
+And `has()` guards only its last field: reading a child of an absent optional
+field is an evaluation error, which rejects the object. Every rule therefore
+checks each optional parent before its children (for example `spec` on a
+`UUID`, which may omit it).
+
 ### ExternalSecret
 
 These are the webhook's `ExternalSecret` checks, one for one, in CEL, so the
@@ -215,9 +230,9 @@ rules from [API.md](./API.md); they are CEL-only from the start.
 | S4 | `SecretStoreSpec` | `!(has(self.provider) && has(self.runtimeRef))` | spec.runtimeRef must be empty when spec.provider is set |
 | S5 | `SecretStoreSpec` | `!has(self.providerConfig) \|\| has(self.runtimeRef)` | spec.runtimeRef is required when spec.providerConfig is set |
 | S6 | `ProviderConfig` | `MinProperties=1`, `MaxProperties=1` (schema marker) | exactly one member of providerConfig must be set |
-| S7 | `SecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.namespace)` | spec.providerConfig.gvkRef.namespace is not allowed on SecretStore |
+| S7 | `SecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.__namespace__)` | spec.providerConfig.gvkRef.namespace is not allowed on SecretStore |
 | S8 | `ClusterSecretStore` root | `!has(self.spec.runtimeRef) \|\| !has(self.spec.runtimeRef.kind) \|\| self.spec.runtimeRef.kind != 'RuntimeConfig'` | ClusterSecretStore may only reference a ClusterRuntimeConfig |
-| S9 | `ClusterSecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.namespace)` | spec.providerConfig.gvkRef.namespace is required on ClusterSecretStore |
+| S9 | `ClusterSecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.__namespace__)` | spec.providerConfig.gvkRef.namespace is required on ClusterSecretStore |
 
 S1 and S2 rely on CEL evaluation errors: `matches()` with an invalid pattern
 and `duration()` with an invalid string fail to evaluate, and the API server
@@ -244,11 +259,11 @@ first eight sit on the shared spec type, the rest on the root types.
 | R10 | `RuntimeConfigSpec` | `!has(self.refreshInterval) \|\| duration(self.refreshInterval) >= duration('0s')` | refreshInterval must not be negative |
 | R11 | `RuntimeConfigSpec` | `!has(self.timeout) \|\| duration(self.timeout) > duration('0s')` | timeout must be positive |
 | R12 | `RuntimeConfigSpec.protocolVersion` | `pattern: ^v[0-9]+((alpha\|beta)[0-9]+)?$` (schema marker) | a contract version such as v1alpha1 |
-| R13 | `RuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| !has(self.spec.auth.clientCertificate.secretRef.namespace)` | clientCertificate.secretRef.namespace is not allowed on RuntimeConfig |
-| R14 | `RuntimeConfig` root | `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| !has(self.spec.tls.caRef.namespace)` | caRef.namespace is not allowed on RuntimeConfig |
+| R13 | `RuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| !has(self.spec.auth.clientCertificate.secretRef.__namespace__)` | clientCertificate.secretRef.namespace is not allowed on RuntimeConfig |
+| R14 | `RuntimeConfig` root | `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| !has(self.spec.tls.caRef.__namespace__)` | caRef.namespace is not allowed on RuntimeConfig |
 | R15 | `RuntimeConfig` root | `!has(self.spec.endpoint.socket)` | endpoint.socket is only allowed on ClusterRuntimeConfig |
-| R16 | `ClusterRuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| has(self.spec.auth.clientCertificate.secretRef.namespace)` | clientCertificate.secretRef.namespace is required on ClusterRuntimeConfig |
-| R17 | `ClusterRuntimeConfig` root | `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.namespace)` | caRef.namespace is required on ClusterRuntimeConfig |
+| R16 | `ClusterRuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| has(self.spec.auth.clientCertificate.secretRef.__namespace__)` | clientCertificate.secretRef.namespace is required on ClusterRuntimeConfig |
+| R17 | `ClusterRuntimeConfig` root | `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.__namespace__)` | caRef.namespace is required on ClusterRuntimeConfig |
 
 ### Generators
 
@@ -261,21 +276,32 @@ generated by one marker per generator spec type, so every kind stays alike.
 | G2 | every generator spec type | `!has(self.providerConfig) \|\| (<no inline field is set>)`, listing the kind's inline fields | inline fields must be empty when providerConfig is set |
 | G3 | every generator spec type | `has(self.providerConfig) \|\| (<the kind's formerly required fields are set>)` | the formerly schema-required fields, now required by CEL |
 | G4 | `ProviderConfig` | `MinProperties=1`, `MaxProperties=1` (schema marker, shared with S6) | exactly one member of providerConfig must be set |
-| G5 | every namespaced generator root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef.namespace)` | providerConfig.gvkRef.namespace is not allowed on a generator |
+| G5 | every namespaced generator root | `!has(self.spec) \|\| !has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.__namespace__)` | providerConfig.gvkRef.namespace is not allowed on a generator |
 | G6 | `ClusterGeneratorSpec` | `has(self.generator) != has(self.providerConfig)` | exactly one of spec.generator or spec.providerConfig must be set |
 | G7 | `ClusterGeneratorSpec` | `has(self.runtimeRef) == has(self.providerConfig)` | runtimeRef and providerConfig must be set together |
-| G8 | `ClusterGenerator` root | `!has(self.spec.providerConfig) \|\| has(self.spec.providerConfig.gvkRef.namespace)` | spec.providerConfig.gvkRef.namespace is required on ClusterGenerator |
+| G8 | `ClusterGenerator` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.__namespace__)` | spec.providerConfig.gvkRef.namespace is required on ClusterGenerator |
 | G9 | `ClusterGenerator` root | `!has(self.spec.runtimeRef) \|\| !has(self.spec.runtimeRef.kind) \|\| self.spec.runtimeRef.kind != 'RuntimeConfig'` | ClusterGenerator may only reference a ClusterRuntimeConfig |
-| G10 | `ClusterGenerator` root, one rule per union member | `!has(self.spec.generator.<member>.runtimeRef) && !has(self.spec.generator.<member>.providerConfig)` | use spec.runtimeRef and spec.providerConfig on a ClusterGenerator |
+| G10 | `ClusterGenerator` root, one rule per union member | `!has(self.spec.generator) \|\| !has(self.spec.generator.<member>) \|\| (!has(self.spec.generator.<member>.runtimeRef) && !has(self.spec.generator.<member>.providerConfig))` | use spec.runtimeRef and spec.providerConfig on a ClusterGenerator |
 
 ### Rollout notes for the rules
 
-- **Existing objects.** A new rule does not reject objects already stored; it
-  applies when they are next written. CRD validation ratcheting (GA since
-  Kubernetes 1.33, below every version ESO supports) lets an update through
-  when the field that breaks a new rule did not change, so a user editing an
-  unrelated field is not blocked. Rules the webhook enforces already (E1–E11,
-  S1, S2) reject nothing new.
+- **Existing objects.** A new rule does not touch objects already stored; it
+  runs when they are next written. CRD validation ratcheting (GA since
+  Kubernetes 1.33, below every version ESO supports) skips a failing rule when
+  the value the rule sits on (its `self`) is unchanged by the update. That
+  value is the whole type in "Where", not only the fields the rule reads. A
+  rule on `ExternalSecretSpec` (E1, E11) or on a root type therefore runs again
+  on any change inside that spec or object: an `ExternalSecret` with duplicate
+  keys cannot have only its `spec.refreshInterval` changed. Rules on narrower
+  types (E2–E10) run again only when something under that type changes.
+  Status updates do not change the spec, so the controller keeps reconciling
+  such objects.
+- **Objects the webhook never saw.** E1–E11, S1 and S2 reject nothing the
+  webhook accepts. An object stored while the webhook was disabled, failing
+  open or down may break them, and its next write within the rule's scope is
+  refused with the rule's message, which names the field to fix. The fix goes
+  in the same write as the intended change. The release notes list the new
+  rules so users can check their manifests before upgrading.
 - **Cost.** The API server estimates the worst-case cost of each rule from the
   schema and refuses a CRD whose rules can exceed the budget. Rules that
   iterate a list (E11, S1, E6, E7) need `maxItems` on the list and `maxLength`
@@ -337,7 +363,9 @@ Forbidden, by not being granted:
 - `list` and `watch` on `secrets` cluster-wide (it uses `get` by name);
 - write access to `secrets`. A provider middleware whose backend *is*
   Kubernetes, like the `kubernetes` provider, writes to its target cluster with
-  the credentials in its configuration. That is backend access, not ESO access;
+  the credentials in its configuration. That is backend access, not ESO
+  access: those credentials are separate from ESO's own and can be isolated
+  from them;
 - the Managed TLS issuer and client Secrets, which live in the ESO namespace.
 
 The core's RBAC changes the other way round. It gains `runtimeconfigs`,
@@ -411,8 +439,9 @@ removed.
   impossible rather than merely discouraged.
 - **V7. Fail closed on references, fail open on provider validation.** A store
   whose runtime config is missing or not `Ready` is `Ready=False`. A
-  `ClusterSecretStore` whose configuration has credential references without a
-  namespace cannot have them checked without a caller, so it reports
+  `ClusterSecretStore` or `ClusterGenerator` whose configuration has
+  credential references that resolve in the caller's namespace cannot have
+  them checked without a caller, so it reports
   `DeferredValidation` and stays usable. That is today's behaviour for referent
   authentication, under a clearer name.
 - **V8. Deterministic defaults, in code the user can read.** Static defaults
