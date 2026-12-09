@@ -291,7 +291,7 @@ metadata:
   name: database-credentials
   namespace: external-secrets
   ownerReferences:
-  - apiVersion: external-secrets.io/v1beta1
+  - apiVersion: external-secrets.io/v1
     blockOwnerDeletion: true
     controller: true
     kind: ExternalSecret
