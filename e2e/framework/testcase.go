@@ -148,7 +148,6 @@ func TableFuncWithPushSecret(f *Framework, prov SecretStoreProvider, pushClient 
 
 		// create v1alpha1 push secret, if provided
 		if tc.PushSecret != nil {
-			// create v1beta1 external secret otherwise
 			err = tc.Framework.CRClient.Create(GinkgoT().Context(), tc.PushSecret)
 			Expect(err).ToNot(HaveOccurred())
 		}
