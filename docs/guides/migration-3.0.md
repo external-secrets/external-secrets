@@ -199,7 +199,7 @@ Run the command of [Which case applies to you](#which-case-applies-to-you) again
 
 ## TLS changes
 
-This section covers the serving TLS changes in ESO 3.0. The controller, webhook, and certcontroller now share TLS configuration and validation. Unset TLS settings use the defaults of the Go toolchain used to build ESO rather than an ESO-maintained security profile.
+This section covers the TLS changes in ESO 3.0. The controller, webhook, and certcontroller now share TLS configuration and validation. Unset TLS settings use the defaults of the Go toolchain used to build ESO rather than an ESO-maintained security profile.
 
 **Using Go's default minimum is not itself a new behavior.** The breaking changes are rejecting explicit TLS 1.0/1.1 minimums and validating custom HTTP/2 cipher lists before starting a TLS listener.
 
@@ -275,6 +275,14 @@ Go's insecure cipher suites remain unsupported. If a cipher name is rejected, ch
 Existing curve names, P-curve aliases, and supported decimal CurveIDs remain accepted. Blank entries are ignored. You do not need to rewrite these settings for the centralization. An unset `--tls-curve-preferences` uses Go's default key exchanges; Go determines preference order even when a list is supplied.
 
 For Go integrations, the exported `runtime/esutils.ParseCurvePreferences` helper has been removed. Command-line TLS parsing now lives inside the controller command. Integrations that imported that helper must configure their own `tls.Config.CurvePreferences`, using `crypto/tls` constants where possible.
+
+### Provider client TLS defaults
+
+Provider clients no longer explicitly set `MinVersion: tls.VersionTLS12` where it duplicates Go's or the SDK's default. With the current Go toolchain, the default minimum remains TLS 1.2, so this cleanup requires no provider configuration changes. Future builds can inherit stricter defaults rather than retaining a hardcoded TLS 1.2 minimum.
+
+Custom CA bundles, client certificates, certificate-verification options, proxies, and HTTP/2 settings are preserved. Empty TLS configuration objects are retained where removing them could change HTTP/2 negotiation. Explicit stricter requirements, such as Cloud.ru's TLS 1.3 minimum, are unchanged.
+
+The serving TLS flags described above do not configure outbound provider clients. OIDC token-exchange code and the shared HTTP transport helper are unchanged by this provider cleanup.
 
 ### Upgrade checklist
 
