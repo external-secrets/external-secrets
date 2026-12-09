@@ -373,13 +373,18 @@ set in stone: the permission groups, and the flags that select them, are
 decided during implementation.
 
 **One `Role` per permission group, each behind a chart flag.** The chart
-installs, in every namespace it serves, the `Role` of each group whose flag
-is on, and binds it to the provider middleware's ServiceAccount. Candidate
-groups:
+installs the `Role` of each group whose flag is on and binds it to the
+provider middleware's ServiceAccount. Configuration access and credential
+access are listed separately, because they live in different namespaces: a
+`ClusterSecretStore` or `ClusterGenerator` points at a configuration in
+`providerConfig.gvkRef.namespace` (often ESO's own namespace), while its
+credentials resolve in each tenant namespace. Candidate groups:
 
-- its own configuration kinds: `get`, `list` and `watch`;
+- its own configuration kinds: `get`, `list` and `watch`, in every namespace
+  that holds its configurations. This group covers only its own kinds, so
+  granting it in ESO's namespace does not open ESO's Secrets;
 - credential Secrets: `get` on `secrets`, for the credential references inside
-  its configuration;
+  its configuration, in every namespace it serves credentials in;
 - workload identity: `get` on `serviceaccounts` and `create` on
   `serviceaccounts/token`;
 - its own CRD's `/status`: `update` and `patch`, if it runs a controller;

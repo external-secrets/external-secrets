@@ -1216,7 +1216,7 @@ Rejected: a "compatibility mode" where a `v1` store keeps `spec.provider` and ad
 1. How do we handle provider authentication? Should it be configured on the outer layer or provider-specific CR?
    **Answer:** on the provider CR. Authentication is provider-specific (IRSA, Workload Identity, token, ...), so its schema belongs to the provider. The core contributes only the namespace resolution rules above and passes the resolved namespace in `RequestContext`.
 2. What happens when a provider middleware needs to expose custom status conditions?
-   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status ([VALIDATION.md](./VALIDATION.md) "Who writes what"). The store's `Ready` condition carries the provider middleware's `Validate` result message.
+   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status ([VALIDATION.md](./VALIDATION.md) "Who writes what"). The store's `Ready` condition carries the `Validate` error code and the request id; the provider middleware's own text stays in its logs ([PROTOCOL.md](./PROTOCOL.md) "Error and warning codes").
 3. How do we version provider-specific APIs independently from ESO Core?
    **Answer:** they are separate CRDs in separate groups, shipped by the provider chart, with types in the provider module. The core references them by `apiVersion/kind/name` strings only.
 4. Can we provide a middle-ground solution that combines benefits of both approaches?

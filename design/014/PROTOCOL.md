@@ -449,7 +449,7 @@ sequenceDiagram
         EC->>K: create or update Secret team-b/app-config
     else secret missing
         B-->>P: ResourceNotFoundException
-        P-->>EC: NotFound
+        P-->>EC: NotFound (SecretNotFound)
         EC->>EC: esv1.NoSecretErr: apply deletionPolicy
     end
 ```
