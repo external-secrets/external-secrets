@@ -32,7 +32,7 @@ const (
 // https://github.com/external-secrets/external-secrets/issues/644
 var _ esv1.SecretsClient = &yandexCloudSecretsClient{}
 
-// Implementation of v1beta1.SecretsClient.
+// Implementation of v1.SecretsClient.
 type yandexCloudSecretsClient struct {
 	secretGetter    SecretGetter
 	secretSetter    SecretSetter
