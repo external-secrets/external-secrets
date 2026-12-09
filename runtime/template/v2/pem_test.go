@@ -651,4 +651,38 @@ func TestFilterCertChainCrossSigned(t *testing.T) {
 			t.Errorf("filterCertChain() error = %v, want %q", err, errFoundDisjunctCert)
 		}
 	})
+
+	t.Run("leaf reusing intermediate key still links chain", func(t *testing.T) {
+		sharedKeyLeaf := generateTestCert(t, "reused-key.example.com", g5CA1SKI, g5CA1SKI, false, g5CA1.key, &g5CA1)
+		wantChain := sharedKeyLeaf.pem + g5CA1.pem + g5SelfNoAKI.pem
+
+		for _, bundle := range []string{
+			g5SelfNoAKI.pem + g5CA1.pem + sharedKeyLeaf.pem,
+			sharedKeyLeaf.pem + g5CA1.pem + g5SelfNoAKI.pem,
+		} {
+			gotChain, err := fetchCertChains([]byte(bundle))
+			if err != nil {
+				t.Fatalf("fetchCertChains() unexpected error = %v", err)
+			}
+			if string(gotChain) != wantChain {
+				t.Errorf("fetchCertChains() mismatch")
+			}
+
+			gotIntermediate, err := filterCertChain(certTypeIntermediate, bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(intermediate) unexpected error = %v", err)
+			}
+			if gotIntermediate != g5CA1.pem {
+				t.Errorf("filterCertChain(intermediate) mismatch")
+			}
+
+			gotRoot, err := filterCertChain(certTypeRoot, bundle)
+			if err != nil {
+				t.Fatalf("filterCertChain(root) unexpected error = %v", err)
+			}
+			if gotRoot != g5SelfNoAKI.pem {
+				t.Errorf("filterCertChain(root) mismatch")
+			}
+		}
+	})
 }
