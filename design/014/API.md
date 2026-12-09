@@ -279,7 +279,7 @@ status:
   #   ProviderAuthenticationFailed  the provider middleware rejected the core's identity (Unauthenticated):
   #                             client certificate or ServiceAccount token not accepted
   #   ProviderValidationFailed  Validate RPC returned FAILED_PRECONDITION / PERMISSION_DENIED;
-  #                             message carries the provider middleware's text
+  #                             message carries the error code and request id
   #   DeferredValidation        Ready=True. A ClusterSecretStore whose provider CR has
   #                             credential references without a namespace (referent): what they
   #                             resolve to depends on the caller, so the provider middleware
@@ -791,7 +791,7 @@ Two namespaces are involved and they are different things: where the provider CR
 
 This is v1's referent-authentication rule moved one object down: one `ClusterSecretStore` and one provider CR in an admin namespace serve every tenant namespace, each with its own `Secret` or `ServiceAccount`. A CR whose references all carry explicit namespaces is the non-referent case (one identity for every caller). `conditions` on the `ClusterSecretStore` continue to gate which caller namespaces may use it. The SDK applies `credential_namespace` for the provider middleware; a provider middleware that derives a namespace from anything else fails conformance.
 
-**Who rejects what.** The core cannot see inside the provider CR, so the explicit-namespace rule is enforced by the **provider middleware**: a reference that carries a namespace other than the CR's own, used through a `SecretStore` (`allow_explicit_credential_namespace: false`), is refused by the provider middleware with `FAILED_PRECONDITION` and the error code `ExplicitNamespaceNotAllowed`; a namespace equal to the CR's own is accepted, as v1 accepts it today, so an inline spec converts unchanged. Because a `SecretStore` is validated with its own namespace as `credential_namespace`, this surfaces at store validation as `Ready=False / ProviderValidationFailed` carrying the provider middleware's message, before any `ExternalSecret` is touched. The core's part is limited to what it can see: the store-level rules in the table and the CEL rules above. What happens when a provider middleware does not honour its part is covered in [PROTOCOL.md](./PROTOCOL.md) "Contract enforcement".
+**Who rejects what.** The core cannot see inside the provider CR, so the explicit-namespace rule is enforced by the **provider middleware**: a reference that carries a namespace other than the CR's own, used through a `SecretStore` (`allow_explicit_credential_namespace: false`), is refused by the provider middleware with `FAILED_PRECONDITION` and the error code `ExplicitNamespaceNotAllowed`; a namespace equal to the CR's own is accepted, as v1 accepts it today, so an inline spec converts unchanged. Because a `SecretStore` is validated with its own namespace as `credential_namespace`, this surfaces at store validation as `Ready=False / ProviderValidationFailed` with the error code `ExplicitNamespaceNotAllowed`, before any `ExternalSecret` is touched. The core's part is limited to what it can see: the store-level rules in the table and the CEL rules above. What happens when a provider middleware does not honour its part is covered in [PROTOCOL.md](./PROTOCOL.md) "Contract enforcement".
 
 ### Status on the store
 
@@ -940,7 +940,7 @@ alike:
 | Where | Rule | Message |
 | --- | --- | --- |
 | every generator spec type | `has(self.runtimeRef) == has(self.providerConfig)` | `runtimeRef` and `providerConfig` must be set together |
-| every generator spec type | `!has(self.providerConfig) \|\| (<no inline field is set>)`, with the kind's inline fields listed | inline fields must be empty when `providerConfig` is set |
+| every generator spec type | `!has(self.providerConfig) \|\| (<no inline field is set>)`, with the kind's inline fields listed; a field with a schema default counts as unset while it equals that default ([VALIDATION.md](./VALIDATION.md) G2) | inline fields must be empty when `providerConfig` is set |
 | every generator spec type | `has(self.providerConfig) \|\| (<the kind's formerly required fields are set>)` | the old schema-required fields, now required by CEL |
 | `providerConfig` | `MinProperties=1`, `MaxProperties=1` (schema, not CEL) | exactly one member of `providerConfig` must be set |
 | every namespaced generator root | `!has(self.spec) \|\| !has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.__namespace__)` | `providerConfig.gvkRef.namespace` is not allowed on a generator |

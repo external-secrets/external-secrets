@@ -93,11 +93,23 @@ Every operation is unary: one request, then one response or one error.
 
 ### Configuration
 
-- **`Validate`** checks one configuration end to end:
+- **`Validate`** checks one configuration end to end. A good provider
+  middleware checks that:
   - the configuration exists and is well formed;
   - its credentials resolve;
-  - the backend accepts them, as far as that can be checked without reading
-    a secret or generating anything.
+  - the backend is reachable and up;
+  - the backend accepts the credentials for this configuration, as far as
+    that can be checked without reading a secret or generating anything.
+
+  This is a definition of good, not a guarantee. Not every backend can check
+  all of it cheaply, and not every provider middleware will. The core never
+  depends on it: `VALID` makes a store `Ready`, and every later call still
+  handles its own error codes. `Validate` runs on every store reconcile and
+  on `refreshInterval`, so it must stay cheap.
+
+  `Validate` is not `Check`. `Check` asks whether the provider middleware can
+  serve calls at all; `Validate` asks whether this one configuration can
+  reach its backend and is accepted there.
 
   The core expects `Validate` to check one configuration *completely*, and it
   can whenever the configuration's credentials do not depend on who calls:
@@ -122,14 +134,21 @@ Every operation is unary: one request, then one response or one error.
   `FailedPrecondition`; a credential or permission the backend or the
   Kubernetes API refuses is `PermissionDenied` (see "Errors"). Both leave the
   store or generator `Ready=False` with reason `ProviderValidationFailed` and
-  the provider middleware's message. `Validate` may also return warnings, which the core
-  turns into events on the object. This is also an extension point for any
+  the error code (see "Error and warning codes"). `Validate` may also return
+  warning codes, which the core turns into events on the object. This is also an extension point for any
   other validation conditions - e.g. authN/authZ denied between ESO and the
   Provider, etc.
 - **`Capabilities`** lists the operations one configuration supports. It is
   the only source of capabilities: a provider middleware may serve a read-only kind next
   to a read-write one, and a generate-only kind next to both, and credentials
-  can narrow what one configuration may do.
+  can narrow what one configuration may do. A good provider middleware
+  answers with what this configuration's credentials are allowed to do:
+  `Validate` answering `VALID` and `Capabilities` answering `GetSecret`,
+  `GetSecretMap` means the store works but its credentials may not, for
+  example, `PushSecret`. This is best effort too: many backends cannot test a
+  write permission without writing, so a provider middleware may advertise an
+  operation the backend later refuses. The core handles that refusal
+  (`PermissionDenied`) on the call itself.
 
 ### Reads and writes
 
@@ -711,7 +730,7 @@ type ValidateRequest struct {
 
 type ValidateResponse struct {
 	Result   ValidationResult // VALID or UNKNOWN
-	Warnings []string         // turned into events on the store or generator
+	Warnings []WarningCode    // turned into events on the store or generator
 	Resolved *Resolved
 }
 
@@ -894,13 +913,14 @@ type CleanupResponse struct {
 
 ```go
 // ProviderError is an optional detail attached to an error (P3). No core
-// behaviour depends on it; it adds context to messages and logs.
+// behaviour depends on it; the core shows its code in status and events.
 type ProviderError struct {
-	Code    string            // provider-defined, e.g. "AccessDeniedException",
-	                          // "ExplicitNamespaceNotAllowed", "Unauthorized"
-	Message string
-	Details map[string]string
+	Code ErrorCode // one of "Error and warning codes", e.g.
+	               // "ExplicitNamespaceNotAllowed", "Unauthorized"
 }
+
+type ErrorCode string   // closed set: "Error and warning codes"
+type WarningCode string // closed set: "Error and warning codes"
 ```
 
 ### Example: one call, fully populated
@@ -978,17 +998,25 @@ Messages are limited to 16 MiB in each direction, in every binding (P6).
 
 ## Errors
 
-A failed call returns a code, a message, and optionally a `ProviderError`
-detail. The core decides what to do from the code alone. These are the codes
-gRPC and Connect share; each binding encodes them natively. Any other code is
-treated as `Unknown`.
+A failed call returns a code and optionally a `ProviderError` detail carrying
+an error code from "Error and warning codes". The core decides what to do from
+the code alone. These are the codes gRPC and Connect share; each binding
+encodes them natively. Any other code is treated as `Unknown`.
+
+The core never copies provider text into status, conditions or events. A
+binding's status message is for the provider middleware's own logs; the core
+does not read it. What users see is the error code and the call's request id,
+for example `PermissionDenied (request 7f3c…)`, and the provider middleware
+logs its full message under the same request id. Free text from a backend can
+name credentials, accounts, paths or internal hosts, and status and events are
+readable by anyone who can read the object.
 
 | Code | The provider middleware returns it when | Outcome on `Validate` / `Capabilities` | Outcome on a read, write or generator call |
 | --- | --- | --- | --- |
 | `NotFound` | the remote secret does not exist, and for nothing else. A missing configuration is `FailedPrecondition` | store `Ready=False`, `ProviderValidationFailed` | `esv1.NoSecretErr`, so `deletionPolicy` applies |
 | `InvalidArgument` | the request is malformed (empty key, unknown decoding strategy) or its `RequestContext` is inconsistent | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`, no immediate retry |
 | `FailedPrecondition` | the configuration is missing or invalid, a referenced Secret or ServiceAccount is missing, or an explicit credential namespace is not allowed (`ExplicitNamespaceNotAllowed`) | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored` |
-| `PermissionDenied` | the backend refused the credentials; the provider middleware's own identity was refused while it resolved the configuration or its credentials (for example `Forbidden` from the Kubernetes API on a Secret, a ServiceAccount token or its configuration kind); or the provider middleware's own authorization refused the request (P8; detail `Unauthorized` by convention) | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`, with the provider middleware's message |
+| `PermissionDenied` | the backend refused the credentials; the provider middleware's own identity was refused while it resolved the configuration or its credentials (for example `Forbidden` from the Kubernetes API on a Secret, a ServiceAccount token or its configuration kind); or the provider middleware's own authorization refused the request (P8; detail `Unauthorized` by convention) | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored` |
 | `Unauthenticated` | the provider middleware did not accept the core's identity (client certificate or bearer token invalid or absent) | store `Ready=False`, `ProviderAuthenticationFailed`. On `Check` or `Describe`: runtime config `Ready=False`, `AuthenticationFailed` | ES `SecretSyncedError` / PS `Errored`, requeue |
 | `Unimplemented` | the operation is not supported for this configuration | store `Ready=False`, `ProviderValidationFailed` | ES `SecretSyncedError` / PS `Errored`. Should not happen, because the core checks capabilities first |
 | `AlreadyExists` | `PushSecret` found remote state it will not overwrite | – | PS `Errored`, no immediate retry |
@@ -1006,6 +1034,48 @@ For generator calls:
   state, and the next reconcile retries with the same `operationId`.
 - A failed `Cleanup` leaves the `GeneratorState` in place, and the controller
   retries it as in v1.
+
+### Error and warning codes
+
+ESO defines these codes; a provider middleware picks from them and never
+invents its own. Each error code belongs with one contract code. A detail
+whose error code is not in the list, or does not match the contract code it
+came with, is shown as `ErrorUnknown`; so is an error without a detail.
+Errors the core produces itself (connection failure, timeout) carry no
+detail, and the condition reason says what happened (`ProviderUnreachable`).
+
+| Error code | With contract code | Meaning |
+| --- | --- | --- |
+| `ConfigNotFound` | `FailedPrecondition` | the provider configuration does not exist |
+| `ConfigInvalid` | `FailedPrecondition` | the configuration fails the provider middleware's own checks |
+| `CredentialsNotFound` | `FailedPrecondition` | a referenced Secret, Secret key or ServiceAccount is missing |
+| `ExplicitNamespaceNotAllowed` | `FailedPrecondition` | a credential reference names a namespace the call does not allow (P9) |
+| `PropertyNotFound` | `FailedPrecondition` | the remote secret exists, but not the requested property |
+| `SecretTooLarge` | `FailedPrecondition` | the remote secret exceeds the message limit (P6) |
+| `InvalidRequest` | `InvalidArgument` | the request is malformed (empty key, unknown decoding strategy) |
+| `InvalidContext` | `InvalidArgument` | the `RequestContext` does not match "Request context" |
+| `CredentialsInvalid` | `PermissionDenied` | the backend did not accept the credentials |
+| `BackendAccessDenied` | `PermissionDenied` | the backend accepted the credentials but refused the operation |
+| `KubernetesAccessDenied` | `PermissionDenied` | the Kubernetes API refused the provider middleware's own identity |
+| `Unauthorized` | `PermissionDenied` | the provider middleware's own authorization refused the request (P8) |
+| `SecretNotFound` | `NotFound` | the remote secret does not exist |
+| `RemoteStateConflict` | `AlreadyExists` | `PushSecret` found remote state it will not overwrite |
+| `OperationNotSupported` | `Unimplemented` | the operation is not supported for this configuration |
+| `RateLimited` | `ResourceExhausted` | the backend rate-limited the call |
+| `BackendUnreachable` | `Unavailable` | the backend could not be reached or is down |
+| `BackendTimeout` | `DeadlineExceeded` | the backend did not answer in time |
+| `ErrorUnknown` | any | anything else |
+
+| Warning code | Meaning |
+| --- | --- |
+| `CredentialsExpiringSoon` | the credentials will expire soon and nothing in the configuration renews them |
+| `DeprecatedField` | the configuration uses a field the provider middleware deprecates |
+| `ReducedCapabilities` | the credentials allow fewer operations than the kind supports, so `Capabilities` is narrower |
+| `ValidationIncomplete` | `Validate` could not check everything (for example, the backend has no cheap way to test the credentials) |
+| `WarningUnknown` | anything else |
+
+A warning code outside the list is shown as `WarningUnknown`. Adding a code is
+a contract change ("Extending the contract").
 
 All outcomes use reasons that already exist (store reasons in API.md, and
 today's `ExternalSecret` and `PushSecret` reasons). `ExternalSecret` and
@@ -1479,11 +1549,18 @@ advertises only `Generate`; it answers `Unimplemented` for the rest.
 
 ### P3. Errors are a closed set of codes with an optional detail
 
-A failed operation returns a **code** from the closed set in "Errors", a
-human-readable **message**, and optionally a `ProviderError` **detail**. The
-core's behaviour depends on the code alone. No behaviour depends on the detail,
-so a provider middleware that cannot easily produce it (a hand-written HTTP provider)
-loses only detail. Errors are never encoded in a success response.
+A failed operation returns a **code** from the closed set in "Errors" and
+optionally a `ProviderError` **detail** with an error code from ESO's closed
+list. The core's behaviour depends on the code alone. No behaviour depends on
+the detail, so a provider middleware that cannot easily produce it (a
+hand-written HTTP provider) loses only detail: users see `ErrorUnknown`.
+Errors are never encoded in a success response.
+
+Users see codes, never provider text. Backend messages can carry credential
+names, account ids, paths and internal hosts, and status and events are read
+far more widely than logs. The cost is that the backend's own message, often
+the quickest way to fix a permission, is in the provider middleware's log
+under the request id instead of on the object.
 
 ### P4. Capabilities are strings
 
