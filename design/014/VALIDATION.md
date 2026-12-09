@@ -198,11 +198,22 @@ field is an evaluation error, which rejects the object. Every rule therefore
 checks each optional parent before its children (for example `spec` on a
 `UUID`, which may omit it).
 
+### When each rule lands
+
+| Set | Rules | Lands | Why |
+| --- | --- | --- | --- |
+| Before v2 | E1–E11, S1, S2 | in the webhook-to-CEL cleanup, before v2 work starts | They copy the webhook's checks onto fields that exist today. v2 does not depend on them; removing the webhook does. |
+| With v2 | S3–S9, R1–R17, G1–G10 | in the v2 PRs that add the fields they check | They validate fields v2 adds: `providerConfig`, `runtimeRef`, the runtime configs, and out-of-process generators. S3 also replaces the schema's `required` on `spec.provider`. |
+
+The two sets touch the same Go types but never the same fields, so they do
+not contradict each other; landing the first set early only avoids merge
+conflicts on those types.
+
 ### ExternalSecret
 
 These are the webhook's `ExternalSecret` checks, one for one, in CEL, so the
 webhook can be removed without losing them. Until it is, both give the same
-verdict.
+verdict. They land before v2 ("When each rule lands").
 
 | # | Where | Rule | Message |
 | --- | --- | --- | --- |
@@ -227,7 +238,7 @@ validation, so the rules read them without `has()` guards. E11 is quadratic in
 ### Stores
 
 S1 and S2 mirror the webhook's generic store checks, for the same reason as
-the `ExternalSecret` rules. The rest are the `providerConfig` / `runtimeRef`
+the `ExternalSecret` rules, and land with them, before v2. The rest are the `providerConfig` / `runtimeRef`
 rules from [API.md](./API.md); they are CEL-only from the start.
 
 | # | Where | Rule | Message |
@@ -357,21 +368,58 @@ responses, and the core decides what lands in ESO status.
 
 ## Provider access to the Kubernetes API
 
-Allowed, and granted by the provider middleware's chart:
+The provider middleware's chart grants its access. The model below is not
+set in stone: the permission groups, and the flags that select them, are
+decided during implementation.
 
-- `get`, `list` and `watch` on its own configuration kinds, in the namespaces
-  it serves.
-- `get` on `secrets` and `serviceaccounts`, and `create` on
-  `serviceaccounts/token`, in the namespaces it serves, for the credential
-  references inside its configuration. The default is a `Role` in each served
-  namespace, listed in the chart values. Serving referent `ClusterSecretStore`s
-  or `ClusterGenerator`s, where credentials resolve in the caller's namespace,
-  needs a `ClusterRole`, which the chart exposes as an explicit opt-in
-  (README Q2).
-- `create` on `tokenreviews`, if it authenticates the core with ServiceAccount
-  tokens (reserved).
-- Optionally `update` and `patch` on its own CRD's `/status` subresource, if it
-  runs a controller.
+**One `Role` per permission group, each behind a chart flag.** The chart
+installs, in every namespace it serves, the `Role` of each group whose flag
+is on, and binds it to the provider middleware's ServiceAccount. Candidate
+groups:
+
+- its own configuration kinds: `get`, `list` and `watch`;
+- credential Secrets: `get` on `secrets`, for the credential references inside
+  its configuration;
+- workload identity: `get` on `serviceaccounts` and `create` on
+  `serviceaccounts/token`;
+- its own CRD's `/status`: `update` and `patch`, if it runs a controller;
+- core authentication with ServiceAccount tokens (reserved): `create` on
+  `tokenreviews`. That resource is cluster-scoped, so this group is the one
+  `ClusterRole` the chart always needs when the flag is on.
+
+The groups are separate `Role`s rather than one `ClusterRole` assembled by
+aggregation. Aggregation (`aggregationRule`) exists only on `ClusterRole`s,
+and an aggregated role is built from whatever `ClusterRole`s carry its label,
+so what the provider middleware ends up holding is not visible in its chart.
+Separate `Role`s keep every grant explicit and per namespace, and the deployer
+turns on only the groups each provider middleware needs.
+
+**Named credentials, opt-in.** By default the credential groups cover every
+Secret and ServiceAccount in a served namespace. The chart can restrict them
+to named credentials with `resourceNames`, which works for `get` on `secrets`
+and for `create` on `serviceaccounts/<name>/token`. Restricting is opt-in,
+because every new credential then needs a change to the chart values.
+
+**Cross-namespace, opt-in.** Serving referent `ClusterSecretStore`s or
+`ClusterGenerator`s, where credentials resolve in the caller's namespace,
+needs the credential groups as a `ClusterRole`. The chart exposes that as an
+explicit opt-in (README Q2). It carries its own risk: RBAC has no deny rule,
+so a cluster-wide grant reaches every namespace, and it cannot be narrowed
+with `resourceNames` without listing every tenant's credentials.
+
+**Risk: serving ESO's own namespace.** The model assumes the provider
+middleware does not serve the namespace ESO runs in. Where it does, for
+example when ESO is installed as one controller per namespace, the default
+credential `Role` there covers every Secret in that namespace, ESO's own
+included. The mitigation is to restrict that namespace's groups to the named
+credentials. The cross-namespace `ClusterRole` always reaches ESO's namespace.
+
+**Chart warning.** When the cross-namespace `ClusterRole` is enabled, or the
+credential groups are left unrestricted (the default), the chart's install
+notes print a generic warning, and nothing more specific:
+
+> Please make sure you are securing provider boundaries with admission
+> policies, network policies and RBAC according to your risk appetite.
 
 Forbidden, by not being granted:
 
@@ -383,6 +431,9 @@ Forbidden, by not being granted:
   access: those credentials are separate from ESO's own and can be isolated
   from them;
 - the Managed TLS issuer and client Secrets, which live in the ESO namespace.
+  This holds while the provider middleware does not serve that namespace with
+  unrestricted credential groups and has no cross-namespace `ClusterRole`
+  (the two risks above).
 
 The core's RBAC changes the other way round. It gains `runtimeconfigs`,
 `clusterruntimeconfigs` and their `/status`, and `update` on the `/status` of

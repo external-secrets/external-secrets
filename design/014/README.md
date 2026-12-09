@@ -331,8 +331,10 @@ What must change before any of it merges:
 - **RBAC on install**, shipped by its chart; the rules below are an example and
   each provider middleware declares the set its backend needs: a `Role` on its own CRD kinds;
   `secrets get` and `serviceaccounts/token create` in the namespaces it serves,
-  with the cross-namespace `ClusterRole` as an explicit opt-in for referent
-  `ClusterSecretStore`s; the empty server-certificate Secret plus the `Role`
+  as one `Role` per permission group behind a chart flag, with the
+  cross-namespace `ClusterRole` as an explicit opt-in for referent
+  `ClusterSecretStore`s ([VALIDATION.md](./VALIDATION.md) "Provider access to
+  the Kubernetes API"); the empty server-certificate Secret plus the `Role`
   that lets cert-controller fill it (`Managed`); the `(Cluster)RuntimeConfig`;
   optionally a `NetworkPolicy`. Never a rule on `external-secrets.io` or
   `generators.external-secrets.io`, never `list`/`watch` on Secrets
@@ -439,8 +441,9 @@ What must change before any of it merges:
   core. Proposed: not in milestone 1; revisit once `status.serves` is populated.
 - **Q2.** Cluster-wide credential reads by providers. For `ClusterSecretStore`
   referent authentication the provider middleware must read Secrets in the caller's
-  namespace. Proposed: the provider chart ships a namespaced `Role` by default
-  and an opt-in `ClusterRole`; document the trade-off.
+  namespace. Proposed: the provider chart ships namespaced `Role`s by default
+  and an opt-in `ClusterRole` with a generic install warning; the trade-off is
+  in [VALIDATION.md](./VALIDATION.md) "Provider access to the Kubernetes API".
 - **Q3.** Where the SDK and proto eventually live. In-tree modules first (same
   review gates, same release), a separate `external-secrets/provider-sdk`
   repository once the contract reaches `v1`.
