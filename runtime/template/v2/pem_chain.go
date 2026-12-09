@@ -50,6 +50,10 @@ type node struct {
 	isParent bool
 }
 
+func isSelfIssuedRoot(cert *x509.Certificate) bool {
+	return isRootCertificate(cert) && bytes.Equal(cert.RawSubject, cert.RawIssuer)
+}
+
 // fetchX509CertChains parses PEM-encoded certificates and returns them ordered
 // as leaf -> intermediate(s) -> root when a single chain can be inferred from
 // AuthorityKeyId/SubjectKeyId relationships.
@@ -73,7 +77,7 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 	for i := range nodes {
 		// self-signed roots terminate a chain and must not link to another node
 		// (for example, a cross-signed variant sharing the same SubjectKeyId)
-		if isRootCertificate(nodes[i].cert) {
+		if isSelfIssuedRoot(nodes[i].cert) {
 			continue
 		}
 		for j := range nodes {
@@ -89,7 +93,7 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 				// same SubjectKeyId, deterministically prefer the non-root (cross-signed)
 				// certificate so the full cross-signed chain is preserved regardless of
 				// input order while marking both variants as referenced issuers.
-				if nodes[i].parent == nil || (isRootCertificate(nodes[i].parent.cert) && !isRootCertificate(nodes[j].cert)) {
+				if nodes[i].parent == nil || (isSelfIssuedRoot(nodes[i].parent.cert) && !isSelfIssuedRoot(nodes[j].cert)) {
 					nodes[i].parent = nodes[j]
 				}
 			}
