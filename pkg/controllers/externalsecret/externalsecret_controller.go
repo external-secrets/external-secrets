@@ -25,6 +25,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -66,8 +67,6 @@ import (
 )
 
 const (
-	fieldOwnerTemplate    = "externalsecrets.external-secrets.io/%v"
-	fieldOwnerTemplateSha = "externalsecrets.external-secrets.io/sha3/%x"
 
 	// ExternalSecretFinalizer is the finalizer for ExternalSecret resources.
 	ExternalSecretFinalizer = "externalsecrets.external-secrets.io/externalsecret-cleanup"
@@ -131,6 +130,9 @@ const (
 
 	// cacheSyncRetryDelay is used when partial and full secret caches are temporarily out of sync.
 	cacheSyncRetryDelay = 200 * time.Millisecond
+
+	// fallbackUnmanagedRetryInterval is used if the reconciler has no requeue interval configured.
+	fallbackUnmanagedRetryInterval = time.Hour
 )
 
 // these errors are explicitly defined so we can detect them with `errors.Is()`.
@@ -139,6 +141,7 @@ var (
 	ErrSecretIsOwned       = fmt.Errorf("secret is owned by another ExternalSecret")
 	ErrSecretSetCtrlRef    = fmt.Errorf("could not set controller reference on secret")
 	ErrSecretRemoveCtrlRef = fmt.Errorf("could not remove controller reference on secret")
+	ErrTargetNotControlled = fmt.Errorf("target is not controlled by this ExternalSecret")
 )
 
 const (
@@ -165,6 +168,9 @@ type Reconciler struct {
 
 	// informerManager manages dynamic informers for generic targets
 	informerManager InformerManager
+
+	// supersededVersions holds the resourceVersions replaced by each ExternalSecret's last status update.
+	supersededVersions sync.Map
 }
 
 // Reconcile implements the main reconciliation loop
@@ -188,6 +194,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	err = r.Get(ctx, req.NamespacedName, externalSecret)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			r.supersededVersions.Delete(req.NamespacedName)
+
 			// NOTE: this does not actually set the condition on the ExternalSecret, because it does not exist
 			//       this is a hack to disable metrics for deleted ExternalSecrets, see:
 			//       https://github.com/external-secrets/external-secrets/pull/612
@@ -207,6 +215,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 
 	// Handle deletion with finalizer
 	if !externalSecret.GetDeletionTimestamp().IsZero() {
+		r.supersededVersions.Delete(req.NamespacedName)
+
 		// Always attempt cleanup to handle edge case where finalizer might be removed externally
 		if err := r.cleanupManagedSecrets(ctx, log, externalSecret); err != nil {
 			log.Error(err, "failed to cleanup managed secrets")
@@ -236,25 +246,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		return ctrl.Result{}, nil
 	}
 
-	// Add finalizer if it doesn't exist
-	// Use Patch instead of Update to avoid claiming ownership of spec fields like refreshInterval
-	patch := client.MergeFrom(externalSecret.DeepCopy())
-	if controllerutil.AddFinalizer(externalSecret, ExternalSecretFinalizer) {
-		if err := r.Patch(ctx, externalSecret, patch); err != nil {
-			return ctrl.Result{}, err
-		}
+	// wait for the cache to see our last status update, so a stale refreshTime does not refresh twice.
+	if r.isCachedBeforeStatusUpdate(externalSecret) {
+		log.V(1).Info("cached ExternalSecret predates the last status update, will requeue")
+		return ctrl.Result{RequeueAfter: cacheSyncRetryDelay}, nil
 	}
+	readVersion := externalSecret.ResourceVersion
 
 	// if extended metrics is enabled, refine the time series vector
 	resourceLabels = ctrlmetrics.RefineLabels(resourceLabels, externalSecret.Labels)
 
-	// skip this ExternalSecret if it uses a ClusterSecretStore and the feature is disabled
-	if shouldSkipClusterSecretStore(r, externalSecret) {
-		log.V(1).Info("skipping ExternalSecret, ClusterSecretStore feature is disabled")
-		return ctrl.Result{}, nil
-	}
-
-	// skip this ExternalSecret if it uses any SecretStore not managed by this controller
+	// skip this ExternalSecret if it uses any (Cluster) SecretStore not managed by this controller
 	skip, err := shouldSkipUnmanagedStore(ctx, req.Namespace, r, externalSecret)
 	if err != nil {
 		log.Error(err, logErrorUnmanagedStore)
@@ -262,8 +264,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		return ctrl.Result{}, err
 	}
 	if skip {
-		log.V(1).Info("skipping ExternalSecret, uses unmanaged SecretStore")
-		return ctrl.Result{}, nil
+		log.V(1).Info("skipping ExternalSecret, uses unmanaged (Cluster)SecretStore")
+		// Generator and store changes are not watched in this reconcile loop.
+		// Retry even when the ExternalSecret has a zero refresh interval,
+		// so class changes are noticed.
+		interval := r.RequeueInterval
+		if interval <= 0 {
+			interval = fallbackUnmanagedRetryInterval
+		}
+		return ctrl.Result{RequeueAfter: interval}, nil
+	}
+
+	// Add finalizer if it doesn't exist
+	// Use Patch instead of Update to avoid claiming ownership of spec fields like refreshInterval
+	patch := client.MergeFrom(externalSecret.DeepCopy())
+	if controllerutil.AddFinalizer(externalSecret, ExternalSecretFinalizer) {
+		if err := r.Patch(ctx, externalSecret, patch); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// if this is a generic target, use a different reconciliation path
@@ -275,7 +293,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 				return
 			}
 
+			latestVersion := externalSecret.ResourceVersion
 			updateErr := r.Status().Update(ctx, externalSecret)
+			if updateErr == nil {
+				r.rememberStatusUpdate(req.NamespacedName, externalSecret.ResourceVersion, readVersion, latestVersion)
+			}
 			if updateErr != nil && !apierrors.IsConflict(updateErr) {
 				log.Error(updateErr, logErrorUpdateESStatus)
 			}
@@ -383,10 +405,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			return
 		}
 
+		latestVersion := externalSecret.ResourceVersion
+
 		// update the status of the ExternalSecret, storing any error in a new variable
 		// if there was no new error, we don't need to change the `result` or `err` values
 		updateErr := r.Status().Update(ctx, externalSecret)
 		if updateErr == nil {
+			r.rememberStatusUpdate(req.NamespacedName, externalSecret.ResourceVersion, readVersion, latestVersion)
 			return
 		}
 
@@ -435,7 +460,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 
 			// delete the secret, if it exists
 			if existingSecret.UID != "" {
-				err = r.Delete(ctx, existingSecret)
+				// creationPolicy=Owner states the intent to own the Secret; the controller
+				// owner reference on the Secret itself is what proves it. Without this the
+				// policy alone would authorize deleting a Secret we never created.
+				// Keep polling normally: provider data may appear and allow a later sync.
+				if !isControlledByExternalSecret(externalSecret, existingSecret) {
+					err = fmt.Errorf("%w: Secret %s", ErrTargetNotControlled, secretName)
+					r.markAsFailed(msgErrorDeleteSecret, ctrlutil.Safe(err), externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
+					return r.getRequeueResult(externalSecret), nil
+				}
+
+				err = r.deleteCheckedTarget(ctx, existingSecret)
 				if err != nil && !apierrors.IsNotFound(err) {
 					r.markAsFailed(msgErrorDeleteSecret, ctrlutil.Safe(err), externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
 					return ctrl.Result{}, err
@@ -639,6 +674,10 @@ func (r *Reconciler) reconcileGenericTarget(
 			err = r.deleteGenericResource(ctx, log, externalSecret)
 			if err != nil {
 				r.markAsFailed("could not delete resource", ctrlutil.Safe(err), externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
+				// Keep polling normally: provider data may appear and allow a later sync.
+				if errors.Is(err, ErrTargetNotControlled) {
+					return r.getRequeueResult(externalSecret), nil
+				}
 				return ctrl.Result{}, err
 			}
 
@@ -653,17 +692,8 @@ func (r *Reconciler) reconcileGenericTarget(
 		}
 	}
 
-	// For Merge and CreateOrMerge with an existing resource, pass it to
-	// applyTemplateToManifest so templates are applied to the existing resource
-	// instead of creating a new one.
-	var baseObj *unstructured.Unstructured
-	if (externalSecret.Spec.Target.CreationPolicy == esv1.CreatePolicyMerge ||
-		externalSecret.Spec.Target.CreationPolicy == esv1.CreatePolicyCreateOrMerge) && existing != nil {
-		baseObj = existing
-	}
-
-	// render the template for the manifest
-	obj, err := r.applyTemplateToManifest(ctx, externalSecret, dataMap, baseObj)
+	// Render from the live metadata for every policy; only Merge policies retain live content.
+	obj, err := r.applyTemplateToManifest(ctx, externalSecret, dataMap, existing)
 	if err != nil {
 		// applyTemplateToManifest also applies ownership, so the same dead-end
 		// conflicts the Secret lane reports can surface here. Retrying does not
@@ -671,10 +701,10 @@ func (r *Reconciler) reconcileGenericTarget(
 		switch {
 		case errors.Is(err, ErrSecretIsOwned):
 			r.markAsFailed(msgErrorIsOwned, ctrlutil.Safe(err), externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretOwnedByOther)
-			return ctrl.Result{}, nil
+			return r.getRequeueResult(externalSecret), nil
 		case errors.Is(err, ErrSecretSetCtrlRef):
 			r.markAsFailed(msgErrorBecomeOwner, ctrlutil.Safe(err), externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
-			return ctrl.Result{}, nil
+			return r.getRequeueResult(externalSecret), nil
 		}
 
 		// template errors stay generic: rendering can echo secret values.
@@ -863,6 +893,33 @@ func (r *Reconciler) applyOwnership(es *esv1.ExternalSecret, target client.Objec
 	return nil
 }
 
+// isControlledByExternalSecret reports whether the target's controller owner reference names
+// this ExternalSecret as oppposed to labels.
+// It is read-only and a central function by design
+// Identity is the API group, the kind and the name. The UID is deliberately ignored, so an
+// ExternalSecret that was deleted and recreated under the same name can still delete the
+// target it owns without having to re-adopt it first. The API version is ignored too, because
+// the version a stored reference was written with can change. metav1.IsControlledBy is not
+// usable here for exactly that reason: it requires UID equality.
+func isControlledByExternalSecret(es *esv1.ExternalSecret, target client.Object) bool {
+	owner := metav1.GetControllerOf(target)
+	if owner == nil {
+		return false
+	}
+
+	ownerGK := schema.FromAPIVersionAndKind(owner.APIVersion, owner.Kind).GroupKind()
+	return ownerGK.String() == esv1.ExtSecretGroupKind && owner.Name == es.Name
+}
+
+// deleteCheckedTarget pins deletion to the object and resource version whose ownership was
+// checked, so replacement or an in-place ownership change cannot invalidate authorization.
+func (r *Reconciler) deleteCheckedTarget(ctx context.Context, target client.Object) error {
+	//nolint:forbidigo // this is the one pinned delete every other path is required to use
+	return r.Delete(ctx, target, client.Preconditions{
+		UID: new(target.GetUID()), ResourceVersion: new(target.GetResourceVersion()),
+	})
+}
+
 func (r *Reconciler) cleanupManagedSecrets(ctx context.Context, log logr.Logger, externalSecret *esv1.ExternalSecret) error {
 	// Only delete resources if DeletionPolicy is Delete
 	if externalSecret.Spec.Target.DeletionPolicy != esv1.DeletionPolicyDelete {
@@ -872,7 +929,14 @@ func (r *Reconciler) cleanupManagedSecrets(ctx context.Context, log logr.Logger,
 
 	// if this is a generic target, use deleteGenericResource
 	if isGenericTarget(externalSecret) {
-		return r.deleteGenericResource(ctx, log, externalSecret)
+		err := r.deleteGenericResource(ctx, log, externalSecret)
+		// A target this ExternalSecret does not control is not ours to clean up. Reporting
+		// it as an error would block finalization forever on an object we must not touch.
+		if errors.Is(err, ErrTargetNotControlled) {
+			log.Info("skipping cleanup of a target controlled by someone else", "reason", err.Error())
+			return nil
+		}
+		return err
 	}
 
 	// handle Secret deletion
@@ -890,13 +954,20 @@ func (r *Reconciler) cleanupManagedSecrets(ctx context.Context, log logr.Logger,
 		return err
 	}
 
-	// Only delete if we own it
-	if metav1.IsControlledBy(&secret, externalSecret) {
-		if err := r.Delete(ctx, &secret); err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-		log.V(1).Info(logManagedSecretDeleted, "secret", secretName, "namespace", externalSecret.Namespace, "reason", "ExternalSecret deleted")
+	// Only delete if we control it. Matching on group/kind/name rather than UID means a
+	// recreated ExternalSecret still cleans up the Secret its predecessor created.
+	if !isControlledByExternalSecret(externalSecret, &secret) {
+		log.Info("skipping cleanup of a Secret controlled by someone else",
+			"secret", secretName, "namespace", externalSecret.Namespace)
+		return nil
 	}
+
+	// A conflict here retries finalization; the next pass re-reads the target and refuses
+	// the replacement, so an unrelated object can never block ExternalSecret deletion.
+	if err := r.deleteCheckedTarget(ctx, &secret); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	log.V(1).Info(logManagedSecretDeleted, "secret", secretName, "namespace", externalSecret.Namespace, "reason", "ExternalSecret deleted")
 
 	return nil
 }
@@ -920,14 +991,21 @@ func (r *Reconciler) deleteOrphanedSecrets(ctx context.Context, log logr.Logger,
 
 	// delete all secrets that are not the target secret
 	for _, secretPartial := range secretListPartial.Items {
-		if secretPartial.GetName() != secretName {
-			err := r.Delete(ctx, &secretPartial)
-			if err != nil && !apierrors.IsNotFound(err) {
-				return err
-			}
-			log.V(1).Info(logSecretDeletedOrphaned, "secret", secretPartial.GetName(), "namespace", externalSecret.Namespace)
-			r.recorder.Event(externalSecret, v1.EventTypeNormal, esv1.ReasonDeleted, eventDeletedOrphaned)
+		if secretPartial.GetName() == secretName {
+			continue
 		}
+
+		if !isControlledByExternalSecret(externalSecret, &secretPartial) {
+			log.Info("skipping an orphan candidate this ExternalSecret does not control",
+				"secret", secretPartial.GetName(), "namespace", externalSecret.Namespace)
+			continue
+		}
+
+		if err := r.deleteCheckedTarget(ctx, &secretPartial); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		log.V(1).Info(logSecretDeletedOrphaned, "secret", secretPartial.GetName(), "namespace", externalSecret.Namespace)
+		r.recorder.Event(externalSecret, v1.EventTypeNormal, esv1.ReasonDeleted, eventDeletedOrphaned)
 	}
 
 	return nil
@@ -1097,23 +1175,26 @@ func getManagedFieldKeys(
 	return keys, nil
 }
 
-func shouldSkipClusterSecretStore(r *Reconciler, es *esv1.ExternalSecret) bool {
-	return !r.ClusterSecretStoreEnabled && es.Spec.SecretStoreRef.Kind == esv1.ClusterSecretStoreKind
-}
-
-// shouldSkipUnmanagedStore iterates over all secretStore references in the externalSecret spec,
-// fetches the store and evaluates the controllerClass property.
-// Returns true if any storeRef points to store with a non-matching controllerClass.
-func shouldSkipUnmanagedStore(ctx context.Context, namespace string, r *Reconciler, es *esv1.ExternalSecret) (bool, error) {
+// findAllReferencedSources iterates over all (cluster) secretStore references in the externalSecret spec,
+// fetches the relevant store references for further processing in shouldSkipUnmanagedStore.
+func findAllReferencedSources(es *esv1.ExternalSecret) ([]esv1.SecretStoreRef, []esv1.GeneratorRef) {
 	var storeList []esv1.SecretStoreRef
+	var generatorList []esv1.GeneratorRef
 
 	if es.Spec.SecretStoreRef.Name != "" {
 		storeList = append(storeList, es.Spec.SecretStoreRef)
 	}
 
 	for _, ref := range es.Spec.Data {
-		if ref.SourceRef != nil {
+		if ref.SourceRef == nil {
+			continue
+		}
+		if ref.SourceRef.SecretStoreRef.Name != "" {
 			storeList = append(storeList, ref.SourceRef.SecretStoreRef)
+		}
+		// Technically there is generatorRef here in StoreSourceRef in v1, though it is deprecated
+		if ref.SourceRef.GeneratorRef != nil {
+			generatorList = append(generatorList, *ref.SourceRef.GeneratorRef)
 		}
 	}
 
@@ -1124,44 +1205,38 @@ func shouldSkipUnmanagedStore(ctx context.Context, namespace string, r *Reconcil
 
 		// verify that generator's controllerClass matches
 		if ref.SourceRef != nil && ref.SourceRef.GeneratorRef != nil {
-			_, obj, err := resolvers.GeneratorRef(ctx, r.Client, r.Scheme, namespace, ref.SourceRef.GeneratorRef)
-			if err != nil {
-				if apierrors.IsNotFound(err) {
-					// skip non-existent generators
-					continue
-				}
-				if errors.Is(err, resolvers.ErrUnableToGetGenerator) {
-					// skip generators that we can't get (e.g. due to being invalid)
-					continue
-				}
-				return false, err
-			}
-			skipGenerator, err := shouldSkipGenerator(r, obj)
-			if err != nil {
-				return false, err
-			}
-			if skipGenerator {
-				return true, nil
-			}
+			generatorList = append(generatorList, *ref.SourceRef.GeneratorRef)
 		}
 	}
+	return storeList, generatorList
+}
+
+// shouldSkipUnmanagedStore fetches the store references and evaluates whether they should be processed
+// based on controller configuration
+// Returns true if any storeRef points to store with a non-managed store (not matching controllerClass or disabled clustercontroller).
+func shouldSkipUnmanagedStore(ctx context.Context, namespace string, r *Reconciler, es *esv1.ExternalSecret) (bool, error) {
+	storeList, generatorList := findAllReferencedSources(es)
 
 	for _, ref := range storeList {
 		var store esv1.GenericStore
+		lookupNamespace := namespace
 
 		switch ref.Kind {
 		case esv1.SecretStoreKind, "":
 			store = &esv1.SecretStore{}
 		case esv1.ClusterSecretStoreKind:
+			if !r.ClusterSecretStoreEnabled {
+				return true, nil
+			}
 			store = &esv1.ClusterSecretStore{}
-			namespace = ""
+			lookupNamespace = ""
 		default:
 			return false, fmt.Errorf("unsupported secret store kind: %s", ref.Kind)
 		}
 
 		err := r.Get(ctx, types.NamespacedName{
 			Name:      ref.Name,
-			Namespace: namespace,
+			Namespace: lookupNamespace,
 		}, store)
 		if err != nil {
 			if apierrors.IsNotFound(err) {
@@ -1172,6 +1247,28 @@ func shouldSkipUnmanagedStore(ctx context.Context, namespace string, r *Reconcil
 		}
 		class := store.GetSpec().Controller
 		if class != "" && class != r.ControllerClass {
+			return true, nil
+		}
+	}
+
+	for _, ref := range generatorList {
+		_, obj, err := resolvers.GeneratorRef(ctx, r.Client, r.Scheme, namespace, &ref)
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				// skip non-existent generators
+				continue
+			}
+			if errors.Is(err, resolvers.ErrUnableToGetGenerator) {
+				// skip generators that we can't get (e.g. due to being invalid)
+				continue
+			}
+			return false, err
+		}
+		skipGenerator, err := shouldSkipGenerator(r, obj)
+		if err != nil {
+			return false, err
+		}
+		if skipGenerator {
 			return true, nil
 		}
 	}
@@ -1474,6 +1571,32 @@ func shouldEnqueueExternalSecretUpdate(oldObj, newObj client.Object) bool {
 	}
 
 	return !oldDeletion.Equal(newDeletion)
+}
+
+// rememberStatusUpdate records the resourceVersions replaced by a status update.
+// current is the version the update returned. An update that changed nothing
+// returns one of the others, which the cache already holds, so it is never recorded.
+func (r *Reconciler) rememberStatusUpdate(key types.NamespacedName, current string, versions ...string) {
+	versions = slices.DeleteFunc(slices.Compact(versions), func(v string) bool { return v == current })
+	if len(versions) == 0 {
+		r.supersededVersions.Delete(key)
+		return
+	}
+	r.supersededVersions.Store(key, versions)
+}
+
+// isCachedBeforeStatusUpdate reports whether es predates our last status update.
+func (r *Reconciler) isCachedBeforeStatusUpdate(es *esv1.ExternalSecret) bool {
+	key := types.NamespacedName{Name: es.Name, Namespace: es.Namespace}
+	versions, ok := r.supersededVersions.Load(key)
+	if !ok {
+		return false
+	}
+	if slices.Contains(versions.([]string), es.ResourceVersion) {
+		return true
+	}
+	r.supersededVersions.Delete(key)
+	return false
 }
 
 // resolveSecretCacheMismatch optionally uses a direct API read when the partial

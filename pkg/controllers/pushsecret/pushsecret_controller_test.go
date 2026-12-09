@@ -538,6 +538,40 @@ var _ = Describe("PushSecret controller", func() {
 		}
 	}
 
+	// a PushSecret with a deletionTimestamp must not be synced again.
+	noSyncWhenDeletionTimestampIsSet := func(tc *testCase) {
+		tc.pushsecret.Finalizers = []string{"example.com/hold"}
+		tc.assert = func(ps *v1alpha1.PushSecret, _ *v1.Secret) bool {
+			Eventually(func() bool {
+				_, ok := fakeProvider.GetPushSecretData()[defaultPath]
+				return ok
+			}, time.Second*10, time.Second).Should(BeTrue())
+			fakeProvider.Reset()
+
+			Expect(k8sClient.Delete(context.Background(), ps)).To(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(ps), ps)).To(Succeed())
+				g.Expect(ps.DeletionTimestamp).NotTo(BeNil())
+				g.Expect(ps.Finalizers).To(ConsistOf("example.com/hold"))
+			}, time.Second*10, interval).Should(Succeed())
+
+			ps.Annotations = map[string]string{"test/trigger": "reconcile"}
+			Expect(k8sClient.Update(context.Background(), ps)).To(Succeed())
+			Consistently(fakeProvider.GetPushSecretData, time.Second*3, interval).Should(BeEmpty())
+
+			Expect(k8sClient.Get(context.Background(), client.ObjectKeyFromObject(ps), ps)).To(Succeed())
+			ps.Finalizers = nil
+			Expect(k8sClient.Update(context.Background(), ps)).To(Succeed())
+			return true
+		}
+	}
+
+	// same as above, but with DeletionPolicy=Delete
+	noSyncWhenDeletionTimestampIsSetWithDeletePolicy := func(tc *testCase) {
+		noSyncWhenDeletionTimestampIsSet(tc)
+		tc.pushsecret.Spec.DeletionPolicy = v1alpha1.PushSecretDeletionPolicyDelete
+	}
+
 	// if PushSecret deletes a secret with properties, the status map should be cleaned up correctly
 	syncAndDeleteWithProperties := func(tc *testCase) {
 		tc.pushsecret = &v1alpha1.PushSecret{
@@ -621,6 +655,57 @@ var _ = Describe("PushSecret controller", func() {
 				_, ok2 := updatedPS.Status.SyncedPushSecrets[fmt.Sprintf(storePrefixTemplate, PushSecretStore)][defaultPath+"/field2"]
 				return ok1 && !ok2
 			}, time.Second*10, time.Second).Should(BeTrue())
+			return true
+		}
+	}
+
+	// if PushSecret switches from properties to a whole secret for the same remote key,
+	// it should not delete the remote key the whole secret has just been pushed to
+	syncAndSwitchPropertiesToWholeSecret := func(tc *testCase) {
+		var deleteCallCount atomic.Int32
+		fakeProvider.WithDeleteSecretFn(func() error {
+			deleteCallCount.Add(1)
+			return nil
+		})
+		syncAndDeleteWithProperties(tc)
+		tc.assert = func(_ *v1alpha1.PushSecret, _ *v1.Secret) bool {
+			updatedPS := &v1alpha1.PushSecret{}
+			psKey := types.NamespacedName{Name: PushSecretName, Namespace: PushSecretNamespace}
+			storeKey := fmt.Sprintf(storePrefixTemplate, PushSecretStore)
+			// Wait for initial sync
+			Eventually(func() bool {
+				err := k8sClient.Get(context.Background(), psKey, updatedPS)
+				if err != nil {
+					return false
+				}
+				_, ok1 := updatedPS.Status.SyncedPushSecrets[storeKey][defaultPath+"/field1"]
+				_, ok2 := updatedPS.Status.SyncedPushSecrets[storeKey][defaultPath+"/field2"]
+				return ok1 && ok2
+			}, time.Second*10, time.Second).Should(BeTrue())
+
+			// Push the whole secret to the same remote key instead
+			updatedPS.Spec.Data = []v1alpha1.PushSecretData{
+				{
+					Match: v1alpha1.PushSecretMatch{
+						RemoteRef: v1alpha1.PushSecretRemoteRef{
+							RemoteKey: defaultPath,
+						},
+					},
+				},
+			}
+			Expect(k8sClient.Update(context.Background(), updatedPS, &client.UpdateOptions{})).Should(Succeed())
+
+			// Verify the status only holds the whole secret
+			Eventually(func() bool {
+				err := k8sClient.Get(context.Background(), psKey, updatedPS)
+				if err != nil {
+					return false
+				}
+				synced := updatedPS.Status.SyncedPushSecrets[storeKey]
+				_, ok := synced[defaultPath]
+				return ok && len(synced) == 1
+			}, time.Second*10, time.Second).Should(BeTrue())
+			Expect(deleteCallCount.Load()).To(BeZero())
 			return true
 		}
 	}
@@ -746,6 +831,61 @@ var _ = Describe("PushSecret controller", func() {
 				storeKey := fmt.Sprintf(storePrefixTemplate, PushSecretStore)
 				secrets, exists := updatedPS.Status.SyncedPushSecrets[storeKey]
 				return !exists || len(secrets) == 0
+			}, time.Second*10, time.Second).Should(BeTrue())
+
+			return true
+		}
+	}
+
+	// A source Secret recreated after SourceDeleted must be pushed again on the next refresh
+	pushRecreatedSourceSecret := func(tc *testCase) {
+		deleteProviderSecretsOnSourceSecretDeleted(tc)
+		cleanupAssert := tc.assert
+		tc.assert = func(ps *v1alpha1.PushSecret, secret *v1.Secret) bool {
+			cleanupAssert(ps, secret)
+
+			updatedPS := &v1alpha1.PushSecret{}
+			psKey := types.NamespacedName{Name: PushSecretName, Namespace: PushSecretNamespace}
+			storeKey := fmt.Sprintf(storePrefixTemplate, PushSecretStore)
+
+			Eventually(func() bool {
+				By("waiting for the SourceDeleted condition")
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				cond := GetPushSecretCondition(updatedPS.Status.Conditions, v1alpha1.PushSecretReady)
+				return cond != nil && cond.Reason == v1alpha1.ReasonSourceDeleted
+			}, time.Second*10, time.Second).Should(BeTrue())
+
+			// The source stays missing for a few refresh intervals; the condition must hold.
+			Consistently(func() bool {
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				cond := GetPushSecretCondition(updatedPS.Status.Conditions, v1alpha1.PushSecretReady)
+				return cond != nil && cond.Reason == v1alpha1.ReasonSourceDeleted
+			}, time.Second*3, time.Second).Should(BeTrue())
+
+			By("recreating source Secret")
+			fakeProvider.Reset()
+			recreated := &v1.Secret{
+				Name:      secret.Name,
+				Namespace: secret.Namespace,
+				Data:      secret.Data,
+			}
+			Expect(k8sClient.Create(context.Background(), recreated)).Should(Succeed())
+
+			Eventually(func() bool {
+				By("checking the recreated Secret is pushed again")
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				if _, ok := updatedPS.Status.SyncedPushSecrets[storeKey][defaultPath]; !ok {
+					return false
+				}
+				_, pushed := fakeProvider.GetPushSecretData()[defaultPath]
+				cond := GetPushSecretCondition(updatedPS.Status.Conditions, v1alpha1.PushSecretReady)
+				return pushed && cond != nil && cond.Reason == v1alpha1.ReasonSynced
 			}, time.Second*10, time.Second).Should(BeTrue())
 
 			return true
@@ -2282,9 +2422,13 @@ var _ = Describe("PushSecret controller", func() {
 		Entry("should sync with template reusing keys", syncSuccessfullyReusingKeys),
 		Entry("should sync with conversion strategy", syncSuccessfullyWithConversionStrategy),
 		Entry("should delete if DeletionPolicy=Delete", syncAndDeleteSuccessfully),
+		Entry("should not sync when deletionTimestamp is set", noSyncWhenDeletionTimestampIsSet),
+		Entry("should not sync when deletionTimestamp is set with DeletionPolicy=Delete", noSyncWhenDeletionTimestampIsSetWithDeletePolicy),
 		Entry("should delete secrets with properties and update status correctly", syncAndDeleteWithProperties),
+		Entry("should not delete the remote key when switching from properties to a whole secret", syncAndSwitchPropertiesToWholeSecret),
 		Entry("should delete after DeletionPolicy changed from Delete to None", syncChangePolicyAndDeleteSuccessfully),
 		Entry("should cleanup provider secrets when source Secret is deleted", deleteProviderSecretsOnSourceSecretDeleted),
+		Entry("should push the source Secret again after it is recreated", pushRecreatedSourceSecret),
 		Entry("should track deletion tasks if Delete fails", failDelete),
 		Entry("should track deleted stores if Delete fails", failDeleteStore),
 		Entry("should delete all secrets if SecretStore changes", deleteWholeStore),
@@ -2768,6 +2912,29 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 		})
 	})
 
+	pushData := func(remoteKey, property string) v1alpha1.PushSecretData {
+		return v1alpha1.PushSecretData{Match: v1alpha1.PushSecretMatch{RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: remoteKey, Property: property}}}
+	}
+
+	DescribeTable("isRemoteKeyStillPushed",
+		func(oldRef v1alpha1.PushSecretData, newEntries []v1alpha1.PushSecretData, want bool) {
+			newData := make(map[string]v1alpha1.PushSecretData, len(newEntries))
+			for _, entry := range newEntries {
+				newData[statusRef(entry)] = entry
+			}
+
+			Expect(isRemoteKeyStillPushed(oldRef, newData)).To(Equal(want))
+		},
+		Entry("should keep a property replaced by a whole secret",
+			pushData("shared", "field1"), []v1alpha1.PushSecretData{pushData("shared", "")}, true),
+		Entry("should keep a whole secret replaced by properties",
+			pushData("shared", ""), []v1alpha1.PushSecretData{pushData("shared", "field1"), pushData("shared", "field2")}, true),
+		Entry("should delete a property removed while another property stays",
+			pushData("shared", "field2"), []v1alpha1.PushSecretData{pushData("shared", "field1")}, false),
+		Entry("should delete a remote key that is no longer pushed",
+			pushData("old", ""), []v1alpha1.PushSecretData{pushData("new", "")}, false),
+	)
+
 	Describe("mergeDataEntries", func() {
 		It("should merge valid entries", func() {
 			secret := &v1.Secret{Data: map[string][]byte{"a": []byte("v1"), "b": []byte("v2")}}
@@ -2782,6 +2949,34 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result).To(HaveLen(2))
+		})
+
+		It("should bound transform rewrites", func() {
+			rewrite, err := compileRewrite(v1alpha1.PushSecretRewrite{Transform: &esv1.ExternalSecretRewriteTransform{Template: `{{ until 35000000 | join " " }}`}})
+			Expect(err).ToNot(HaveOccurred())
+			_, err = rewrite("key")
+			Expect(err).To(MatchError(ContainSubstring("safety limit")))
+		})
+
+		It("should bound regexp rewrites", func() {
+			// 24 rules that double a 1-byte key would build 2^24 bytes = 16 MiB.
+			rewrites := make([]v1alpha1.PushSecretRewrite, 24)
+			for i := range rewrites {
+				rewrites[i].Regexp = &esv1.ExternalSecretRewriteRegexp{Source: "^.*$", Target: "$0$0"}
+			}
+			_, err := rewriteWithKeyMapping(rewrites, map[string][]byte{"k": nil})
+			Expect(err).To(MatchError(ContainSubstring("may exceed")))
+		})
+
+		It("should bound the total of transform rewrites", func() {
+			// 5000 keys x 250 bytes = 1250000 bytes > 1 MiB.
+			many := make(map[string][]byte, 5000)
+			for i := range 5000 {
+				many[fmt.Sprintf("%0250d", i)] = nil
+			}
+			rewrites := []v1alpha1.PushSecretRewrite{{Transform: &esv1.ExternalSecretRewriteTransform{Template: "{{ .value }}"}}}
+			_, err := rewriteWithKeyMapping(rewrites, many)
+			Expect(err).To(MatchError(ContainSubstring("exceeds")))
 		})
 
 		It("should override dataTo with explicit for same source key", func() {

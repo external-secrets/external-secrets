@@ -72,7 +72,7 @@ FAIL	= (echo ${TIME} ${RED}[FAIL]${CNone} && false)
 # ====================================================================================
 # Conformance
 
-reviewable: generate docs manifests helm.generate helm.schema.update helm.docs lint license.check helm.test.update test.crds.update tf.fmt ## Ensure a PR is ready for review.
+reviewable: generate docs manifests helm.generate helm.schema.update helm.docs lint helm.lint.whitespace license.check helm.test.update test.crds.update tf.fmt ## Ensure a PR is ready for review.
 	@GOWORK=off go -C hack/tools mod tidy # Tools and their deps are not to be included in project's GOWORK or in the project go.mod/sum. We consider them external.
 	@GOWORK=off go -C hack/tools/gen-crd-api-reference-docs mod tidy
 	@go mod tidy
@@ -165,7 +165,7 @@ provider-replaces.check: ## Ensure cross-provider dependencies use local replace
 go-directive.check: ## Ensure go directives stay at a .0 patch so consumers are not forced to bump
 	@./hack/check-go-directive.sh
 
-lint: golangci-lint provider-replaces.check go-directive.check ## Run golangci-lint (set LINT_TARGET to run on specific module, LINT_JOBS for parallel jobs)
+lint: golangci-lint provider-replaces.check go-directive.check bare-http-transport.check ## Run golangci-lint (set LINT_TARGET to run on specific module, LINT_JOBS for parallel jobs)
 	@if [ -n "$(LINT_TARGET)" ]; then \
 		$(INFO) Running golangci-lint on $(LINT_TARGET); \
 		(cd $(LINT_TARGET) && $(GOLANGCI_LINT) run ./...) || exit 1; \
@@ -200,6 +200,11 @@ lint: golangci-lint provider-replaces.check go-directive.check ## Run golangci-l
 		fi; \
 		$(OK) Finished linting all modules; \
 	fi
+
+.PHONY: bare-http-transport.check
+bare-http-transport.check: ## Forbid bare http.Transport literals that bypass HTTP proxy env
+	@./hack/check-bare-http-transport.sh
+	@$(OK) bare http.Transport check
 
 generate: controller-gen ## Generate code and crds
 	@CONTROLLER_GEN=$(CONTROLLER_GEN) ./hack/crd.generate.sh $(BUNDLE_DIR) $(CRD_DIR)
@@ -287,6 +292,19 @@ helm.schema.update: helm.schema.plugin
 helm.generate:
 	./hack/helm.generate.sh $(BUNDLE_DIR) $(HELM_DIR)
 	@$(OK) Finished generating helm chart files
+
+.PHONY: helm.lint.whitespace
+helm.lint.whitespace: helm.generate ## Check for trailing whitespace in helm chart files
+	@$(INFO) Checking for trailing whitespace in $(HELM_DIR)
+	@status=0; git grep -In -P '\s$$' -- 'deploy/charts/*' || status=$$?; \
+	if [ $$status -eq 0 ]; then \
+		$(ERR) Trailing whitespace found in helm chart files; \
+		exit 1; \
+	elif [ $$status -ne 1 ]; then \
+		$(ERR) Failed to scan helm chart files; \
+		exit $$status; \
+	fi
+	@$(OK) No trailing whitespace in helm chart files
 
 helm.test: helm.unittest.plugin helm.generate
 	@helm unittest deploy/charts/external-secrets/
