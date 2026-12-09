@@ -9,7 +9,7 @@
       
       
       
-        <link rel="prev" href="../threat-model/">
+        <link rel="prev" href="../migration-3.0/">
       
       
         <link rel="next" href="../using-latest-image/">
@@ -2448,6 +2448,8 @@
       
         
       
+        
+      
     
     
     
@@ -2562,6 +2564,34 @@
     
   
     Threat Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration-3.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade to 3.0
   
 
     
@@ -5105,6 +5135,10 @@
 
 
 <h1 id="upgrading-crd-versions">Upgrading CRD versions</h1>
+<div class="admonition warning">
+<p class="admonition-title">Historical guide</p>
+<p>The <code>external-secrets.io/v1beta1</code> version of ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore is removed in release 3.0. Read the <a href="../migration-3.0/">migration guide for 3.0 release</a> before upgrading.</p>
+</div>
 <p>From version v0.5.0, <code>v1alpha1</code> version is deprecated, and <code>v1beta1</code> is in place. This guide will cover the main differences between the two versions, and a procedure on how to safely upgrade it.</p>
 <h2 id="differences-between-versions">Differences between versions</h2>
 <p>Versions v1alpha1 and v1beta1 are fully-compatible for SecretStores and ClusterSecretStores. For ExternalSecrets, there is a difference on the <code>dataFrom</code> method.</p>
