@@ -54,6 +54,13 @@ func isSelfIssuedRoot(cert *x509.Certificate) bool {
 	return isRootCertificate(cert) && bytes.Equal(cert.RawSubject, cert.RawIssuer)
 }
 
+func isEquivalentCAVariant(a, b *x509.Certificate) bool {
+	return a.IsCA && b.IsCA &&
+		len(a.SubjectKeyId) > 0 &&
+		bytes.Equal(a.SubjectKeyId, b.SubjectKeyId) &&
+		bytes.Equal(a.RawSubject, b.RawSubject)
+}
+
 // fetchX509CertChains parses PEM-encoded certificates and returns them ordered
 // as leaf -> intermediate(s) -> root when a single chain can be inferred from
 // AuthorityKeyId/SubjectKeyId relationships.
@@ -88,13 +95,25 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 			// if ith node AuthorityKeyId is same as jth node SubjectKeyId, jth node was used
 			// to sign the ith certificate
 			if len(nodes[j].cert.SubjectKeyId) > 0 && bytes.Equal(nodes[i].cert.AuthorityKeyId, nodes[j].cert.SubjectKeyId) {
-				nodes[j].isParent = true
-				// When both a self-signed root and a cross-signed intermediate share the
-				// same SubjectKeyId, deterministically prefer the non-root (cross-signed)
-				// certificate so the full cross-signed chain is preserved regardless of
-				// input order while marking both variants as referenced issuers.
-				if nodes[i].parent == nil || (isSelfIssuedRoot(nodes[i].parent.cert) && !isSelfIssuedRoot(nodes[j].cert)) {
+				// Prefer a CA certificate over an end-entity certificate that happens
+				// to reuse its issuer's key, and when both a self-signed root and a
+				// cross-signed intermediate share the same SubjectKeyId, deterministically
+				// prefer the non-root (cross-signed) CA variant regardless of input order.
+				if nodes[i].parent == nil ||
+					(!nodes[i].parent.cert.IsCA && nodes[j].cert.IsCA) ||
+					(isEquivalentCAVariant(nodes[i].parent.cert, nodes[j].cert) && isSelfIssuedRoot(nodes[i].parent.cert) && !isSelfIssuedRoot(nodes[j].cert)) {
 					nodes[i].parent = nodes[j]
+				}
+			}
+		}
+		if nodes[i].parent != nil {
+			nodes[i].parent.isParent = true
+			// Mark equivalent CA variants (such as a self-signed root alongside its
+			// cross-signed intermediate) as referenced issuers without suppressing
+			// unrelated certificates (for example, an extra leaf reusing the issuer key).
+			for j := range nodes {
+				if j != i && isEquivalentCAVariant(nodes[i].parent.cert, nodes[j].cert) {
+					nodes[j].isParent = true
 				}
 			}
 		}
