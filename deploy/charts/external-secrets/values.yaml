@@ -33,6 +33,8 @@ global:
       # disabled - No modification applied.
       adaptSecurityContext: auto
 
+# -- Number of replicas of the external-secrets controller.
+# When deploying multiple replicas, `leaderElect` should be set to `true`.
 replicaCount: 1
 
 bitwarden-sdk-server:
@@ -820,6 +822,8 @@ certController:
   # -- Specifies whether a certificate controller deployment be created.
   create: true
   requeueInterval: "5m"
+  # -- Number of replicas of the certificate controller.
+  # When deploying multiple replicas, the top-level `leaderElect` should be set to `true`.
   replicaCount: 1
   # -- Restrict the cert controller's informer cache to CustomResourceDefinitions and
   # ValidatingWebhookConfigurations carrying the `external-secrets.io/component` label.
