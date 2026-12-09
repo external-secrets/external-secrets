@@ -11,6 +11,8 @@ Up to 2.x the CRDs still listed `v1beta1`, so the Kubernetes API server could re
 
 Steps 2 and 3 are done on your current 2.x release.
 
+Release 3.0 also changes TLS settings. Check the [TLS changes](#tls-changes) before you upgrade.
+
 ## History of v1beta1
 
 | Release | Change |
@@ -194,3 +196,91 @@ done
 ```
 
 Run the command of [Which case applies to you](#which-case-applies-to-you) again. Every CRD must now show `storedVersions=["v1"]`. You can upgrade to 3.0.
+
+## TLS changes
+
+This section covers the serving TLS changes in ESO 3.0. The controller, webhook, and certcontroller now share TLS configuration and validation. Unset TLS settings use the defaults of the Go toolchain used to build ESO rather than an ESO-maintained security profile.
+
+**Using Go's default minimum is not itself a new behavior.** The breaking changes are rejecting explicit TLS 1.0/1.1 minimums and validating custom HTTP/2 cipher lists before starting a TLS listener.
+
+### Which connections are affected?
+
+- The webhook HTTPS listener, which always uses TLS.
+- The controller, webhook, and certcontroller metrics listeners when `--metrics-secure=true`.
+
+These changes do **not** enable HTTPS for metrics automatically. There are no CRD or stored Secret migrations associated with this TLS cleanup, only a deployer configuration change.
+
+### Minimum TLS version
+
+| Configuration | ESO 3.0 behavior | Required action |
+| --- | --- | --- |
+| Minimum omitted or empty | Uses Go's default minimum, currently TLS 1.2. | None. |
+| Explicit `1.2` or `1.3` | Remains supported as a user override. | Keep it if your security policy requires an explicit minimum; otherwise remove it to follow Go defaults. |
+| Explicit `1.0` or `1.1` | The component fails startup when configuring a TLS listener. | Remove the override or replace it with `1.2` or `1.3`. Upgrade clients that cannot use TLS 1.2 or newer. |
+
+An unset minimum does not force TLS 1.3: Go can negotiate TLS 1.2 or TLS 1.3 with a compatible client. Future ESO builds can inherit changes to Go's defaults. There is no legacy TLS compatibility flag.
+
+#### Helm installations
+
+Check all three minimum-version settings:
+
+- `tls.minVersion`: the global setting.
+- `webhook.tls.minVersion`: the webhook override.
+- `certController.tls.minVersion`: the certcontroller override.
+
+To follow Go's default minimum for every component:
+
+```yaml
+tls:
+  minVersion: ""
+webhook:
+  tls:
+    minVersion: ""
+certController:
+  tls:
+    minVersion: ""
+```
+
+An empty component override inherits the global value; it does not bypass a nonempty global minimum. Check `extraArgs`, `webhook.extraArgs`, and `certController.extraArgs` too, and remove any legacy `tls-min-version` arguments. Updating only the global value does not fix a legacy component override.
+
+#### Manifests and CLI installations
+
+Remove `--tls-min-version=1.0` and `--tls-min-version=1.1` from container arguments. Either omit the flag to use Go defaults or explicitly select `--tls-min-version=1.2` or `--tls-min-version=1.3`.
+
+Before selecting TLS 1.3 only, verify that every connecting client supports it, including the Kubernetes API server for webhook requests and monitoring clients for HTTPS metrics.
+
+### HTTP/2 with custom cipher suites
+
+HTTP/2 remains disabled by default. A new startup check applies when all of the following are true:
+
+1. HTTP/2 is enabled with `--enable-http2=true` (Helm: `enableHTTP2: true`).
+2. A custom cipher list is configured through `--tls-ciphers` or the corresponding Helm `tls.ciphers` setting or component override.
+3. The minimum version is unset or explicitly `1.2`.
+
+The cipher list must include at least one of:
+
+- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`
+- `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`
+
+A list lacking both is now rejected at startup, even if an earlier ESO version could start with it. To migrate, choose one of these approaches:
+
+- Remove the custom cipher list to use Go defaults. For Helm, check `tls.ciphers`, `webhook.tls.ciphers`, `certController.tls.ciphers`, and any `extraArgs` overrides.
+- Include a required suite compatible with the listener's certificate and your security policy.
+- Require TLS 1.3 with `--tls-min-version=1.3`, after verifying client compatibility. Go selects TLS 1.3 cipher suites automatically, so `--tls-ciphers` does not control them.
+
+Go's insecure cipher suites remain unsupported. If a cipher name is rejected, choose from [`tls.CipherSuites()`](https://pkg.go.dev/crypto/tls#CipherSuites) or use Go defaults.
+
+### Curve preferences and Go integrations
+
+Existing curve names, P-curve aliases, and supported decimal CurveIDs remain accepted. Blank entries are ignored. You do not need to rewrite these settings for the centralization. An unset `--tls-curve-preferences` uses Go's default key exchanges; Go determines preference order even when a list is supplied.
+
+For Go integrations, the exported `runtime/esutils.ParseCurvePreferences` helper has been removed. Command-line TLS parsing now lives inside the controller command. Integrations that imported that helper must configure their own `tls.Config.CurvePreferences`, using `crypto/tls` constants where possible.
+
+### Upgrade checklist
+
+1. Inspect rendered arguments for all three deployments, not just the global Helm values.
+2. Remove or replace TLS 1.0/1.1 minimums and resolve any HTTP/2 cipher-list incompatibilities before upgrading.
+3. Confirm that webhook and HTTPS metrics clients support the resulting TLS settings.
+4. After rollout, check startup logs, webhook admission requests, and HTTPS metrics scrapes. Invalid TLS settings can prevent an affected component from starting.
+
+See the [serving TLS policy](../api/controller-options.md#serving-tls-policy) for the supported configuration.

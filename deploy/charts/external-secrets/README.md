@@ -114,9 +114,9 @@ The command removes all the Kubernetes components associated with the chart and 
 | certController.startupProbe.periodSeconds | int | `10` | How often (in seconds) to perform the startup probe. |
 | certController.strategy | object | `{}` | Set deployment strategy |
 | certController.tls | object | `{"ciphers":"","curvePreferences":[],"minVersion":""}` | CertController-specific TLS security profile overrides. When set, these override the global tls.* values for the cert-controller deployment. |
-| certController.tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used. +docs:property |
-| certController.tls.curvePreferences | list | `[]` | Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used. +docs:property |
-| certController.tls.minVersion | string | `""` | Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used. +docs:property |
+| certController.tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). If empty, the global tls.ciphers is used. +docs:property |
+| certController.tls.curvePreferences | list | `[]` | List of TLS key exchange curves; Go chooses the preference order. If empty, the global tls.curvePreferences is used. +docs:property |
+| certController.tls.minVersion | string | `""` | Minimum TLS version supported ("1.2" or "1.3"). If empty, the global tls.minVersion is used. +docs:property |
 | certController.tolerations | list | `[]` |  |
 | certController.topologySpreadConstraints | list | `[]` |  |
 | commonLabels | object | `{}` | Additional labels added to all helm chart resources. |
@@ -270,9 +270,9 @@ The command removes all the Kubernetes components associated with the chart and 
 | strategy | object | `{}` | Set deployment strategy |
 | systemAuthDelegator | bool | `false` | If true the system:auth-delegator ClusterRole will be added to RBAC |
 | tls | object | `{"ciphers":"","curvePreferences":[],"minVersion":""}` | TLS security profile settings applied to all controller, webhook, and certController deployments. These can be overridden per-component via webhook.tls and certController.tls. |
-| tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites (TLS_CIPHER_SUITE names). Does not apply to TLS 1.3. If empty, Go defaults apply. +docs:property |
-| tls.curvePreferences | list | `[]` | Ordered list of TLS key exchange curves (e.g. X25519, CurveP256, or decimal CurveID). If empty, Go defaults apply. +docs:property |
-| tls.minVersion | string | `""` | Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the Go CLI default applies. +docs:property |
+| tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). Insecure suites are rejected. Does not apply to TLS 1.3. If empty, Go defaults apply. +docs:property |
+| tls.curvePreferences | list | `[]` | List of TLS key exchange curves (e.g. X25519, CurveP256, or decimal CurveID). Go chooses the preference order. If empty, Go defaults apply. +docs:property |
+| tls.minVersion | string | `""` | Minimum TLS version supported ("1.2" or "1.3"). If empty, Go defaults apply. +docs:property |
 | tolerations | list | `[]` |  |
 | topologySpreadConstraints | list | `[]` |  |
 | vault | object | `{"enableTokenCache":false,"tokenCacheSize":262144}` | Vault token cache configuration |
@@ -377,8 +377,8 @@ The command removes all the Kubernetes components associated with the chart and 
 | webhook.strategy | object | `{}` | Set deployment strategy |
 | webhook.terminationGracePeriodSeconds | int | `30` | Seconds the webhook pod has to shut down, including the preStop hook. Kubernetes rejects a preStop sleep longer than this. @schema type: [integer, null] |
 | webhook.tls | object | `{"ciphers":"","curvePreferences":[],"minVersion":""}` | Webhook-specific TLS security profile overrides. When set, these override the global tls.* values for the webhook deployment. |
-| webhook.tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used. +docs:property |
-| webhook.tls.curvePreferences | list | `[]` | Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used. +docs:property |
-| webhook.tls.minVersion | string | `""` | Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used. +docs:property |
+| webhook.tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). If empty, the global tls.ciphers is used. +docs:property |
+| webhook.tls.curvePreferences | list | `[]` | List of TLS key exchange curves; Go chooses the preference order. If empty, the global tls.curvePreferences is used. +docs:property |
+| webhook.tls.minVersion | string | `""` | Minimum TLS version supported ("1.2" or "1.3"). If empty, the global tls.minVersion is used. +docs:property |
 | webhook.tolerations | list | `[]` |  |
 | webhook.topologySpreadConstraints | list | `[]` |  |
