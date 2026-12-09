@@ -83,8 +83,8 @@ type OvhClientOAuth2 struct {
 	// +required
 	ClientSecret esmeta.SecretKeySelector `json:"clientSecretSecretRef"`
 	// TokenURL is the OVHcloud OAuth2 token endpoint. It differs per region, and defaults to the
-	// European one. The Canadian endpoint is https://ca.ovh.com/auth/oauth2/token and the US one
-	// is https://us.ovhcloud.com/auth/oauth2/token.
+	// European one, https://www.ovh.com/auth/oauth2/token. The Canadian endpoint is
+	// https://ca.ovh.com/auth/oauth2/token and the US one is https://us.ovhcloud.com/auth/oauth2/token.
 	// +optional
 	// +kubebuilder:default="https://www.ovh.com/auth/oauth2/token"
 	TokenURL string `json:"tokenURL,omitempty"`

@@ -10498,8 +10498,8 @@ string
 <td>
 <em>(Optional)</em>
 <p>TokenURL is the OVHcloud OAuth2 token endpoint. It differs per region, and defaults to the
-European one. The Canadian endpoint is <a href="https://ca.ovh.com/auth/oauth2/token">https://ca.ovh.com/auth/oauth2/token</a> and the US one
-is <a href="https://us.ovhcloud.com/auth/oauth2/token">https://us.ovhcloud.com/auth/oauth2/token</a>.</p>
+European one, <a href="https://www.ovh.com/auth/oauth2/token">https://www.ovh.com/auth/oauth2/token</a>. The Canadian endpoint is
+<a href="https://ca.ovh.com/auth/oauth2/token">https://ca.ovh.com/auth/oauth2/token</a> and the US one is <a href="https://us.ovhcloud.com/auth/oauth2/token">https://us.ovhcloud.com/auth/oauth2/token</a>.</p>
 </td>
 </tr>
 </tbody>
