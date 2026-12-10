@@ -526,7 +526,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 
 			// WARNING: this will remove any labels or annotations managed by this ExternalSecret
 			//          so any updates to labels and annotations should be done AFTER this point
-			err = r.ApplyTemplate(ctx, externalSecret, secret, dataMap)
+			err = r.ApplyTemplate(ctx, externalSecret, secret, dataMap, false)
+			if err != nil {
+				return fmt.Errorf(errApplyTemplate, err)
+			}
+		} else {
+			// The target Secret is immutable and already exists. Its data
+			// must not change, but template.metadata (labels and
+			// annotations) should still be applied so a metadata-only
+			// update is not silently dropped.
+			err = r.ApplyTemplate(ctx, externalSecret, secret, dataMap, true)
 			if err != nil {
 				return fmt.Errorf(errApplyTemplate, err)
 			}

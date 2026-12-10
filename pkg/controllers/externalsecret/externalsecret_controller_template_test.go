@@ -102,7 +102,7 @@ func TestValidateSecretCandidateRejectsRetainedTypeWithExternalSecretAnnotation(
 		Data:      map[string][]byte{},
 	}
 
-	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, nil))
+	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, nil, false))
 	require.ErrorIs(t, validateSecretCandidate(secret), errServiceAccountTokenSecret)
 }
 
@@ -150,7 +150,7 @@ func TestApplyTemplateRejectsPathStyleTemplateFromTarget(t *testing.T) {
 				Name: "test-secret", Namespace: "default",
 			}
 
-			err := r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{})
+			err := r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{}, false)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "is not allowed when targeting a Secret")
@@ -222,7 +222,7 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 				Name: "test-secret", Namespace: "default",
 			}
 
-			err := r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{})
+			err := r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{}, false)
 
 			require.EqualError(t, err, tt.wantErr)
 			assert.Empty(t, secret.Type)
@@ -260,7 +260,7 @@ func TestApplyTemplateAllowsWellKnownTemplateFromTargets(t *testing.T) {
 		Name: "test-secret", Namespace: "default",
 	}
 
-	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{}))
+	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{}, false))
 	assert.Equal(t, []byte("hello"), secret.Data["greeting"])
 	assert.Equal(t, "platform", secret.Annotations["team"])
 }

@@ -39,7 +39,7 @@ func TestTemplateRenderDebugLogs(t *testing.T) {
 	}
 
 	require.NoError(t, r.ApplyTemplate(
-		context.Background(), es, &v1.Secret{}, map[string][]byte{"password": []byte("supersecret")},
+		context.Background(), es, &v1.Secret{}, map[string][]byte{"password": []byte("supersecret")}, false,
 	))
 	es.Spec.Target.Template.Data["key"] = "{{ .missing }}"
 	obj := &unstructured.Unstructured{Object: map[string]any{"data": map[string]any{}}}
