@@ -17,6 +17,18 @@ The generator produces two keys:
 | `login` | The login name of the created Grafana service account |
 | `token` | The generated Grafana service account token         |
 
+## Generator State
+
+The controller records each token in a `GeneratorState` object, in the namespace of the `ExternalSecret` or `PushSecret` that requested it, and deletes the token in Grafana when that object is deleted.
+
+`GeneratorState` is an admin resource: only the controller writes it, and write access to it must not be granted to users. See [GeneratorState is an admin resource](../../guides/security-best-practices.md#generatorstate-is-an-admin-resource).
+
+The controller needs full access to `generatorstates`, which the Helm chart grants. If it is not allowed to create them, for example because an [admission policy](../../guides/security-best-practices.md#restrict-generatorstate-writes-with-an-admission-policy) does not admit its ServiceAccount, the token is created in Grafana but not recorded:
+
+- The token is never deleted, and every retry or refresh creates another one. They only expire if `spec.serviceAccount.secondsToLive` is set.
+- An `ExternalSecret` reports the error in its status and does not update its target Secret.
+- A `PushSecret` only logs the error and still pushes the token.
+
 ## Example Manifests
 
 Regardless of the authentication method, the credentials (token or user) must have permissions to manage service accounts and tokens in Grafana.

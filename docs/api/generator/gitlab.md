@@ -27,6 +27,18 @@ Set exactly one of `spec.projectID` or `spec.groupID`. Both accept either a nume
 
 GitLab deploy tokens are persistent: unlike short-lived tokens they are not garbage-collected by GitLab on their own. This generator therefore records the created token ID in its generator state and **revokes the previous token** whenever the value is regenerated (on refresh) and when the consuming `ExternalSecret` is deleted. Set `spec.expiresAt` if you also want GitLab to expire the token server-side as a backstop.
 
+### Generator state
+
+The controller records each deploy token in a `GeneratorState` object, in the namespace of the `ExternalSecret` or `PushSecret` that requested it, and revokes the token when that object is deleted.
+
+`GeneratorState` is an admin resource: only the controller writes it, and write access to it must not be granted to users. See [GeneratorState is an admin resource](../../guides/security-best-practices.md#generatorstate-is-an-admin-resource).
+
+The controller needs full access to `generatorstates`, which the Helm chart grants. If it is not allowed to create them, for example because an [admission policy](../../guides/security-best-practices.md#restrict-generatorstate-writes-with-an-admission-policy) does not admit its ServiceAccount, the deploy token is created in GitLab but not recorded:
+
+- The token is never revoked, and every retry or refresh creates another one. They only go away if `spec.expiresAt` is set.
+- An `ExternalSecret` reports the error in its status and does not update its target Secret.
+- A `PushSecret` only logs the error and still pushes the token.
+
 ### Example Manifest
 
 ```yaml

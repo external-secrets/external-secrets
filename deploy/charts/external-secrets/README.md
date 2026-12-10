@@ -144,6 +144,8 @@ The command removes all the Kubernetes components associated with the chart and 
 | extraVolumeMounts | list | `[]` |  |
 | extraVolumes | list | `[]` |  |
 | fullnameOverride | string | `""` |  |
+| generatorStatePolicy.additionalUsernames | list | `[]` | Usernames of the other controllers that create GeneratorStates in the namespaces this policy covers, in the form `system:serviceaccount:<namespace>:<name>`. |
+| generatorStatePolicy.create | bool | `false` | If true, create a ValidatingAdmissionPolicy that lets only the controller's ServiceAccount create a GeneratorState or change its `spec.resource` and `spec.state`. Read the security best practices before enabling it with more than one controller. |
 | genericTargets | object | `{"enabled":false,"resources":[]}` | Enable support for generic targets (ConfigMaps, Custom Resources). Warning: Using generic target. Make sure access policies and encryption are properly configured. When enabled, this grants the controller permissions to create/update/delete ConfigMaps and optionally other resource types specified in generic.resources. |
 | genericTargets.enabled | bool | `false` | Enable generic target support |
 | genericTargets.resources | list | `[]` | List of additional resource types to grant permissions for. Each entry should specify apiGroup, resources, and verbs. Example: resources:   - apiGroup: "argoproj.io"     resources: ["applications"]     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"] |
