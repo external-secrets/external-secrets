@@ -386,6 +386,9 @@ const (
 // SecretStoreCoarseCapabilities summarizes the fine capabilities of a SecretStore as read and/or write.
 type SecretStoreCoarseCapabilities string
 
+// SecretStoreCapabilities is an alias for compatibility reasons.
+type SecretStoreCapabilities = SecretStoreCoarseCapabilities
+
 // These are the valid capabilities of a secret store.
 const (
 	// SecretStoreReadOnly indicates that the store can only read secrets.

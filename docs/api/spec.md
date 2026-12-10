@@ -11608,6 +11608,11 @@ SecretStoreStatus
 </tr>
 </tbody>
 </table>
+<h3 id="external-secrets.io/v1.SecretStoreCapabilities">SecretStoreCapabilities
+</h3>
+<p>
+<p>SecretStoreCapabilities is an alias for compatibility reasons.</p>
+</p>
 <h3 id="external-secrets.io/v1.SecretStoreCoarseCapabilities">SecretStoreCoarseCapabilities
 (<code>string</code> alias)</p></h3>
 <p>
