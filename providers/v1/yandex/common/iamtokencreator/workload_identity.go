@@ -95,7 +95,7 @@ func NewWorkloadIdentity(
 		audiences:    fmt.Sprintf("%q", auth.ServiceAccountRef.Audiences),
 		endpoint:     endpoint,
 	}
-	return &WorkloadIdentity{clock: clk, client: &http.Client{Transport: transport}, key: key, subjectToken: subjectToken}, nil
+	return &WorkloadIdentity{clock: clk, client: newTokenExchangeClient(transport), key: key, subjectToken: subjectToken}, nil
 }
 
 // CacheKey identifies the store, both service accounts, the audiences, and the exchange endpoint.
@@ -187,4 +187,11 @@ func tokenExchangeEndpoint() (string, error) {
 		return "", fmt.Errorf("%s must be an absolute HTTPS URL without user information or a fragment", tokenExchangeEndpointEnv)
 	}
 	return raw, nil
+}
+
+func newTokenExchangeClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

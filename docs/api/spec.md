@@ -15375,7 +15375,8 @@ External Secrets meta/v1.ServiceAccountSelector
 </em>
 </td>
 <td>
-<p>ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.</p>
+<p>ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+A ClusterSecretStore must set the namespace. A SecretStore may only reference its own namespace.</p>
 </td>
 </tr>
 </tbody>

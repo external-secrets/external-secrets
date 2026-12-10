@@ -39,6 +39,7 @@ type YandexWorkloadIdentityAuth struct {
 	YandexCloudServiceAccountID string `json:"yandexCloudServiceAccountID"`
 
 	// ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+	// A ClusterSecretStore must set the namespace. A SecretStore may only reference its own namespace.
 	// +kubebuilder:validation:XValidation:rule="has(self.audiences) && size(self.audiences) > 0",message="at least one federation audience is required"
 	ServiceAccountRef esmeta.ServiceAccountSelector `json:"serviceAccountRef"`
 }

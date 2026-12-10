@@ -20,7 +20,9 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -35,7 +37,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 func exchangeToken(ctx context.Context, transport http.RoundTripper, endpoint, subjectToken, serviceAccountID string) (*Token, error) {
 	creator := &WorkloadIdentity{
 		clock:        clock.NewFakeClock(),
-		client:       &http.Client{Transport: transport},
+		client:       newTokenExchangeClient(transport),
 		key:          workloadIdentityKey{endpoint: endpoint, cloudSA: serviceAccountID},
 		subjectToken: subjectToken,
 	}
@@ -58,6 +60,21 @@ func TestWorkloadIdentityInvalidEndpoint(t *testing.T) {
 			require.NotContains(t, err.Error(), endpoint)
 		})
 	}
+}
+
+func TestWorkloadIdentityRejectsRedirects(t *testing.T) {
+	var redirected atomic.Bool
+	mux := http.NewServeMux()
+	mux.Handle("/oauth/token", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		redirected.Store(true)
+		_, _ = io.WriteString(w, `{"access_token":"iam","token_type":"Bearer","expires_in":3600}`)
+	})
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	_, err := exchangeToken(t.Context(), server.Client().Transport, server.URL+"/oauth/token", "test-jwt", "cloud-sa")
+	require.ErrorContains(t, err, "HTTP 307")
+	require.False(t, redirected.Load())
 }
 
 func TestWorkloadIdentityExchangeErrors(t *testing.T) {
