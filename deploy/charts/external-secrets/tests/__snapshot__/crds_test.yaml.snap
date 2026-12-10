@@ -7522,7 +7522,9 @@ should match snapshot of default values:
                   description: SecretStoreStatus defines the observed state of the SecretStore.
                   properties:
                     capabilities:
-                      description: SecretStoreCapabilities defines the possible operations a SecretStore can do.
+                      description: |-
+                        Capabilities is derived from FineCapabilities: the store reads when the provider
+                        implements GetSecret, GetSecretMap or GetAllSecrets, and writes when it implements PushSecret.
                       type: string
                     conditions:
                       items:
@@ -7544,6 +7546,13 @@ should match snapshot of default values:
                           - status
                           - type
                         type: object
+                      type: array
+                    fineCapabilities:
+                      description: |-
+                        FineCapabilities lists the SecretsClient methods the provider implements for this store.
+                        It is what the provider declares, not what the store's credentials are allowed to do.
+                      items:
+                        type: string
                       type: array
                   type: object
               type: object
