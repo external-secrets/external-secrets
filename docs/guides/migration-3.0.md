@@ -243,7 +243,8 @@ certController:
 
 An empty component override inherits the global value; it does not bypass a nonempty global minimum. Check `extraArgs`, `webhook.extraArgs`, and `certController.extraArgs` too, and remove any legacy `tls-min-version` arguments. Updating only the global value does not fix a legacy component override.
 
-The chart refuses `1.0` and `1.1` in these three values when it renders, so `helm upgrade` stops before anything is applied. It does not inspect `extraArgs`: a legacy value passed there stops the component at startup instead.
+The chart refuses `1.0` and `1.1` in these three values when it renders the component that uses them, so `helm upgrade` stops before anything is applied. A disabled webhook or certificate controller does not check its value, so enabling it later can make `helm upgrade` fail.
+It does not inspect `extraArgs`: a legacy value passed there stops the component at startup instead.
 
 #### Manifests and CLI installations
 

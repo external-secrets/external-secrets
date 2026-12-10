@@ -87,7 +87,7 @@ The controller, certcontroller, and webhook use the same TLS settings. The webho
 - Unset TLS flags leave Go's defaults unchanged, including its current minimum of TLS 1.2 and automatic cipher-suite and key-exchange selection. Prefer these defaults unless you need a specific security profile.
 - `--tls-min-version` accepts only `1.2` or `1.3`. **Breaking change:** TLS 1.0 and 1.1 are rejected. Remove those overrides to use Go defaults, or set `1.2` or `1.3` explicitly.
 - `--tls-ciphers` accepts only suites returned by [`tls.CipherSuites()`](https://pkg.go.dev/crypto/tls#CipherSuites), excluding suites Go marks insecure. It configures TLS 1.2 only; Go selects TLS 1.3 suites automatically.
-- With `--enable-http2=true`, the cipher list is not checked at startup. Go refuses any HTTP/2 connection negotiated with a cipher that HTTP/2 forbids (the `_CBC_SHA` suites), so a custom list made only of those refuses TLS 1.2 clients.
+- With `--enable-http2=true`, Go refuses any HTTP/2 connection negotiated with a cipher that HTTP/2 forbids (the `_CBC_SHA` suites), so a custom list made only of those refuses TLS 1.2 clients that negotiate HTTP/2.
 - `--tls-curve-preferences` restricts key exchange to the listed curves. An entry is a curve name as Go prints it (`X25519`, `CurveP256`, `X25519MLKEM768`), its decimal ID (`29`, `23`, `4588`), or one of the aliases `P-256`, `P256`, `P-384`, `P384`, `P-521`, `P521`.
     - ESO keeps no list of curves. Any curve known to the Go toolchain that built ESO is accepted, so a curve added by a newer Go becomes selectable without an ESO change.
     - An entry Go does not know stops startup. Go itself ignores such an entry silently, and a list without any known curve would start a listener that fails every handshake.
