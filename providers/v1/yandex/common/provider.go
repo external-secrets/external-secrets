@@ -293,18 +293,13 @@ func (p *YandexCloudProvider) validatedInput(store esv1.GenericStore) (*SecretsC
 	if err != nil {
 		return nil, err
 	}
-	if err := validateAuth(store, input.Auth); err != nil {
-		return nil, err
+	if input.Auth.WorkloadIdentity != nil {
+		if input.Auth.AuthorizedKey != (esmeta.SecretKeySelector{}) {
+			return nil, errors.New("Yandex auth.jwt and authorizedKeySecretRef are mutually exclusive")
+		}
+		if err := iamtokencreator.ValidateWorkloadIdentity(store, input.Auth.WorkloadIdentity); err != nil {
+			return nil, err
+		}
 	}
 	return input, nil
-}
-
-func validateAuth(store esv1.GenericStore, auth esv1.YandexAuth) error {
-	if auth.WorkloadIdentity == nil {
-		return nil
-	}
-	if auth.AuthorizedKey != (esmeta.SecretKeySelector{}) {
-		return errors.New("Yandex auth.jwt and authorizedKeySecretRef are mutually exclusive")
-	}
-	return iamtokencreator.ValidateWorkloadIdentity(store, auth.WorkloadIdentity)
 }

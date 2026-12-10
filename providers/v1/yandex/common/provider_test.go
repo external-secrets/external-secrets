@@ -142,7 +142,10 @@ func TestWorkloadIdentityValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			auth := esv1.YandexAuth{WorkloadIdentity: workloadIdentity.DeepCopy(), AuthorizedKey: tc.key}
 			auth.WorkloadIdentity.ServiceAccountRef.Namespace = tc.namespace
-			err := validateAuth(tc.store, auth)
+			p := &YandexCloudProvider{adaptInputFunc: func(esv1.GenericStore) (*SecretsClientInput, error) {
+				return &SecretsClientInput{Auth: auth}, nil
+			}}
+			_, err := p.ValidateStore(tc.store)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				return
