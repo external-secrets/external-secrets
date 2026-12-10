@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"regexp"
 	"strings"
@@ -384,10 +385,55 @@ func TestReverseKeys(t *testing.T) {
 	}
 }
 
-func TestValidate(t *testing.T) {
-	err := NetworkValidate("http://google.com", 10*time.Second)
-	if err != nil {
-		t.Errorf("Connection problem: %v", err)
+func TestNetworkValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		network string
+		address string
+		host    string
+	}{
+		{name: "IPv4", network: "tcp4", address: "127.0.0.1:0"},
+		{name: "DNS hostname", network: "tcp4", address: "127.0.0.1:0", host: "localhost"},
+		{name: "IPv6", network: "tcp6", address: "[::1]:0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listener, err := net.Listen(tt.network, tt.address)
+			if err != nil {
+				if tt.network == "tcp6" {
+					t.Skipf("IPv6 loopback is unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = listener.Close() })
+
+			address := listener.Addr().String()
+			if tt.host != "" {
+				address = fmt.Sprintf("%s:%d", tt.host, listener.Addr().(*net.TCPAddr).Port)
+			}
+			assert.NoError(t, NetworkValidate("https://"+address, time.Second))
+		})
+	}
+}
+
+func TestNetworkValidateDefaultPort(t *testing.T) {
+	for _, endpoint := range []string{"https://127.0.0.1", "https://localhost", "https://[::1]"} {
+		t.Run(endpoint, func(t *testing.T) {
+			err := NetworkValidate(endpoint, time.Second)
+			if err == nil {
+				return
+			}
+
+			// A listener on port 443 is not required, but the dial address must be valid.
+			var opErr *net.OpError
+			if !assert.ErrorAs(t, err, &opErr) {
+				return
+			}
+			address, ok := opErr.Addr.(*net.TCPAddr)
+			if assert.True(t, ok, "expected a TCP dial address") {
+				assert.Equal(t, 443, address.Port)
+			}
+		})
 	}
 }
 
