@@ -170,6 +170,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		return nil, fmt.Errorf("failed to create IAM token: %w", err)
 	}
 	getter, err := p.connections.getOrCreate(ctx, newConnectionKey(input.APIEndpoint, caCertificateData), func(ctx context.Context) (SecretGetter, error) {
+		p.logger.Info("creating SecretGetter", "apiEndpoint", input.APIEndpoint)
 		return p.newSecretGetterFunc(ctx, input.APIEndpoint, iamToken.Token, caCertificateData)
 	})
 	if err != nil {

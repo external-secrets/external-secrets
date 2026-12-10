@@ -168,7 +168,8 @@ func (c *WorkloadIdentity) parseTokenExchangeResponse(body io.Reader) (*Token, e
 }
 
 func (k workloadIdentityKey) String() string {
-	return fmt.Sprintf("workload identity %s of Yandex Cloud service account %s", k.kubernetesSA, k.cloudSA)
+	return fmt.Sprintf("workload identity of store %s: Kubernetes service account %s, audiences %s, Yandex Cloud service account %s",
+		k.storeName, k.kubernetesSA, k.audiences, k.cloudSA)
 }
 
 func serviceAccountName(store esv1.GenericStore, ref esmeta.ServiceAccountSelector) (types.NamespacedName, error) {
