@@ -2454,3 +2454,13 @@ func TestProviderValidateStore(t *testing.T) {
 		})
 	}
 }
+
+func TestCapabilitiesEnvironmentIsReadOnly(t *testing.T) {
+	store := func(config v1.OnePasswordSDKProvider) v1.GenericStore {
+		return &v1.SecretStore{Spec: v1.SecretStoreSpec{Provider: &v1.SecretStoreProvider{OnePasswordSDK: &config}}}
+	}
+	p := &Provider{}
+	assert.Contains(t, p.Capabilities(store(v1.OnePasswordSDKProvider{Vault: "vault"})), v1.CapabilityPushSecret)
+	assert.NotContains(t, p.Capabilities(store(v1.OnePasswordSDKProvider{Environment: "env"})), v1.CapabilityPushSecret)
+	assert.Contains(t, p.Capabilities(store(v1.OnePasswordSDKProvider{Environment: "env"})), v1.CapabilityGetSecret)
+}
