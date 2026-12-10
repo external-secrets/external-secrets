@@ -156,6 +156,10 @@ func (r *Reconciler) reconcile(ctx context.Context, log logr.Logger, clusterExte
 	}
 
 	failedNamespaces := r.deleteOutdatedExternalSecrets(ctx, log, namespaces, esName, owned.Items)
+	var cleanupErr error
+	for _, err := range failedNamespaces {
+		cleanupErr = errors.Join(cleanupErr, err)
+	}
 
 	provisionedNamespaces := r.gatherProvisionedNamespaces(ctx, log, clusterExternalSecret, namespaces, esName, failedNamespaces)
 
@@ -165,6 +169,10 @@ func (r *Reconciler) reconcile(ctx context.Context, log logr.Logger, clusterExte
 	clusterExternalSecret.Status.FailedNamespaces = toNamespaceFailures(failedNamespaces)
 	sort.Strings(provisionedNamespaces)
 	clusterExternalSecret.Status.ProvisionedNamespaces = provisionedNamespaces
+
+	if cleanupErr != nil {
+		return ctrl.Result{}, fmt.Errorf("could not delete outdated ExternalSecrets: %w", cleanupErr)
+	}
 
 	// Check if any failures are due to conflicts - if so, requeue immediately
 	for _, err := range failedNamespaces {
@@ -189,6 +197,10 @@ func (r *Reconciler) gatherProvisionedNamespaces(
 	for _, namespace := range namespaces {
 		// A namespace being deleted takes its ExternalSecret with it.
 		if namespace.DeletionTimestamp != nil {
+			continue
+		}
+		// An obsolete child may still be writing this namespace's target.
+		if _, cleanupFailed := failedNamespaces[namespace.Name]; cleanupFailed {
 			continue
 		}
 		var existingES esv1.ExternalSecret

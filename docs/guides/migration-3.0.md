@@ -224,6 +224,7 @@ Release 3.0 no longer sets them. The namespace finalizer did not prevent the err
 * `kubectl delete clusterexternalsecret <name> --cascade=orphan` keeps every `ExternalSecret`. Before 3.0 the controller deleted some of them.
 * Deleting a namespace no longer depends on the controller.
 * The controller finds the `ExternalSecret`s to delete by their owner reference, no longer by `status.provisionedNamespaces`. When a namespace is not selected anymore, or when `externalSecretName` changes, every `ExternalSecret` that the `ClusterExternalSecret` owns and no longer wants is deleted, including the ones its status did not list.
+* A failed deletion of an outdated `ExternalSecret` is reported in `status.failedNamespaces` and retried with error backoff, independently of `refreshTime` (including `0`). Creation and updates for that CES are skipped in affected namespaces until deletion is accepted or the obsolete child is already absent; other namespaces and CES objects still reconcile. This does not wait for finalizers or garbage collection to finish.
 * A namespace deleted while the controller creates an `ExternalSecret` or its target in it is no longer reported as a failure: no error is logged, the namespace is not added to `status.failedNamespaces`, and the `ExternalSecret` is not set to `Ready=False`.
 
 ### Cleanup of the old finalizers
