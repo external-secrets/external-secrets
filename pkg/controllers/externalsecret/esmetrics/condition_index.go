@@ -51,16 +51,18 @@ func labelValues(labels prometheus.Labels) []string {
 	return lvs
 }
 
-// setConditionSeries sets a series and records it in the index.
+// setConditionSeries sets a series and records it in the index. The gauge is
+// written under the index lock so a concurrent delete cannot run between the
+// write and the record.
 func setConditionSeries(g *prometheus.GaugeVec, labels prometheus.Labels, value float64) {
-	g.With(labels).Set(value)
-
 	ek := esKey{namespace: labels["namespace"], name: labels["name"]}
 	ck := conditionKey{condition: labels["condition"], status: labels["status"]}
 	lvs := labelValues(labels)
 
 	condIndex.mu.Lock()
 	defer condIndex.mu.Unlock()
+	g.With(labels).Set(value)
+
 	byCond := condIndex.entries[ek]
 	if byCond == nil {
 		byCond = map[conditionKey][][]string{}
