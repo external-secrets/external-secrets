@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
 	"github.com/external-secrets/external-secrets/runtime/oidc"
 )
@@ -76,12 +78,9 @@ func NewWorkloadIdentity(
 	if err != nil {
 		return nil, err
 	}
-	serviceAccount := types.NamespacedName{
-		Name:      auth.ServiceAccountRef.Name,
-		Namespace: store.GetNamespace(),
-	}
-	if store.GetKind() == esv1.ClusterSecretStoreKind {
-		serviceAccount.Namespace = *auth.ServiceAccountRef.Namespace
+	serviceAccount, err := serviceAccountName(store, auth.ServiceAccountRef)
+	if err != nil {
+		return nil, err
 	}
 	subjectToken, err := requestServiceAccountToken(ctx, kube, serviceAccount, auth.ServiceAccountRef.Audiences)
 	if err != nil {
@@ -96,6 +95,19 @@ func NewWorkloadIdentity(
 		endpoint:     endpoint,
 	}
 	return &WorkloadIdentity{clock: clk, client: newTokenExchangeClient(transport), key: key, subjectToken: subjectToken}, nil
+}
+
+// ValidateWorkloadIdentity checks the identity fields and the service account namespace for the store kind.
+func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkloadIdentityAuth) error {
+	ref := auth.ServiceAccountRef
+	if auth.YandexCloudServiceAccountID == "" || ref.Name == "" {
+		return errors.New("Yandex auth.jwt requires yandexCloudServiceAccountID and serviceAccountRef.name")
+	}
+	if len(ref.Audiences) == 0 || slices.Contains(ref.Audiences, "") {
+		return errors.New("Yandex auth.jwt requires non-empty serviceAccountRef.audiences")
+	}
+	_, err := serviceAccountName(store, ref)
+	return err
 }
 
 // CacheKey identifies the store, both service accounts, the audiences, and the exchange endpoint.
@@ -157,6 +169,19 @@ func (c *WorkloadIdentity) parseTokenExchangeResponse(body io.Reader) (*Token, e
 
 func (k workloadIdentityKey) String() string {
 	return fmt.Sprintf("workload identity %s of Yandex Cloud service account %s", k.kubernetesSA, k.cloudSA)
+}
+
+func serviceAccountName(store esv1.GenericStore, ref esmeta.ServiceAccountSelector) (types.NamespacedName, error) {
+	name := types.NamespacedName{Name: ref.Name, Namespace: store.GetNamespace()}
+	if store.GetKind() == esv1.ClusterSecretStoreKind {
+		if ref.Namespace == nil || *ref.Namespace == "" {
+			return types.NamespacedName{}, errors.New("Yandex auth.jwt requires serviceAccountRef.namespace for ClusterSecretStore")
+		}
+		name.Namespace = *ref.Namespace
+	} else if ref.Namespace != nil && *ref.Namespace != store.GetNamespace() {
+		return types.NamespacedName{}, errors.New("Yandex auth.jwt must reference a service account in the SecretStore namespace")
+	}
+	return name, nil
 }
 
 func requestServiceAccountToken(ctx context.Context, kube kclient.Client, serviceAccount types.NamespacedName, audiences []string) (string, error) {

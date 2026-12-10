@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -104,8 +103,8 @@ type NewIAMTokenCreatorFunc func(
 	ctx context.Context,
 	kube kclient.Client,
 	store esv1.GenericStore,
+	namespace string,
 	input *SecretsClientInput,
-	authorizedKey *iamkey.Key,
 	caCertificate []byte,
 	clk clock.Clock,
 ) (iamtokencreator.Creator, error)
@@ -144,11 +143,6 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		return nil, err
 	}
 
-	authorizedKey, err := resolveAuthorizedKey(ctx, kube, store.GetKind(), namespace, input.Auth.AuthorizedKey)
-	if err != nil {
-		return nil, err
-	}
-
 	var caCertificateData []byte
 	if input.CACertificate != nil {
 		caCert, err := resolvers.SecretKeyRef(
@@ -167,9 +161,9 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
 
-	creator, err := p.newIAMTokenCreator(ctx, kube, store, input, authorizedKey, caCertificateData, p.clock)
+	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, caCertificateData, p.clock)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create IAM token: %w", err)
+		return nil, err
 	}
 	iamToken, err := p.cachedIAMToken(ctx, creator)
 	if err != nil {
@@ -190,8 +184,8 @@ func NewIAMTokenCreator(
 	ctx context.Context,
 	kube kclient.Client,
 	store esv1.GenericStore,
+	namespace string,
 	input *SecretsClientInput,
-	authorizedKey *iamkey.Key,
 	caCertificate []byte,
 	clk clock.Clock,
 ) (iamtokencreator.Creator, error) {
@@ -202,7 +196,11 @@ func NewIAMTokenCreator(
 			return nil, err
 		}
 		return creator, nil
-	case authorizedKey != nil:
+	case input.Auth.AuthorizedKey.Name != "":
+		authorizedKey, err := resolveAuthorizedKey(ctx, kube, store.GetKind(), namespace, &input.Auth.AuthorizedKey)
+		if err != nil {
+			return nil, err
+		}
 		return &iamtokencreator.AuthorizedKey{
 			APIEndpoint:   input.APIEndpoint,
 			CACertificate: caCertificate,
@@ -216,11 +214,8 @@ func NewIAMTokenCreator(
 	}
 }
 
-func resolveAuthorizedKey(ctx context.Context, kube kclient.Client, storeKind, namespace string, ref esmeta.SecretKeySelector) (*iamkey.Key, error) {
-	if ref.Name == "" {
-		return nil, nil
-	}
-	key, err := resolvers.SecretKeyRef(ctx, kube, storeKind, namespace, &ref)
+func resolveAuthorizedKey(ctx context.Context, kube kclient.Client, storeKind, namespace string, ref *esmeta.SecretKeySelector) (*iamkey.Key, error) {
+	key, err := resolvers.SecretKeyRef(ctx, kube, storeKind, namespace, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -298,31 +293,18 @@ func (p *YandexCloudProvider) validatedInput(store esv1.GenericStore) (*SecretsC
 	if err != nil {
 		return nil, err
 	}
-	if input.Auth.WorkloadIdentity != nil {
-		if err := validateWorkloadIdentity(store, input.Auth); err != nil {
-			return nil, err
-		}
+	if err := validateAuth(store, input.Auth); err != nil {
+		return nil, err
 	}
 	return input, nil
 }
 
-func validateWorkloadIdentity(store esv1.GenericStore, auth esv1.YandexAuth) error {
+func validateAuth(store esv1.GenericStore, auth esv1.YandexAuth) error {
+	if auth.WorkloadIdentity == nil {
+		return nil
+	}
 	if auth.AuthorizedKey != (esmeta.SecretKeySelector{}) {
 		return errors.New("Yandex auth.jwt and authorizedKeySecretRef are mutually exclusive")
 	}
-	ref := auth.WorkloadIdentity.ServiceAccountRef
-	if auth.WorkloadIdentity.YandexCloudServiceAccountID == "" || ref.Name == "" {
-		return errors.New("Yandex auth.jwt requires yandexCloudServiceAccountID and serviceAccountRef.name")
-	}
-	if len(ref.Audiences) == 0 || slices.Contains(ref.Audiences, "") {
-		return errors.New("Yandex auth.jwt requires non-empty serviceAccountRef.audiences")
-	}
-	if store.GetKind() == esv1.ClusterSecretStoreKind {
-		if ref.Namespace == nil || *ref.Namespace == "" {
-			return errors.New("Yandex auth.jwt requires serviceAccountRef.namespace for ClusterSecretStore")
-		}
-	} else if ref.Namespace != nil && *ref.Namespace != store.GetNamespace() {
-		return errors.New("Yandex auth.jwt must reference a service account in the SecretStore namespace")
-	}
-	return nil
+	return iamtokencreator.ValidateWorkloadIdentity(store, auth.WorkloadIdentity)
 }

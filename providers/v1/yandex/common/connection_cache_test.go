@@ -55,10 +55,14 @@ func (c fakeTokenCreator) CacheKey() iamtokencreator.CacheKey { return c.key }
 func (c fakeTokenCreator) Create(ctx context.Context) (*IamToken, error) { return c.fn(ctx) }
 
 func fakeTokenCreators(newToken func(authorizedKey *iamkey.Key) *IamToken) NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, input *SecretsClientInput, authorizedKey *iamkey.Key, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := NewIAMTokenCreator(ctx, kube, store, input, authorizedKey, caCertificate, clk)
+	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, namespace string, input *SecretsClientInput, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := NewIAMTokenCreator(ctx, kube, store, namespace, input, caCertificate, clk)
 		if err != nil {
 			return nil, err
+		}
+		var authorizedKey *iamkey.Key
+		if c, ok := creator.(*iamtokencreator.AuthorizedKey); ok {
+			authorizedKey = c.Key
 		}
 		return fakeTokenCreator{creator.CacheKey(), func(context.Context) (*IamToken, error) { return newToken(authorizedKey), nil }}, nil
 	}
