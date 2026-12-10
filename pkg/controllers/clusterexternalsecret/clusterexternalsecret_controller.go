@@ -54,6 +54,8 @@ type Reconciler struct {
 	Log             logr.Logger
 	Scheme          *runtime.Scheme
 	RequeueInterval time.Duration
+	// CleanupLegacyFinalizers removes ClusterExternalSecretFinalizer from the ClusterExternalSecrets that carry it.
+	CleanupLegacyFinalizers bool
 }
 
 const (
@@ -63,10 +65,12 @@ const (
 	errGetExistingES        = "could not get existing ExternalSecret"
 	errNamespacesFailed     = "one or more namespaces failed"
 
-	// ClusterExternalSecretFinalizer is the finalizer for ClusterExternalSecret resources.
-	// This finalizer ensures that all ExternalSecrets created by the ClusterExternalSecret
-	// are properly cleaned up before the ClusterExternalSecret is deleted, preventing orphaned resources.
+	// ClusterExternalSecretFinalizer was set on every ClusterExternalSecret by releases before 3.0.
+	// It is no longer added, only removed. To be dropped in 4.0 with the legacy finalizer cleanup.
 	ClusterExternalSecretFinalizer = "externalsecrets.external-secrets.io/clusterexternalsecret-cleanup"
+
+	// indexESOwnerField indexes ExternalSecrets by the name of the ClusterExternalSecret that controls them.
+	indexESOwnerField = ".metadata.ownerClusterExternalSecret"
 )
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -95,35 +99,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	// Handle deletion with finalizer
-	// When a ClusterExternalSecret is being deleted, we need to ensure all created ExternalSecrets
-	// and namespace finalizers are cleaned up to prevent resource leaks and namespace deletion blocking.
-	if clusterExternalSecret.DeletionTimestamp != nil {
-		// Always attempt cleanup to handle edge case where finalizer might be removed externally
-		if err := r.cleanupExternalSecrets(ctx, log, &clusterExternalSecret); err != nil {
-			log.Error(err, "failed to cleanup ExternalSecrets")
-			return ctrl.Result{}, err
-		}
-
-		// Remove finalizer from ClusterExternalSecret if it exists
+	if r.CleanupLegacyFinalizers && controllerutil.ContainsFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer) {
 		patch := client.MergeFrom(clusterExternalSecret.DeepCopy())
-		if controllerutil.RemoveFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer) {
-			if err := r.Patch(ctx, &clusterExternalSecret, patch); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
-	}
-
-	// Add finalizer if it doesn't exist
-	// This ensures the ClusterExternalSecret cannot be deleted until we've cleaned up all
-	// ExternalSecrets it created and removed our finalizers from namespaces.
-	patch := client.MergeFrom(clusterExternalSecret.DeepCopy())
-	if controllerutil.AddFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer) {
+		controllerutil.RemoveFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer)
 		if err := r.Patch(ctx, &clusterExternalSecret, patch); err != nil {
 			return ctrl.Result{}, err
 		}
-		// Return immediately after update to let the change propagate
+		log.Info("removed legacy finalizer", "finalizer", ClusterExternalSecretFinalizer)
+	}
+
+	// Nothing to do on deletion: garbage collection deletes the ExternalSecrets through their owner reference.
+	if clusterExternalSecret.DeletionTimestamp != nil {
 		return ctrl.Result{}, nil
 	}
 
@@ -143,12 +129,6 @@ func (r *Reconciler) reconcile(ctx context.Context, log logr.Logger, clusterExte
 	if esName == "" {
 		esName = clusterExternalSecret.ObjectMeta.Name
 	}
-	if prevName := clusterExternalSecret.Status.ExternalSecretName; prevName != "" && prevName != esName {
-		// ExternalSecretName has changed, so remove the old ones
-		if err := r.removeOldSecrets(ctx, log, clusterExternalSecret, prevName); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
 	clusterExternalSecret.Status.ExternalSecretName = esName
 
 	selectors := []*metav1.LabelSelector{}
@@ -158,9 +138,9 @@ func (r *Reconciler) reconcile(ctx context.Context, log logr.Logger, clusterExte
 	selectors = append(selectors, clusterExternalSecret.Spec.NamespaceSelectors...)
 
 	namespaces, err := esutils.GetTargetNamespaces(ctx, r.Client, clusterExternalSecret.Spec.Namespaces, selectors)
-	var managedNamespaces []string
+	var owned esv1.ExternalSecretList
 	if err == nil {
-		managedNamespaces, err = r.managedNamespaces(ctx, clusterExternalSecret)
+		err = r.List(ctx, &owned, client.MatchingFields{indexESOwnerField: clusterExternalSecret.Name})
 	}
 	if err != nil {
 		log.Error(err, "failed to get target Namespaces")
@@ -175,7 +155,7 @@ func (r *Reconciler) reconcile(ctx context.Context, log logr.Logger, clusterExte
 		return ctrl.Result{}, err
 	}
 
-	failedNamespaces := r.deleteOutdatedExternalSecrets(ctx, log, clusterExternalSecret, namespaces, esName, managedNamespaces)
+	failedNamespaces := r.deleteOutdatedExternalSecrets(ctx, log, namespaces, esName, owned.Items)
 
 	provisionedNamespaces := r.gatherProvisionedNamespaces(ctx, log, clusterExternalSecret, namespaces, esName, failedNamespaces)
 
@@ -207,13 +187,8 @@ func (r *Reconciler) gatherProvisionedNamespaces(
 ) []string {
 	var provisionedNamespaces []string
 	for _, namespace := range namespaces {
-		// If namespace is being deleted, remove our finalizer to allow deletion to proceed
+		// A namespace being deleted takes its ExternalSecret with it.
 		if namespace.DeletionTimestamp != nil {
-			log.Info("namespace is being deleted, removing finalizer", "namespace", namespace.Name)
-			if err := r.removeNamespaceFinalizer(ctx, log, &namespace, clusterExternalSecret.Name); err != nil {
-				log.Error(err, "failed to remove finalizer from terminating namespace", "namespace", namespace.Name)
-				// Don't add to failedNamespaces - this is cleanup, not provisioning
-			}
 			continue
 		}
 		var existingES esv1.ExternalSecret
@@ -233,6 +208,11 @@ func (r *Reconciler) gatherProvisionedNamespaces(
 		}
 
 		if err := r.createOrUpdateExternalSecret(ctx, clusterExternalSecret, namespace, esName, clusterExternalSecret.Spec.ExternalSecretMetadata); err != nil {
+			// The namespace was deleted after it was listed: this is not a failure.
+			if apierrors.HasStatusCause(err, v1.NamespaceTerminatingCause) {
+				log.V(1).Info("namespace is being deleted, skipping", "namespace", namespace.Name)
+				continue
+			}
 			// If conflict, don't log as error - just add to failed namespaces for retry
 			if apierrors.IsConflict(err) {
 				log.V(1).Info("conflict while updating namespace, will retry", "namespace", namespace.Name)
@@ -249,170 +229,6 @@ func (r *Reconciler) gatherProvisionedNamespaces(
 	return provisionedNamespaces
 }
 
-func (r *Reconciler) removeOldSecrets(ctx context.Context, log logr.Logger, clusterExternalSecret *esv1.ClusterExternalSecret, prevName string) error {
-	var (
-		failedNamespaces = map[string]error{}
-		lastErr          error
-	)
-	for _, ns := range clusterExternalSecret.Status.ProvisionedNamespaces {
-		if err := r.deleteExternalSecret(ctx, prevName, clusterExternalSecret.Name, ns); err != nil {
-			log.Error(err, "could not delete ExternalSecret")
-			failedNamespaces[ns] = err
-			lastErr = err
-		}
-	}
-	if len(failedNamespaces) > 0 {
-		condition := NewClusterExternalSecretCondition(failedNamespaces)
-		SetClusterExternalSecretCondition(clusterExternalSecret, *condition)
-		clusterExternalSecret.Status.FailedNamespaces = toNamespaceFailures(failedNamespaces)
-		return lastErr
-	}
-
-	return nil
-}
-
-// cleanupExternalSecrets removes all ExternalSecrets created by this ClusterExternalSecret
-// and removes the namespace finalizers we added. This uses a dual-finalizer strategy:
-// 1. ClusterExternalSecret has a finalizer to ensure cleanup happens
-// 2. Each namespace gets a CES-specific finalizer to prevent deletion race conditions
-// The namespace finalizer is named with the CES name to allow multiple CES resources
-// to provision into the same namespace independently.
-func (r *Reconciler) cleanupExternalSecrets(ctx context.Context, log logr.Logger, clusterExternalSecret *esv1.ClusterExternalSecret) error {
-	esName := r.getExternalSecretName(clusterExternalSecret)
-
-	namespaces, err := r.managedNamespaces(ctx, clusterExternalSecret)
-	if err != nil {
-		return err
-	}
-	for _, ns := range namespaces {
-		if cleanupErr := r.cleanupNamespaceResources(ctx, log, clusterExternalSecret, ns, esName); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
-		}
-	}
-
-	return err
-}
-
-// managedNamespaces returns the namespaces this ClusterExternalSecret may have left something in.
-// the ones in its status + the ones carrying its finalizer.
-// As of today, neither is enough alone:
-// Finalizer is not enough (race where we delete the finalizedr before deleting the ES)
-// Status is not enough (it only lists where the ES has been created. Finalizer is added regardless of ES creation success).
-func (r *Reconciler) managedNamespaces(ctx context.Context, clusterExternalSecret *esv1.ClusterExternalSecret) ([]string, error) {
-	var all v1.NamespaceList
-	if err := r.List(ctx, &all); err != nil {
-		return nil, fmt.Errorf("failed to list namespaces: %w", err)
-	}
-
-	finalizer := r.buildCESFinalizer(clusterExternalSecret.Name)
-	names := slices.Clone(clusterExternalSecret.Status.ProvisionedNamespaces)
-	for i := range all.Items {
-		if controllerutil.ContainsFinalizer(&all.Items[i], finalizer) && !slices.Contains(names, all.Items[i].Name) {
-			names = append(names, all.Items[i].Name)
-		}
-	}
-
-	return names, nil
-}
-
-// getExternalSecretName returns the name to use for ExternalSecrets.
-func (r *Reconciler) getExternalSecretName(clusterExternalSecret *esv1.ClusterExternalSecret) string {
-	if clusterExternalSecret.Status.ExternalSecretName != "" {
-		return clusterExternalSecret.Status.ExternalSecretName
-	}
-	return clusterExternalSecret.ObjectMeta.Name
-}
-
-// cleanupNamespaceResources handles cleanup for a single namespace.
-func (r *Reconciler) cleanupNamespaceResources(ctx context.Context, log logr.Logger, clusterExternalSecret *esv1.ClusterExternalSecret, namespaceName, esName string) error {
-	// Get the namespace
-	namespace, err := r.getNamespace(ctx, namespaceName)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			// Namespace already deleted, that's ok
-			return nil
-		}
-		return fmt.Errorf("failed to get namespace %s: %w", namespaceName, err)
-	}
-
-	// Remove namespace finalizer
-	if err := r.removeNamespaceFinalizer(ctx, log, namespace, clusterExternalSecret.Name); err != nil {
-		return err
-	}
-
-	// Delete ExternalSecret
-	if err := r.deleteExternalSecret(ctx, esName, clusterExternalSecret.Name, namespaceName); err != nil {
-		return fmt.Errorf("failed to delete ExternalSecret in namespace %s: %w", namespaceName, err)
-	}
-
-	return nil
-}
-
-// getNamespace fetches a namespace by name.
-func (r *Reconciler) getNamespace(ctx context.Context, name string) (*v1.Namespace, error) {
-	var namespace v1.Namespace
-	err := r.Get(ctx, types.NamespacedName{Name: name}, &namespace)
-	return &namespace, err
-}
-
-// removeNamespaceFinalizer removes the CES-specific finalizer from a namespace.
-func (r *Reconciler) removeNamespaceFinalizer(ctx context.Context, log logr.Logger, namespace *v1.Namespace, cesName string) error {
-	finalizer := r.buildCESFinalizer(cesName)
-
-	if !controllerutil.ContainsFinalizer(namespace, finalizer) {
-		return nil // Finalizer doesn't exist, nothing to do
-	}
-
-	return r.updateNamespaceRemoveFinalizer(ctx, log, namespace.Name, finalizer)
-}
-
-const (
-	cesFinalizerDomain     = "externalsecrets.external-secrets.io"
-	cesFinalizerPrefix     = "ces-"
-	maxFinalizerNamePart   = 63
-	finalizerHashSuffixLen = 8
-)
-
-// buildCESFinalizer creates the finalizer name for a CES.
-func (r *Reconciler) buildCESFinalizer(cesName string) string {
-	namePart := cesFinalizerPrefix + cesName
-	if len(namePart) > maxFinalizerNamePart {
-		hashSuffix := esutils.ObjectHash(cesName)[:finalizerHashSuffixLen]
-		maxNameLen := maxFinalizerNamePart - len(cesFinalizerPrefix) - len(hashSuffix) - 1
-		namePart = cesFinalizerPrefix + cesName[:maxNameLen] + "_" + hashSuffix
-	}
-	return cesFinalizerDomain + "/" + namePart
-}
-
-// updateNamespaceRemoveFinalizer removes a finalizer from a namespace with conflict handling.
-func (r *Reconciler) updateNamespaceRemoveFinalizer(ctx context.Context, log logr.Logger, namespaceName, finalizer string) error {
-	// Fetch the latest namespace to avoid conflicts
-	namespace, err := r.getNamespace(ctx, namespaceName)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil // Namespace deleted, that's OK
-		}
-		return fmt.Errorf("failed to get latest namespace %s: %w", namespaceName, err)
-	}
-
-	// Only update if the finalizer was actually removed
-	if controllerutil.RemoveFinalizer(namespace, finalizer) {
-		if err := r.Update(ctx, namespace); err != nil {
-			// Ignore NotFound (namespace deleted)
-			if apierrors.IsNotFound(err) {
-				log.V(1).Info("ignoring expected error during finalizer removal",
-					"namespace", namespaceName,
-					"error", err.Error())
-				return nil
-			}
-
-			return fmt.Errorf("failed to remove finalizer from namespace %s: %w", namespaceName, err)
-		}
-	}
-
-	return nil
-}
-
 func (r *Reconciler) createOrUpdateExternalSecret(
 	ctx context.Context,
 	clusterExternalSecret *esv1.ClusterExternalSecret,
@@ -420,11 +236,6 @@ func (r *Reconciler) createOrUpdateExternalSecret(
 	esName string,
 	esMetadata esv1.ExternalSecretMetadata,
 ) error {
-	// Add namespace finalizer first to prevent deletion race conditions
-	if err := r.ensureNamespaceFinalizer(ctx, &namespace, clusterExternalSecret.Name); err != nil {
-		return err
-	}
-
 	// Create or update the ExternalSecret
 	externalSecret := &esv1.ExternalSecret{
 		Namespace: namespace.Name,
@@ -459,112 +270,52 @@ func (r *Reconciler) createOrUpdateExternalSecret(
 	return nil
 }
 
-// ensureNamespaceFinalizer adds a CES-specific finalizer to the namespace if it doesn't exist.
-// This prevents the namespace from being deleted while we're managing ExternalSecrets in it.
-func (r *Reconciler) ensureNamespaceFinalizer(ctx context.Context, namespace *v1.Namespace, cesName string) error {
-	finalizer := r.buildCESFinalizer(cesName)
-
-	if controllerutil.ContainsFinalizer(namespace, finalizer) {
-		return nil // Already has finalizer
-	}
-
-	return r.addNamespaceFinalizer(ctx, namespace.Name, finalizer)
-}
-
-// addNamespaceFinalizer adds a finalizer to a namespace with conflict handling.
-func (r *Reconciler) addNamespaceFinalizer(ctx context.Context, namespaceName, finalizer string) error {
-	// Fetch the latest namespace to avoid conflicts
-	namespace, err := r.getNamespace(ctx, namespaceName)
-	if err != nil {
-		return fmt.Errorf("could not get latest namespace: %w", err)
-	}
-
-	// Only update if the finalizer was actually added
-	if controllerutil.AddFinalizer(namespace, finalizer) {
-		if err := r.Update(ctx, namespace); err != nil {
-			// If conflict, return error to trigger requeue
-			if apierrors.IsConflict(err) {
-				return err
-			}
-			return fmt.Errorf("could not add namespace finalizer: %w", err)
-		}
-	}
-
-	return nil
-}
-
-func (r *Reconciler) deleteExternalSecret(ctx context.Context, esName, cesName, namespace string) error {
-	var existingES esv1.ExternalSecret
-	err := r.Get(ctx, types.NamespacedName{
-		Name:      esName,
-		Namespace: namespace,
-	}, &existingES)
-	if err != nil {
-		// If we can't find it then just leave
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-
-	if !isExternalSecretOwnedBy(&existingES, cesName) {
-		return nil
-	}
-
-	err = r.Delete(ctx, &existingES, &client.DeleteOptions{})
-	if err != nil {
-		return fmt.Errorf("external secret in non matching namespace could not be deleted: %w", err)
-	}
-
-	return nil
-}
-
 func (r *Reconciler) deferPatch(ctx context.Context, log logr.Logger, clusterExternalSecret *esv1.ClusterExternalSecret, p client.Patch) {
 	if err := r.Status().Patch(ctx, clusterExternalSecret, p); err != nil {
 		log.Error(err, errPatchStatus)
 	}
 }
 
+// deleteOutdatedExternalSecrets deletes the ExternalSecrets that the ClusterExternalSecret owns but no longer wants:
+// their namespace is not selected anymore, or externalSecretName has changed.
+// A failed delete needs no marker: the ExternalSecret still exists, so the next reconcile finds it again.
 func (r *Reconciler) deleteOutdatedExternalSecrets(
 	ctx context.Context,
 	log logr.Logger,
-	clusterExternalSecret *esv1.ClusterExternalSecret,
 	namespaces []v1.Namespace,
 	esName string,
-	managedNamespaces []string,
+	owned []esv1.ExternalSecret,
 ) map[string]error {
+	selected := make(map[string]struct{}, len(namespaces))
+	for i := range namespaces {
+		selected[namespaces[i].Name] = struct{}{}
+	}
+
 	failedNamespaces := map[string]error{}
-	// Loop through existing namespaces first to make sure they still have our labels
-	for _, namespace := range getRemovedNamespaces(namespaces, managedNamespaces) {
-		err := r.cleanupNamespaceResources(ctx, log, clusterExternalSecret, namespace, esName)
-		if err != nil {
-			r.Log.Error(err, "unable to delete external secret")
-			failedNamespaces[namespace] = err
+	for i := range owned {
+		if _, ok := selected[owned[i].Namespace]; ok && owned[i].Name == esName {
+			continue
+		}
+		if err := client.IgnoreNotFound(r.Delete(ctx, &owned[i])); err != nil {
+			log.Error(err, "unable to delete external secret")
+			failedNamespaces[owned[i].Namespace] = err
 		}
 	}
 
 	return failedNamespaces
 }
 
-func isExternalSecretOwnedBy(es *esv1.ExternalSecret, cesName string) bool {
-	owner := metav1.GetControllerOf(es)
-	return owner != nil && schema.FromAPIVersionAndKind(owner.APIVersion, owner.Kind).GroupKind().String() == esv1.ClusterExtSecretGroupKind && owner.Name == cesName
+// ownerClusterExternalSecret returns the name of the ClusterExternalSecret that controls obj, or "" if none does.
+func ownerClusterExternalSecret(obj client.Object) string {
+	owner := metav1.GetControllerOf(obj)
+	if owner == nil || schema.FromAPIVersionAndKind(owner.APIVersion, owner.Kind).GroupKind().String() != esv1.ClusterExtSecretGroupKind {
+		return ""
+	}
+	return owner.Name
 }
 
-func getRemovedNamespaces(currentNSs []v1.Namespace, provisionedNSs []string) []string {
-	currentNSSet := map[string]struct{}{}
-	for _, currentNs := range currentNSs {
-		currentNSSet[currentNs.Name] = struct{}{}
-	}
-
-	var removedNSs []string
-	for _, ns := range provisionedNSs {
-		if _, ok := currentNSSet[ns]; !ok {
-			removedNSs = append(removedNSs, ns)
-		}
-	}
-
-	return removedNSs
+func isExternalSecretOwnedBy(es *esv1.ExternalSecret, cesName string) bool {
+	return ownerClusterExternalSecret(es) == cesName
 }
 
 func toNamespaceFailures(failedNamespaces map[string]error) []esv1.ClusterExternalSecretNamespaceFailure {
@@ -583,7 +334,18 @@ func toNamespaceFailures(failedNamespaces map[string]error) []esv1.ClusterExtern
 }
 
 // SetupWithManager sets up the controller with the Manager.
-func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, opts controller.Options) error {
+func (r *Reconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, opts controller.Options) error {
+	// With the index, listing what a ClusterExternalSecret owns costs the number of ExternalSecrets it owns,
+	// not the number in the cluster.
+	if err := mgr.GetFieldIndexer().IndexField(ctx, &esv1.ExternalSecret{}, indexESOwnerField, func(obj client.Object) []string {
+		if owner := ownerClusterExternalSecret(obj); owner != "" {
+			return []string{owner}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		WithOptions(opts).
 		For(&esv1.ClusterExternalSecret{}).

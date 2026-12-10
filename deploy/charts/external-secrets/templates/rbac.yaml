@@ -128,7 +128,7 @@ rules:
     - "get"
     - "list"
     - "watch"
-  {{- if .Values.processClusterExternalSecret }}
+  {{- if and .Values.cleanupLegacyFinalizers (not .Values.scopedRBAC) }}
   - apiGroups:
     - ""
     resources:

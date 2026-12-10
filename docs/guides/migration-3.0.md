@@ -1,9 +1,12 @@
 # Migration guide for 3.0 release
 
-Release 3.0 removes the `external-secrets.io/v1beta1` API version from the `ExternalSecret`, `ClusterExternalSecret`, `SecretStore` and `ClusterSecretStore` CRDs. `v1` is the only version left for these kinds. The Go package `apis/externalsecrets/v1beta1` is removed with it. So is the Helm value `crds.unsafeServeV1Beta1`: the 3.0 chart fails to install while that value is still `true`.
+Big items are:
+- Removal of v1beta1
+- Removal of finalizers on namespaces
 
-Up to 2.x the CRDs still listed `v1beta1`, so the Kubernetes API server could read objects that etcd holds in that version. With the 3.0 CRDs it cannot. Check every cluster **before** you upgrade:
+## tl;dr: for v1beta1
 
+Check every cluster **before** you upgrade:
 1. [Find out which case applies to you](#which-case-applies-to-you).
 2. If `v1beta1` is still served, [move every client to `v1`](#if-you-were-still-serving-v1beta1) and remove `crds.unsafeServeV1Beta1` from your values.
 3. If `v1beta1` is still listed in `status.storedVersions`, [migrate the stored objects](#if-you-were-not-serving-v1beta1-but-etcd-still-holds-v1beta1-objects).
@@ -11,14 +14,23 @@ Up to 2.x the CRDs still listed `v1beta1`, so the Kubernetes API server could re
 
 Steps 2 and 3 are done on your current 2.x release.
 
+## tl;dr: for finalizers on namespaces
+
+If you are running a single ESO controller on your cluster, you have nothing to do. (We automatically clean up the finalizers by default).
+If you are running multiple ESO controllers on a single cluster, you have to set a helm value until all your controllers are upgraded to 3.x, then unset such value.
+
 ## History of v1beta1
+
+Release 3.0 finally removes the `external-secrets.io/v1beta1` API version from the `ExternalSecret`, `ClusterExternalSecret`, `SecretStore` and `ClusterSecretStore` CRDs.
+`v1` is the only version left for these kinds. The Go package `apis/externalsecrets/v1beta1` is removed with it.
+So is the Helm value `crds.unsafeServeV1Beta1`: the 3.0 chart fails to install while that value is still `true`.
 
 | Release | Change |
 |---------|--------|
 | v0.16.0 | `v1` is introduced. New and updated objects are persisted in etcd as `v1`. |
 | v0.17.0 | `v1beta1` is deprecated and no longer served. |
 | v1.3.0  | The Helm value `crds.unsafeServeV1Beta1` is added to serve `v1beta1` again for a limited time. |
-| 3.0     | `v1beta1` and `crds.unsafeServeV1Beta1` are removed. The chart fails to install while the value is still `true`. |
+| 3.0     | `v1beta1` and `crds.unsafeServeV1Beta1` are removed. |
 
 ## Which case applies to you
 
@@ -52,7 +64,7 @@ Both cases can apply to the same cluster. `v1` must have `storage=true`: if it d
 
 This is your case if you installed the chart with `crds.unsafeServeV1Beta1: true`.
 
-### What happens when you upgrade to 3.0
+### What happens when you upgrade to 3.0 on this v1beta1 case
 
 The chart refuses to install while `crds.unsafeServeV1Beta1` is `true`. Helm stops before anything is applied:
 
@@ -77,7 +89,7 @@ Nothing brings `v1beta1` back: the value has to be removed. Once it is, and the 
     ensure CRDs are installed first
     ```
 
-### What to do before you upgrade
+### What to do before you upgrade in this case
 
 1. Find what still uses `v1beta1`.
 
@@ -120,7 +132,7 @@ Kubernetes persists an object in the version that was the storage version at the
 
 For each CRD, the API server records the versions that etcd may hold in `status.storedVersions`. It never removes an entry on its own. A cluster first installed before v0.16.0 therefore lists `v1beta1` until someone removes it, whether such objects are left or not.
 
-### What happens when you upgrade to 3.0
+### What happens when you upgrade to 3.0 in this case
 
 The API server refuses a CRD that drops a version listed in `status.storedVersions`:
 
@@ -194,3 +206,86 @@ done
 ```
 
 Run the command of [Which case applies to you](#which-case-applies-to-you) again. Every CRD must now show `storedVersions=["v1"]`. You can upgrade to 3.0.
+
+## ClusterExternalSecret finalizers in more details
+
+Since v0.20.0 the controller set two finalizers:
+
+| Finalizer | Set on |
+|-----------|--------|
+| `externalsecrets.external-secrets.io/ces-<name>` | Every namespace selected by the `ClusterExternalSecret` called `<name>`. A long name is shortened. |
+| `externalsecrets.external-secrets.io/clusterexternalsecret-cleanup` | Every `ClusterExternalSecret`. |
+
+Release 3.0 no longer sets them. The namespace finalizer did not prevent the error it was added for, and a namespace that carried it stayed in `Terminating` whenever the controller was not there to remove it. See [#7368](https://github.com/external-secrets/external-secrets/issues/7368).
+
+### What changes
+
+* Deleting a `ClusterExternalSecret` no longer waits for the controller. Kubernetes garbage collection deletes its `ExternalSecret`s through their owner reference. A delete that fails is retried and logged by `kube-controller-manager`, not by External Secrets Operator.
+* `kubectl delete clusterexternalsecret <name> --cascade=orphan` keeps every `ExternalSecret`. Before 3.0 the controller deleted some of them.
+* Deleting a namespace no longer depends on the controller.
+* The controller finds the `ExternalSecret`s to delete by their owner reference, no longer by `status.provisionedNamespaces`. When a namespace is not selected anymore, or when `externalSecretName` changes, every `ExternalSecret` that the `ClusterExternalSecret` owns and no longer wants is deleted, including the ones its status did not list.
+* A namespace deleted while the controller creates an `ExternalSecret` or its target in it is no longer reported as a failure: no error is logged, the namespace is not added to `status.failedNamespaces`, and the `ExternalSecret` is not set to `Ready=False`.
+
+### Cleanup of the old finalizers
+
+The 3.x releases remove the finalizers that older releases set. The cleanup is on by default:
+
+| Helm value | Controller flag | Default |
+|------------|-----------------|---------|
+| `cleanupLegacyFinalizers` | `--enable-legacy-finalizer-cleanup` | `true` |
+
+* The finalizers on namespaces are removed whether the `ClusterExternalSecret` still exists or not, and whether `processClusterExternalSecret` is `true` or `false`. For this, the chart grants `update` and `patch` on namespaces while `cleanupLegacyFinalizers` is `true`. Before 3.0 it granted them while `processClusterExternalSecret` was `true`.
+* The finalizer on a `ClusterExternalSecret` is removed by the controller that processes it, so only while `processClusterExternalSecret` is `true`.
+* Each removal is logged, with the namespace or the `ClusterExternalSecret` it was removed from.
+* With `scopedRBAC: true` the chart turns the cleanup off: a namespaced Role can not watch the namespaces of the cluster.
+
+!!! warning "If you write the RBAC of the controller yourself"
+    The cleanup watches all namespaces. If the controller is not allowed to `list` and `watch` them, it exits two minutes after it started (the cache sync timeout of controller-runtime), with `failed to wait for legacynamespacefinalizer caches to sync`. Grant `get`, `list`, `watch` and `update` on namespaces, or set `--enable-legacy-finalizer-cleanup=false`.
+
+### If several installations share a cluster
+
+`ClusterExternalSecret` has no controller class: every installation with `processClusterExternalSecret: true` reconciles every `ClusterExternalSecret`. While one installation still runs a release before 3.0, it sets the finalizers again each time a 3.x installation removes them.
+
+1. Upgrade each installation to 3.0 with `cleanupLegacyFinalizers: false`.
+2. When all of them run 3.0 or later, set `cleanupLegacyFinalizers` back to `true`.
+
+With the cleanup off, a 3.x controller leaves the old finalizers alone. A `ClusterExternalSecret` that carries one and gets deleted then stays until a controller of an older release removes it, the cleanup is turned on, or you [remove it by hand](#remove-a-finalizer-by-hand).
+
+A downgrade to a release before 3.0 sets the finalizers again.
+
+### Check that nothing is left
+
+```bash
+kubectl get namespaces -o custom-columns=NAME:.metadata.name,FINALIZERS:.metadata.finalizers \
+  | grep 'externalsecrets.external-secrets.io/ces-'
+kubectl get clusterexternalsecrets -o custom-columns=NAME:.metadata.name,FINALIZERS:.metadata.finalizers \
+  | grep 'externalsecrets.external-secrets.io/clusterexternalsecret-cleanup'
+```
+
+No output means that nothing is left.
+
+### Remove a finalizer by hand
+
+Do this where the cleanup does not run: it is turned off, the installation uses `scopedRBAC`, or no installation processes `ClusterExternalSecret` anymore.
+
+Show the finalizers, then use the zero-based index of the one to remove in both `path` values below (the examples assume index `0`). The `test` operation makes the patch fail when that index holds another finalizer.
+
+On a namespace:
+
+```bash
+kubectl get namespace <namespace> -o jsonpath='{.metadata.finalizers}'
+kubectl patch namespace <namespace> --type=json \
+  -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/ces-<name>"},{"op":"remove","path":"/metadata/finalizers/0"}]'
+```
+
+On a `ClusterExternalSecret`:
+
+```bash
+kubectl get clusterexternalsecret <name> -o jsonpath='{.metadata.finalizers}'
+kubectl patch clusterexternalsecret <name> --type=json \
+  -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/clusterexternalsecret-cleanup"},{"op":"remove","path":"/metadata/finalizers/0"}]'
+```
+
+### What 4.x removes
+
+Release 4.x removes the cleanup, the Helm value `cleanupLegacyFinalizers`, the flag `--enable-legacy-finalizer-cleanup` and the `update` and `patch` rights on namespaces. [Check that nothing is left](#check-that-nothing-is-left) before you upgrade to 4.x. A finalizer that is still there after that upgrade has to be [removed by hand](#remove-a-finalizer-by-hand).

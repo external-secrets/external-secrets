@@ -136,9 +136,20 @@ openshiftFinalizers: true
 systemAuthDelegator: false
 
 # -- if true, the operator will process cluster external secret. Else, it will ignore them.
-# When enabled, this adds update/patch permissions on namespaces to handle finalizers for proper
-# cleanup during namespace deletion, preventing race conditions with ExternalSecrets.
 processClusterExternalSecret: true
+
+# -- If true, the operator removes the finalizers that releases before 3.0 set on namespaces and on
+# ClusterExternalSecrets, and gets update/patch permissions on namespaces to do so. Ignored when scopedRBAC is true.
+# Set it to false on every installation of a cluster until all of them run 3.0 or later.
+# This value will be removed in 4.0. See https://external-secrets.io/latest/guides/migration-3.0/
+#
+# -- If true, the operator removes the finalizers set by releases before 3.0 on ClusterExternalSecrets.
+# The operator gets update/patch permissions on namespaces to do so.
+# Ignored when scopedRBAC is true.
+# Manually set it to false when running multiple ESO controllers on a cluster on all ESO controllers until all of them run a version 3.x.
+# When they are all upgraded to 3.x, set it to true (or unset it) on one of the controllers.
+# This value will be removed in 4.x. See https://external-secrets.io/latest/guides/migration-3.0/
+cleanupLegacyFinalizers: true
 
 # -- if true, the operator will process cluster push secret. Else, it will ignore them.
 processClusterPushSecret: true
