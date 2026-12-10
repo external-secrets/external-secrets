@@ -505,6 +505,25 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--zap-time-encoding=epoch"
+  - it: should not disable the legacy finalizer cleanup by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--enable-legacy-finalizer-cleanup=false"
+  - it: should disable the legacy finalizer cleanup when cleanupLegacyFinalizers is false
+    set:
+      cleanupLegacyFinalizers: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--enable-legacy-finalizer-cleanup=false"
+  - it: should disable the legacy finalizer cleanup when scopedRBAC is true
+    set:
+      scopedRBAC: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--enable-legacy-finalizer-cleanup=false"
   - it: should omit store-requeue-interval flag by default
     asserts:
       - notContains:

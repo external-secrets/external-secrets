@@ -93,7 +93,11 @@ spec:
           - --enable-cluster-store-reconciler=false
           - --enable-cluster-external-secret-reconciler=false
           - --enable-cluster-push-secret-reconciler=false
+          - --enable-legacy-finalizer-cleanup=false
           {{- else }}
+            {{- if not .Values.cleanupLegacyFinalizers }}
+          - --enable-legacy-finalizer-cleanup=false
+            {{- end }}
             {{- if not .Values.processClusterStore }}
           - --enable-cluster-store-reconciler=false
             {{- end }}
