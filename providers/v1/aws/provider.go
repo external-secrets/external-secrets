@@ -59,9 +59,27 @@ const (
 	acmClientCacheSize        = 100
 )
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods implemented by the AWS service of the store.
+func (p *Provider) Capabilities(store esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	// ACM has no GetSecretMap and no GetAllSecrets.
+	if prov, err := awsutil.GetAWSProvider(store); err == nil && prov.Service == esv1.AWSServiceCertificateManager {
+		return esv1.SecretStoreFineCapabilities{
+			esv1.CapabilityGetSecret,
+			esv1.CapabilityPushSecret,
+			esv1.CapabilityDeleteSecret,
+			esv1.CapabilitySecretExists,
+			esv1.CapabilityValidate,
+		}
+	}
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewClient constructs a new secrets client based on the provided store.
