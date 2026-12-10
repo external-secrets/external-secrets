@@ -981,6 +981,175 @@ func TestGatherProvisionedNamespacesSkipsTerminatingNamespace(t *testing.T) {
 	g.Expect(failedNamespaces).To(BeEmpty())
 }
 
+func TestReconcileCleanupFailureDefersOnlyCurrentCESNamespace(t *testing.T) {
+	for _, desiredExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("desiredExists=%t", desiredExists), func(t *testing.T) {
+			g := NewWithT(t)
+			ctx := context.Background()
+			g.Expect(esv1.AddToScheme(scheme.Scheme)).To(Succeed())
+
+			blocked := &v1.Namespace{Name: "blocked", Labels: map[string]string{metadataLabelName: "blocked"}}
+			healthy := &v1.Namespace{Name: "healthy", Labels: map[string]string{metadataLabelName: "healthy"}}
+			ces := unselectingClusterExternalSecret()
+			ces.Name, ces.UID = "ces-a", "ces-a-uid"
+			ces.Spec.Namespaces = []string{blocked.Name, healthy.Name}
+			ces.Spec.ExternalSecretName = "desired-a"
+			ces.Spec.RefreshInterval = &metav1.Duration{}
+			ces.Spec.ExternalSecretSpec.SecretStoreRef.Name = "new-store"
+			ces.Spec.ExternalSecretSpec.Target.CreationPolicy = esv1.CreatePolicyOrphan
+			other := unselectingClusterExternalSecret()
+			other.Name, other.UID = "ces-b", "ces-b-uid"
+			other.Spec.Namespaces = []string{blocked.Name}
+			other.Spec.ExternalSecretName = "desired-b"
+
+			oldSpec := *ces.Spec.ExternalSecretSpec.DeepCopy()
+			oldSpec.SecretStoreRef.Name = "old-store"
+			obsolete := &esv1.ExternalSecret{Name: "obsolete", Namespace: blocked.Name, Spec: oldSpec}
+			g.Expect(controllerutil.SetControllerReference(ces, obsolete, scheme.Scheme)).To(Succeed())
+			denied := apierrors.NewForbidden(schema.GroupResource{Group: esv1.Group, Resource: "externalsecrets"},
+				obsolete.Name, errors.New("delete denied"))
+			fail := true
+			builder := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(blocked, healthy, ces, other, obsolete).
+				WithStatusSubresource(&esv1.ClusterExternalSecret{}).
+				WithIndex(&esv1.ExternalSecret{}, indexESOwnerField, func(obj crclient.Object) []string {
+					return []string{ownerClusterExternalSecret(obj)}
+				}).WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.DeleteOption) error {
+					if fail && crclient.ObjectKeyFromObject(obj) == crclient.ObjectKeyFromObject(obsolete) {
+						return denied
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			})
+			if desiredExists {
+				existing := &esv1.ExternalSecret{Name: ces.Spec.ExternalSecretName, Namespace: blocked.Name, Spec: oldSpec}
+				g.Expect(controllerutil.SetControllerReference(ces, existing, scheme.Scheme)).To(Succeed())
+				builder = builder.WithObjects(existing)
+			}
+			r := &Reconciler{Client: builder.Build(), Scheme: scheme.Scheme, Log: logr.Discard(), RequeueInterval: time.Hour}
+			key := types.NamespacedName{Name: ces.Name}
+			req := ctrl.Request{NamespacedName: key}
+
+			result, err := r.Reconcile(ctx, req)
+			g.Expect(errors.Is(err, denied)).To(BeTrue())
+			g.Expect(result).To(Equal(ctrl.Result{}))
+			var child esv1.ExternalSecret
+			desiredKey := types.NamespacedName{Name: ces.Spec.ExternalSecretName, Namespace: blocked.Name}
+			err = r.Get(ctx, desiredKey, &child)
+			if desiredExists {
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(child.Spec).To(Equal(oldSpec), "cleanup failure must defer updates too")
+			} else {
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "cleanup failure must defer creation")
+			}
+			g.Expect(r.Get(ctx, types.NamespacedName{Name: ces.Spec.ExternalSecretName, Namespace: healthy.Name}, &child)).To(Succeed())
+			g.Expect(child.Spec).To(Equal(ces.Spec.ExternalSecretSpec))
+			var got esv1.ClusterExternalSecret
+			g.Expect(r.Get(ctx, key, &got)).To(Succeed())
+			g.Expect(got.Status.FailedNamespaces).To(HaveLen(1))
+			g.Expect(got.Status.FailedNamespaces[0].Namespace).To(Equal(blocked.Name))
+			g.Expect(got.Status.ProvisionedNamespaces).To(Equal([]string{healthy.Name}))
+
+			_, err = r.Reconcile(ctx, ctrl.Request{Name: other.Name})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(r.Get(ctx, types.NamespacedName{Name: other.Spec.ExternalSecretName, Namespace: blocked.Name}, &child)).To(Succeed())
+			g.Expect(child.Spec).To(Equal(other.Spec.ExternalSecretSpec), "another CES must still provision in the affected namespace")
+
+			fail = false
+			_, err = r.Reconcile(ctx, req)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(apierrors.IsNotFound(r.Get(ctx, crclient.ObjectKeyFromObject(obsolete), &esv1.ExternalSecret{}))).To(BeTrue())
+			g.Expect(r.Get(ctx, desiredKey, &child)).To(Succeed())
+			g.Expect(child.Spec).To(Equal(ces.Spec.ExternalSecretSpec))
+			g.Expect(r.Get(ctx, key, &got)).To(Succeed())
+			g.Expect(got.Status.FailedNamespaces).To(BeEmpty())
+			g.Expect(got.Status.ProvisionedNamespaces).To(Equal([]string{blocked.Name, healthy.Name}))
+		})
+	}
+}
+
+func TestReconcileCleanupFailureUsesErrorBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		selected            bool
+		provisioningFailure bool
+	}{
+		{name: "renamed child", selected: true},
+		{name: "namespace no longer selected"},
+		{name: "provisioning failure keeps refresh schedule", selected: true, provisioningFailure: true},
+	} {
+		for _, refreshTime := range []time.Duration{0, time.Hour} {
+			t.Run(fmt.Sprintf("%s/refreshTime=%s", tc.name, refreshTime), func(t *testing.T) {
+				g := NewWithT(t)
+				ctx := context.Background()
+				g.Expect(esv1.AddToScheme(scheme.Scheme)).To(Succeed())
+
+				ns := &v1.Namespace{Name: "ns", Labels: map[string]string{metadataLabelName: "ns"}}
+				ces := unselectingClusterExternalSecret()
+				ces.UID = "ces-uid"
+				ces.Spec.ExternalSecretName = "desired"
+				ces.Spec.RefreshInterval = &metav1.Duration{Duration: refreshTime}
+				if tc.selected {
+					ces.Spec.Namespaces = []string{ns.Name}
+				}
+
+				denied := apierrors.NewForbidden(schema.GroupResource{Group: esv1.Group, Resource: "externalsecrets"},
+					"es", errors.New("operation denied"))
+				fail := true
+				builder := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns, ces).
+					WithStatusSubresource(&esv1.ClusterExternalSecret{}).
+					WithIndex(&esv1.ExternalSecret{}, indexESOwnerField, func(obj crclient.Object) []string {
+						return []string{ownerClusterExternalSecret(obj)}
+					}).WithInterceptorFuncs(interceptor.Funcs{
+					Delete: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.DeleteOption) error {
+						if fail {
+							return denied
+						}
+						return c.Delete(ctx, obj, opts...)
+					},
+					Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
+						if fail && tc.provisioningFailure {
+							return denied
+						}
+						return c.Create(ctx, obj, opts...)
+					},
+				})
+				if !tc.provisioningFailure {
+					owned := &esv1.ExternalSecret{Name: ces.Spec.ExternalSecretName, Namespace: ns.Name, Spec: ces.Spec.ExternalSecretSpec}
+					if tc.selected {
+						owned.Name = "old"
+					}
+					g.Expect(controllerutil.SetControllerReference(ces, owned, scheme.Scheme)).To(Succeed())
+					builder = builder.WithObjects(owned)
+				}
+				r := &Reconciler{Client: builder.Build(), Scheme: scheme.Scheme, Log: logr.Discard(), RequeueInterval: time.Hour}
+				key := types.NamespacedName{Name: ces.Name}
+				req := ctrl.Request{NamespacedName: key}
+
+				result, err := r.Reconcile(ctx, req)
+				if tc.provisioningFailure {
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(result).To(Equal(ctrl.Result{RequeueAfter: refreshTime}))
+				} else {
+					g.Expect(errors.Is(err, denied)).To(BeTrue(), "cleanup must request error backoff independently of refreshTime")
+					g.Expect(result).To(Equal(ctrl.Result{}))
+				}
+				var got esv1.ClusterExternalSecret
+				g.Expect(r.Get(ctx, key, &got)).To(Succeed())
+				g.Expect(got.Status.FailedNamespaces).To(HaveLen(1))
+				g.Expect(got.Status.FailedNamespaces[0].Namespace).To(Equal(ns.Name))
+
+				fail = false
+				result, err = r.Reconcile(ctx, req)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(result).To(Equal(ctrl.Result{RequeueAfter: refreshTime}))
+				g.Expect(r.Get(ctx, key, &got)).To(Succeed())
+				g.Expect(got.Status.FailedNamespaces).To(BeEmpty())
+			})
+		}
+	}
+}
+
 // With the cleanup switched off, a legacy finalizer is left to the controller that set it.
 func TestReconcileLegacyFinalizerFollowsCleanupFlag(t *testing.T) {
 	for _, cleanup := range []bool{true, false} {
