@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 	authv1 "k8s.io/api/authentication/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -70,7 +71,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	}).Build()
 	now := clock.NewFakeClock()
 	exchanges := 0
-	p := &YandexCloudProvider{clock: now, iamTokenMap: make(map[iamtokencreator.CacheKey]*IamToken)}
+	tokens := newIAMTokenCache(logr.Discard(), now)
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, wantEndpoint, req.URL.String())
 		require.Equal(t, http.MethodPost, req.Method)
@@ -90,7 +91,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return p.cachedIAMToken(t.Context(), creator)
+		return tokens.getOrCreate(t.Context(), creator)
 	}
 	get := func(want string) {
 		t.Helper()
