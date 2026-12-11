@@ -5,3 +5,6 @@ tests:
     asserts:
       - matchSnapshot:
           path: tests/__snapshot__
+          # We deliberately want to test all the included elements.
+          ignoreErrors:
+            - "in body should have at most 1 properties"
