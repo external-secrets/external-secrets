@@ -16,8 +16,8 @@ Steps 2 and 3 are done on your current 2.x release.
 
 ## tl;dr: for finalizers on namespaces
 
-If you are running a single ESO controller on your cluster, you have nothing to do. (We automatically clean up the finalizers by default).
-If you are running multiple ESO controllers on a single cluster, you have to set a helm value until all your controllers are upgraded to 3.x, then unset such value.
+If you are running a single ESO controller on your cluster (and `scopedRBAC` to false, which is the default), you have nothing to do: We automatically clean up the finalizers by default.
+If you are running multiple ESO controllers on a single cluster (or have explicitly set `scopedRBAC` to true), you have to set a helm value until all your controllers are upgraded to 3.x, then unset such value.
 
 ## History of v1beta1
 
@@ -222,7 +222,7 @@ Release 3.0 no longer sets them. The namespace finalizer did not prevent the err
 
 * Deleting a `ClusterExternalSecret` no longer waits for the controller. Kubernetes garbage collection deletes its `ExternalSecret`s through their owner reference. A delete that fails is retried and logged by `kube-controller-manager`, not by External Secrets Operator.
 * `kubectl delete clusterexternalsecret <name> --cascade=orphan` keeps every `ExternalSecret`. Before 3.0 the controller deleted some of them.
-* Deleting a namespace no longer depends on the controller.
+* Deleting a namespace only waits for the ExternalSecret finalizers, not the ClusterExternalSecret's finalizers. Other finalizers from other sources still apply.
 * The controller finds the `ExternalSecret`s to delete by their owner reference, no longer by `status.provisionedNamespaces`. When a namespace is not selected anymore, or when `externalSecretName` changes, every `ExternalSecret` that the `ClusterExternalSecret` owns and no longer wants is deleted, including the ones its status did not list.
 * A failed deletion of an outdated `ExternalSecret` is reported in `status.failedNamespaces` and retried with error backoff, independently of `refreshTime` (including `0`). Creation and updates for that CES are skipped in affected namespaces until deletion is accepted or the obsolete child is already absent; other namespaces and CES objects still reconcile. This does not wait for finalizers or garbage collection to finish.
 * A namespace deleted while the controller creates an `ExternalSecret` or its target in it is no longer reported as a failure: no error is logged, the namespace is not added to `status.failedNamespaces`, and the `ExternalSecret` is not set to `Ready=False`.
