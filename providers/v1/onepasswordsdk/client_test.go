@@ -1596,11 +1596,200 @@ func TestUpdateFieldValueChangesFieldType(t *testing.T) {
 		{Title: "myfield", Value: "secret", FieldType: onepassword.ItemFieldTypeConcealed},
 	}
 
-	updated, err := updateFieldValue(fields, "myfield", "secret", onepassword.ItemFieldTypeText)
+	updated, err := updateFieldValue(fields, "myfield", "secret", onepassword.ItemFieldTypeText, onepassword.ItemCategoryServer)
 	require.NoError(t, err)
 	require.Len(t, updated, 1)
 	assert.Equal(t, onepassword.ItemFieldTypeText, updated[0].FieldType, "FieldType should be updated even when Value is unchanged")
 	assert.Equal(t, "secret", updated[0].Value)
+}
+
+func TestResolveItemCategory(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected onepassword.ItemCategory
+		wantErr  bool
+	}{
+		{"", onepassword.ItemCategoryServer, false},
+		{"Login", onepassword.ItemCategoryLogin, false},
+		{"login", onepassword.ItemCategoryLogin, false},
+		{"PASSWORD", onepassword.ItemCategoryPassword, false},
+		{"apiCredentials", onepassword.ItemCategoryAPICredentials, false},
+		{"Server", onepassword.ItemCategoryServer, false},
+		{"Document", "", true},
+		{"Unsupported", "", true},
+		{"unknown", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got, err := resolveItemCategory(tt.input)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestPushSecretItemCategoryAndWebsites(t *testing.T) {
+	fc := &fakeClient{listAllResult: []onepassword.VaultOverview{{ID: "vault-id", Title: "vault"}}}
+	loginMeta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"category":"Login","websites":["https://example.com"]}}`
+	wantWebsites := []onepassword.Website{
+		{URL: "https://example.com", Label: "website", AutofillBehavior: onepassword.AutofillBehaviorAnywhereOnWebsite},
+	}
+
+	newClient := func(fl *fakeLister) *SecretsClient {
+		return &SecretsClient{client: &onepassword.Client{SecretsAPI: fc, VaultsAPI: fc, ItemsAPI: fl}, targetID: "vault-id"}
+	}
+	ref := func(secretKey, meta string) v1alpha1.PushSecretData {
+		d := v1alpha1.PushSecretData{Match: v1alpha1.PushSecretMatch{
+			SecretKey: secretKey,
+			RemoteRef: v1alpha1.PushSecretRemoteRef{RemoteKey: "item", Property: secretKey},
+		}}
+		if meta != "" {
+			d.Metadata = &apiextensionsv1.JSON{Raw: []byte(meta)}
+		}
+		return d
+	}
+	secret := &corev1.Secret{Data: map[string][]byte{"password": []byte("value")}}
+
+	t.Run("defaults to Server category without websites", func(t *testing.T) {
+		fl := &fakeLister{}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), secret, ref("password", "")))
+		require.True(t, fl.createCalled)
+		assert.Equal(t, onepassword.ItemCategoryServer, fl.createdParams.Category)
+		assert.Nil(t, fl.createdParams.Websites)
+	})
+
+	t.Run("creates item with category and websites from metadata", func(t *testing.T) {
+		fl := &fakeLister{}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), secret, ref("password", loginMeta)))
+		require.True(t, fl.createCalled)
+		assert.Equal(t, onepassword.ItemCategoryLogin, fl.createdParams.Category)
+		assert.Equal(t, wantWebsites, fl.createdParams.Websites)
+	})
+
+	t.Run("creates all-keys item with category and websites from metadata", func(t *testing.T) {
+		fl := &fakeLister{}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), secret, ref("", loginMeta)))
+		require.True(t, fl.createCalled)
+		assert.Equal(t, onepassword.ItemCategoryLogin, fl.createdParams.Category)
+		assert.Equal(t, wantWebsites, fl.createdParams.Websites)
+	})
+
+	t.Run("rejects unsupported category", func(t *testing.T) {
+		fl := &fakeLister{}
+		meta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"category":"Document"}}`
+		err := newClient(fl).PushSecret(t.Context(), secret, ref("password", meta))
+		require.ErrorContains(t, err, "unsupported item category")
+		assert.False(t, fl.createCalled)
+	})
+
+	t.Run("updates websites but keeps category of existing item", func(t *testing.T) {
+		existing := onepassword.Item{ID: "item-id", Title: "item", VaultID: "vault-id", Category: onepassword.ItemCategoryPassword}
+		fl := &fakeLister{
+			listAllResult: []onepassword.ItemOverview{{ID: existing.ID, Title: existing.Title, VaultID: existing.VaultID}},
+			getResult:     existing,
+		}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), secret, ref("password", loginMeta)))
+		assert.False(t, fl.createCalled)
+		require.True(t, fl.putCalled)
+		assert.Equal(t, onepassword.ItemCategoryPassword, fl.putItem.Category)
+		assert.Equal(t, wantWebsites, fl.putItem.Websites)
+	})
+
+	t.Run("rejects websites on create for categories without websites", func(t *testing.T) {
+		fl := &fakeLister{}
+		meta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"websites":["https://example.com"]}}`
+		err := newClient(fl).PushSecret(t.Context(), secret, ref("password", meta))
+		require.ErrorContains(t, err, "websites are only supported on Login and Password items")
+		assert.False(t, fl.createCalled)
+	})
+
+	t.Run("rejects websites on update of an item without websites", func(t *testing.T) {
+		existing := onepassword.Item{ID: "item-id", Title: "item", VaultID: "vault-id", Category: onepassword.ItemCategoryServer}
+		fl := &fakeLister{
+			listAllResult: []onepassword.ItemOverview{{ID: existing.ID, Title: existing.Title, VaultID: existing.VaultID}},
+			getResult:     existing,
+		}
+		err := newClient(fl).PushSecret(t.Context(), secret, ref("", loginMeta))
+		require.ErrorContains(t, err, "websites are only supported on Login and Password items")
+		assert.False(t, fl.putCalled)
+	})
+
+	t.Run("uses built-in field types for all-keys Login items", func(t *testing.T) {
+		fl := &fakeLister{}
+		loginSecret := &corev1.Secret{Data: map[string][]byte{"username": []byte("u"), "password": []byte("p"), "token": []byte("t")}}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), loginSecret, ref("", loginMeta)))
+		require.True(t, fl.createCalled)
+		got := map[string]onepassword.ItemFieldType{}
+		for _, f := range fl.createdParams.Fields {
+			got[f.Title] = f.FieldType
+		}
+		assert.Equal(t, map[string]onepassword.ItemFieldType{
+			"username": onepassword.ItemFieldTypeText,
+			"password": onepassword.ItemFieldTypeConcealed,
+			"token":    onepassword.ItemFieldTypeConcealed,
+		}, got)
+	})
+
+	t.Run("uses built-in field type for a single username key of a Login item", func(t *testing.T) {
+		fl := &fakeLister{}
+		loginSecret := &corev1.Secret{Data: map[string][]byte{"username": []byte("u")}}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), loginSecret, ref("username", loginMeta)))
+		require.True(t, fl.createCalled)
+		assert.Equal(t, onepassword.ItemFieldTypeText, fl.createdFieldType)
+	})
+
+	existingLogin := func(fields ...onepassword.ItemField) *fakeLister {
+		item := onepassword.Item{ID: "item-id", Title: "item", VaultID: "vault-id", Category: onepassword.ItemCategoryLogin, Fields: fields}
+		return &fakeLister{
+			listAllResult: []onepassword.ItemOverview{{ID: item.ID, Title: item.Title, VaultID: item.VaultID}},
+			getResult:     item,
+		}
+	}
+
+	t.Run("keeps configured type on update of a custom field titled like a built-in field", func(t *testing.T) {
+		fl := existingLogin(
+			onepassword.ItemField{ID: "generated-id", Title: "username", Value: "old", FieldType: onepassword.ItemFieldTypeConcealed},
+		)
+		meta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"fieldType":"concealed"}}`
+		loginSecret := &corev1.Secret{Data: map[string][]byte{"username": []byte("u")}}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), loginSecret, ref("username", meta)))
+		require.True(t, fl.putCalled)
+		require.Len(t, fl.putItem.Fields, 1)
+		assert.Equal(t, "generated-id", fl.putItem.Fields[0].ID)
+		assert.Equal(t, onepassword.ItemFieldTypeConcealed, fl.putItem.Fields[0].FieldType)
+	})
+
+	t.Run("uses field IDs for built-in field types on all-keys update", func(t *testing.T) {
+		fl := existingLogin(
+			onepassword.ItemField{ID: "username", Title: "username", FieldType: onepassword.ItemFieldTypeText},
+			onepassword.ItemField{ID: "generated-id", Title: "password", FieldType: onepassword.ItemFieldTypeConcealed},
+		)
+		meta := `{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"fieldType":"url"}}`
+		loginSecret := &corev1.Secret{Data: map[string][]byte{"username": []byte("u"), "password": []byte("p")}}
+		require.NoError(t, newClient(fl).PushSecret(t.Context(), loginSecret, ref("", meta)))
+		require.True(t, fl.putCalled)
+		got := map[string]onepassword.ItemFieldType{}
+		for _, f := range fl.putItem.Fields {
+			got[f.ID] = f.FieldType
+		}
+		assert.Equal(t, map[string]onepassword.ItemFieldType{
+			"username":     onepassword.ItemFieldTypeText,
+			"generated-id": onepassword.ItemFieldTypeURL,
+		}, got)
+	})
+}
+
+func TestItemFieldType(t *testing.T) {
+	login, server := onepassword.ItemCategoryLogin, onepassword.ItemCategoryServer
+	url := onepassword.ItemFieldTypeURL
+	assert.Equal(t, onepassword.ItemFieldTypeText, itemFieldType(login, "username", url))
+	assert.Equal(t, onepassword.ItemFieldTypeConcealed, itemFieldType(login, "password", url))
+	assert.Equal(t, url, itemFieldType(login, "other", url))
+	assert.Equal(t, url, itemFieldType(server, "username", url))
 }
 
 func TestGenerateNewItemFieldHasNonEmptyID(t *testing.T) {
