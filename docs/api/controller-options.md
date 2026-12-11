@@ -17,7 +17,7 @@ The core controller is invoked without a subcommand and can be configured with t
 | `--client-qps`                                | float32  | 50      | QPS configuration to be passed to rest.Client                                                                                                                      |
 | `--concurrent`                                | int      | 1       | The number of concurrent reconciles.                                                                                                                               |
 | `--controller-class`                          | string   | default | The controller is instantiated with a specific controller name and filters ES based on this property                                                               |
-| `--enable-cluster-external-secret-reconciler` | boolean  | true    | Enables the cluster external secret reconciler.                                                                                                                    |
+| `--enable-cluster-external-secret-reconciler` | boolean  | true    | Enables the cluster external secret reconciler. Until 4.0, it also removes the finalizers that releases before 3.0 set on namespaces and ClusterExternalSecrets, see the [migration guide for 3.0](../guides/migration-3.0.md). |
 | `--enable-cluster-store-reconciler`           | boolean  | true    | Enables the cluster store 
 reconciler.                                                                                        
 | `--enable-secret-store-reconciler`            | boolean  | true    | Enables the secret store reconciler                                      |

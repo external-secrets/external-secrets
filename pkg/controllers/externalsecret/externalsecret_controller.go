@@ -585,6 +585,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		}
 	}
 	if err != nil {
+		// the namespace is being deleted and takes the ExternalSecret with it: this is not a failure.
+		if apierrors.HasStatusCause(err, v1.NamespaceTerminatingCause) {
+			log.V(1).Info("namespace is being deleted, secret not created")
+			return ctrl.Result{}, nil
+		}
+
 		// if we got an update conflict, we should requeue immediately
 		if apierrors.IsConflict(err) {
 			log.V(1).Info("conflict while updating secret, will requeue")
@@ -741,6 +747,12 @@ func (r *Reconciler) reconcileGenericTarget(
 	}
 
 	if err != nil {
+		// the namespace is being deleted and takes the ExternalSecret with it: this is not a failure.
+		if apierrors.HasStatusCause(err, v1.NamespaceTerminatingCause) {
+			log.V(1).Info("namespace is being deleted, resource not created")
+			return ctrl.Result{}, nil
+		}
+
 		// if we got an update conflict, requeue immediately
 		if apierrors.IsConflict(err) {
 			log.V(1).Info("conflict while updating resource, will requeue")

@@ -297,8 +297,19 @@ var rootCmd = &cobra.Command{
 				Log:             ctrl.Log.WithName("controllers").WithName("ClusterExternalSecret"),
 				Scheme:          mgr.GetScheme(),
 				RequeueInterval: time.Hour,
-			}).SetupWithManager(mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
+			}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 				setupLog.Error(err, errCreateController, "controller", "ClusterExternalSecret")
+				os.Exit(1)
+			}
+		}
+
+		// Remove this block in 4.0: every 3.x release removes the namespace finalizers set before 3.0, so none is left.
+		if enableClusterExternalSecretReconciler {
+			if err = (&clusterexternalsecret.LegacyNamespaceFinalizerReconciler{
+				Client: mgr.GetClient(),
+				Log:    ctrl.Log.WithName("controllers").WithName("LegacyNamespaceFinalizer"),
+			}).SetupWithManager(mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
+				setupLog.Error(err, errCreateController, "controller", "LegacyNamespaceFinalizer")
 				os.Exit(1)
 			}
 		}
