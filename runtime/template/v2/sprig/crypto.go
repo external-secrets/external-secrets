@@ -650,6 +650,11 @@ func decryptAES(password string, crypt64 string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// aes always contains an initialization vector (IV, size = aes.BlockSize) first.
+	// This is then followed by full blocks (we therefore need at least 2* aes.BlockSize).
+	if len(crypt) < 2*aes.BlockSize || len(crypt)%aes.BlockSize != 0 {
+		return "", errInvalidCiphertext
+	}
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -662,5 +667,12 @@ func decryptAES(password string, crypt64 string) (string, error) {
 	mode := cipher.NewCBCDecrypter(block, iv)
 	mode.CryptBlocks(decrypted, crypt)
 
-	return string(decrypted[:len(decrypted)-int(decrypted[len(decrypted)-1])]), nil
+	// Only the bound is checked: zero padding and padding to 32 bytes, written by
+	// other tools, decrypted before this check existed and still must. The error
+	// is fixed because the padding byte is plaintext.
+	padding := int(decrypted[len(decrypted)-1])
+	if padding > len(decrypted) {
+		return "", errInvalidCiphertext
+	}
+	return string(decrypted[:len(decrypted)-padding]), nil
 }
