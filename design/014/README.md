@@ -33,7 +33,7 @@ reasons) are unchanged.
 
 - [API.md](./API.md) - API Design for Out-of-Process Providers
 - [PROTOCOL.md](./PROTOCOL.md) - The transport-neutral ESO ⇄ provider contract (issue #7215), with its bindings [PROTOCOL_GRPC.md](./PROTOCOL_GRPC.md) (gRPC) and [PROTOCOL_HTTP.md](./PROTOCOL_HTTP.md) (JSON over HTTP, Connect-compatible), and the rules for extending it (authentication, bindings, operations, new services)
-- [VALIDATION.md](./VALIDATION.md) - Who validates what, where, and who writes which object (issue #7214) ([STALE]: to be updated on follow up PRs)
+- [VALIDATION.md](./VALIDATION.md) - Who validates what (CEL, the ESO core, the provider middleware), every CEL rule ESO adds, the ESO webhook, and who writes which object (issue #7214)
 - [mTLS.md](./mTLS.md) - mTLS & Service Discovery for Out-of-Process Providers
 - [ADAPTER.md](./ADAPTER.md) - Out-of-Process Provider Adapter Pattern
 - [PROVIDER_AUTOGEN.md](./PROVIDER_AUTOGEN.md) - Provider Code Generation
@@ -290,12 +290,16 @@ What must change before any of it merges:
   existing `ReadOnly`/`WriteOnly`/`ReadWrite` status and gates calls on them.
   Unknown strings are ignored. This is the consensus reached in #6620 and
   adopted by PR #6829.
-- **D13. Validation boundary.** Content-only rules live in CRD schema and CEL
-  (owner: whoever owns the CRD). The ESO webhook never calls provider code or
-  RPCs for v2 stores. The ESO controller validates references and policy and is
-  the only writer of ESO-owned status. The provider middleware validates its own CR,
-  enforces the credential-namespace rule and reports through the RPC response.
-  The full matrix is to be detailed on further documents.
+- **D13. Validation boundary, and nothing new on the ESO webhook.** Manifests
+  of everything this design adds are validated by CEL only: ESO's CRDs by the
+  rules ESO ships, a provider middleware's CRDs by its own rules if it wants
+  them. Eventually the in-process providers will be removed, and the ESO
+  webhook with them. The ESO controller validates references and policy,
+  and every contract request and response, which is where contract violations
+  are caught; it is the only writer of ESO-owned status. The provider
+  middleware validates its own manifests however it chooses, and authenticates
+  and authorizes every request ESO sends it. The full matrix and the CEL rules
+  are in [VALIDATION.md](./VALIDATION.md).
 - **D14. Delivery.** A sequence of PRs of at most 500 hand-written lines each,
   every one leaving `main` releasable, per [ROADMAP.md](./ROADMAP.md) ([STALE]: to be updated on follow up PRs).
   Existing branches are mined, not rebased.
@@ -327,8 +331,10 @@ What must change before any of it merges:
 - **RBAC on install**, shipped by its chart; the rules below are an example and
   each provider middleware declares the set its backend needs: a `Role` on its own CRD kinds;
   `secrets get` and `serviceaccounts/token create` in the namespaces it serves,
-  with the cross-namespace `ClusterRole` as an explicit opt-in for referent
-  `ClusterSecretStore`s; the empty server-certificate Secret plus the `Role`
+  as one `Role` per permission group behind a chart flag, with the
+  cross-namespace `ClusterRole` as an explicit opt-in for referent
+  `ClusterSecretStore`s ([VALIDATION.md](./VALIDATION.md) "Provider access to
+  the Kubernetes API"); the empty server-certificate Secret plus the `Role`
   that lets cert-controller fill it (`Managed`); the `(Cluster)RuntimeConfig`;
   optionally a `NetworkPolicy`. Never a rule on `external-secrets.io` or
   `generators.external-secrets.io`, never `list`/`watch` on Secrets
@@ -382,8 +388,8 @@ What must change before any of it merges:
   `--experimental-enable-provider-runtime`. The core does not install, upgrade
   or scale provider workloads; their charts do.
 - **SecretStore features.** Readiness from the `Validate` RPC into
-  `status.conditions`, including `ValidationUnknown` for referent cluster
-  stores; capability projection and gating; flood gate; `refreshInterval`,
+  `status.conditions`, including `DeferredValidation` (v1's `ValidationUnknown`)
+  for referent cluster stores; capability projection and gating; flood gate; `refreshInterval`,
   `retrySettings` and the `controller` class; PushSecret finalizers;
   `ClusterSecretStore` conditions; metrics and events; every status write on
   ESO objects. `ExternalSecret`, `PushSecret`, `ClusterExternalSecret` and
@@ -435,8 +441,9 @@ What must change before any of it merges:
   core. Proposed: not in milestone 1; revisit once `status.serves` is populated.
 - **Q2.** Cluster-wide credential reads by providers. For `ClusterSecretStore`
   referent authentication the provider middleware must read Secrets in the caller's
-  namespace. Proposed: the provider chart ships a namespaced `Role` by default
-  and an opt-in `ClusterRole`; document the trade-off.
+  namespace. Proposed: the provider chart ships namespaced `Role`s by default
+  and an opt-in `ClusterRole` with a generic install warning; the trade-off is
+  in [VALIDATION.md](./VALIDATION.md) "Provider access to the Kubernetes API".
 - **Q3.** Where the SDK and proto eventually live. In-tree modules first (same
   review gates, same release), a separate `external-secrets/provider-sdk`
   repository once the contract reaches `v1`.
@@ -452,8 +459,9 @@ What must change before any of it merges:
 - **PR #6829 (capability boundary)** is complementary and should merge first
   or in parallel. Its `ClientFactory` / `StoreValidator` /
   `StoreCapabilitiesReader` split is what the client adapter implements
-  on the core side; its "Validation Boundary" section is consistent with
-  this design's validation boundary, to be detailed on further documents.
+  on the core side. Its "Validation Boundary" section moves `ValidateStore`
+  into a runtime-hosted webhook handler; out-of-process stores never reach that
+  path ([VALIDATION.md](./VALIDATION.md)).
 - **PR #7124 (governance)** decides *who* maintains a provider; this design
   decides *how* a provider middleware runs. Its "version 2 external by default" policy
   depends on this design shipping.

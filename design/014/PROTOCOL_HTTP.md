@@ -110,17 +110,18 @@ this body:
     {
       "type": "externalsecrets.provider.v1alpha1.ProviderError",
       "value": "<base64 of the protobuf-encoded ProviderError>",
-      "debug": { "code": "ExplicitNamespaceNotAllowed", "message": "..." }
+      "debug": { "code": "ExplicitNamespaceNotAllowed" }
     }
   ]
 }
 ```
 
 - `code` is required. The core decides on `code`, not on the HTTP status.
-- `message` is optional.
+- `message` is optional, and the core does not read it: it is for the
+  provider middleware's own logs.
 - `details` is optional (P3). When present, `value` is the protobuf encoding of
   `ProviderError` as Connect specifies it, and the core reads it. `debug` is the
-  same message in JSON, for humans and logs. The core does not read it.
+  same `ProviderError` in JSON, for humans and logs. The core does not read it.
 - A provider middleware that cannot produce protobuf omits `details`. It loses only
   structured detail: every core outcome depends on `code` alone.
 
@@ -270,8 +271,8 @@ content-type: application/json
   "message": "secret /team-b/prod/db/password not found",
   "details": [{
     "type": "externalsecrets.provider.v1alpha1.ProviderError",
-    "value": "ChlSZXNvdXJjZU5vdEZvdW5kRXhjZXB0aW9uEjBTZWNyZXRzIE1hbmFnZXIgY2FuJ3QgZmluZCB0aGUgc3BlY2lmaWVkIHNlY3JldC4",
-    "debug": { "code": "ResourceNotFoundException", "message": "Secrets Manager can't find the specified secret." }
+    "value": "Cg5TZWNyZXROb3RGb3VuZA",
+    "debug": { "code": "SecretNotFound" }
   }]
 }
 ```
@@ -303,7 +304,7 @@ content-type: application/json
   "message": "auth.jwt.serviceAccountRef.namespace \"team-b\" is not allowed through a SecretStore in \"team-a\"",
   "details": [{
     "type": "externalsecrets.provider.v1alpha1.ProviderError",
-    "value": "ChtFeHBsaWNpdE5hbWVzcGFjZU5vdEFsbG93ZWQSXmF1dGguand0LnNlcnZpY2VBY2NvdW50UmVmLm5hbWVzcGFjZSAidGVhbS1iIiBpcyBub3QgYWxsb3dlZCB0aHJvdWdoIGEgU2VjcmV0U3RvcmUgaW4gInRlYW0tYSI",
+    "value": "ChtFeHBsaWNpdE5hbWVzcGFjZU5vdEFsbG93ZWQ",
     "debug": { "code": "ExplicitNamespaceNotAllowed" }
   }]
 }
