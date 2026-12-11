@@ -19,6 +19,7 @@ package iamtokencreator
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"fmt"
 
 	ycsdk "github.com/yandex-cloud/go-sdk"
@@ -29,9 +30,9 @@ var _ Creator = (*AuthorizedKey)(nil)
 
 // AuthorizedKey obtains IAM tokens with a service account authorized key.
 type AuthorizedKey struct {
-	APIEndpoint   string
-	CACertificate []byte
-	Key           *iamkey.Key
+	APIEndpoint string
+	TLSConfig   *tls.Config
+	Key         *iamkey.Key
 }
 
 type authorizedKeyCacheKey struct {
@@ -55,7 +56,23 @@ func (c *AuthorizedKey) Create(ctx context.Context) (*Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newSDKToken(ctx, c.APIEndpoint, c.CACertificate, credentials)
+	sdk, err := ycsdk.Build(ctx, ycsdk.Config{
+		Credentials: credentials,
+		Endpoint:    c.APIEndpoint,
+		TLSConfig:   c.TLSConfig,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = sdk.Shutdown(ctx)
+	}()
+
+	iamToken, err := sdk.CreateIAMToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Token{Token: iamToken.IamToken, ExpiresAt: iamToken.ExpiresAt.AsTime()}, nil
 }
 
 func (k authorizedKeyCacheKey) String() string {

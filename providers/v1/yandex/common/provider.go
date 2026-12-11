@@ -150,7 +150,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		}
 		caCertificateData = []byte(caCert)
 	}
-	if _, err := iamtokencreator.TLSConfig(caCertificateData); err != nil {
+	if _, err := tlsConfig(caCertificateData); err != nil {
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
 
@@ -195,10 +195,14 @@ func NewIAMTokenCreator(
 		if err != nil {
 			return nil, err
 		}
+		config, err := tlsConfig(caCertificate)
+		if err != nil {
+			return nil, err
+		}
 		return &iamtokencreator.AuthorizedKey{
-			APIEndpoint:   input.APIEndpoint,
-			CACertificate: caCertificate,
-			Key:           authorizedKey,
+			APIEndpoint: input.APIEndpoint,
+			TLSConfig:   config,
+			Key:         authorizedKey,
 		}, nil
 	default:
 		return &iamtokencreator.InstanceServiceAccount{}, nil

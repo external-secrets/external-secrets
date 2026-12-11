@@ -18,6 +18,9 @@ package ydxcommon
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"time"
 
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/endpoint"
@@ -25,8 +28,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
-
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
 // NewGrpcConnection creates a connection to the given Yandex.Cloud API endpoint.
@@ -37,7 +38,7 @@ func NewGrpcConnection(
 	iamToken string,
 	caCertificate []byte,
 ) (*grpc.ClientConn, error) {
-	tlsConf, err := iamtokencreator.TLSConfig(caCertificate)
+	tlsConf, err := tlsConfig(caCertificate)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +80,19 @@ func NewGrpcConnection(
 		}),
 		grpc.WithUserAgent("external-secrets"),
 	)
+}
+
+func tlsConfig(caCertificate []byte) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caCertificate != nil {
+		caCertPool := x509.NewCertPool()
+		ok := caCertPool.AppendCertsFromPEM(caCertificate)
+		if !ok {
+			return nil, errors.New("unable to read trusted CA certificates")
+		}
+		config.RootCAs = caCertPool
+	}
+	return config, nil
 }
 
 func closeSDK(ctx context.Context, sdk *ycsdk.SDK) error {
