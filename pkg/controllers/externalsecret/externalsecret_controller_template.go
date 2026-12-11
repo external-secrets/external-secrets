@@ -58,7 +58,11 @@ func validateSecretCandidate(secret *v1.Secret) error {
 // * template.TemplateFrom
 // * secret via es.data or es.dataFrom (if template.MergePolicy is Merge, or there is no template)
 // * existing secret keys (if CreationPolicy is Merge or CreateOrMerge).
-func (r *Reconciler) ApplyTemplate(ctx context.Context, es *esv1.ExternalSecret, secret *v1.Secret, dataMap map[string][]byte) error {
+//
+// When skipData is true only the metadata (labels and annotations) is
+// applied. This is used for an existing immutable target Secret, where the
+// data must not be touched but template.metadata updates should still land.
+func (r *Reconciler) ApplyTemplate(ctx context.Context, es *esv1.ExternalSecret, secret *v1.Secret, dataMap map[string][]byte, skipData bool) error {
 	// the admission webhook rejects these templates already, but a cluster
 	// running with failurePolicy=Ignore or without the webhook must not render them either.
 	// this runs before any mutation, so a rejected template leaves the secret untouched.
@@ -69,6 +73,10 @@ func (r *Reconciler) ApplyTemplate(ctx context.Context, es *esv1.ExternalSecret,
 	// update metadata (labels, annotations, finalizers) of the secret
 	if err := setMetadata(secret, es); err != nil {
 		return err
+	}
+
+	if skipData {
+		return nil
 	}
 
 	// we only keep existing keys if creation policy is Merge or CreateOrMerge,
