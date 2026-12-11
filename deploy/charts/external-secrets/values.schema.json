@@ -402,9 +402,6 @@
                 }
             }
         },
-        "cleanupLegacyFinalizers": {
-            "type": "boolean"
-        },
         "commonLabels": {
             "type": "object"
         },

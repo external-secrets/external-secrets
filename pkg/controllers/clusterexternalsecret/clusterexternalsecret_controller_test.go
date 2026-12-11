@@ -1150,36 +1150,31 @@ func TestReconcileCleanupFailureUsesErrorBackoff(t *testing.T) {
 	}
 }
 
-// With the cleanup switched off, a legacy finalizer is left to the controller that set it.
-func TestReconcileLegacyFinalizerFollowsCleanupFlag(t *testing.T) {
-	for _, cleanup := range []bool{true, false} {
-		t.Run(fmt.Sprintf("cleanup=%t", cleanup), func(t *testing.T) {
-			g := NewWithT(t)
-			g.Expect(esv1.AddToScheme(scheme.Scheme)).To(Succeed())
-
-			now := metav1.Now()
-			ces := &esv1.ClusterExternalSecret{
-				Name:              "ces",
-				Finalizers:        []string{ClusterExternalSecretFinalizer},
-				DeletionTimestamp: &now,
+// The cleanup must not undo a finalizer that someone else adds between its read and its write.
+func TestLegacyNamespaceFinalizerKeepsConcurrentFinalizer(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	ns := &v1.Namespace{Name: "ns", Finalizers: []string{legacyNamespaceFinalizerPrefix + "a"}}
+	key := types.NamespacedName{Name: ns.Name}
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns).WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, patch crclient.Patch, opts ...crclient.PatchOption) error {
+			var current v1.Namespace
+			if err := c.Get(ctx, key, &current); err != nil {
+				return err
 			}
-			r := &Reconciler{
-				Client:                  fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ces).Build(),
-				Log:                     logr.Discard(),
-				Scheme:                  scheme.Scheme,
-				CleanupLegacyFinalizers: cleanup,
+			current.Finalizers = append(current.Finalizers, "example.com/added-meanwhile")
+			if err := c.Update(ctx, &current); err != nil {
+				return err
 			}
-			key := types.NamespacedName{Name: ces.Name}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	}).Build()
 
-			_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
-			g.Expect(err).NotTo(HaveOccurred())
+	r := &LegacyNamespaceFinalizerReconciler{Client: c, Log: logr.Discard()}
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	g.Expect(err).NotTo(HaveOccurred())
 
-			err = r.Get(context.Background(), key, &esv1.ClusterExternalSecret{})
-			if cleanup {
-				g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the finalizer was the only thing keeping it")
-			} else {
-				g.Expect(err).NotTo(HaveOccurred())
-			}
-		})
-	}
+	var got v1.Namespace
+	g.Expect(c.Get(ctx, key, &got)).To(Succeed())
+	g.Expect(got.Finalizers).To(Equal([]string{"example.com/added-meanwhile"}))
 }

@@ -18,11 +18,13 @@ package clusterexternalsecret
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/go-logr/logr"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -36,7 +38,7 @@ const legacyNamespaceFinalizerPrefix = "externalsecrets.external-secrets.io/ces-
 
 // LegacyNamespaceFinalizerReconciler removes the finalizers that releases before 3.0 set on namespaces.
 // It does not need a ClusterExternalSecret to exist, so it also removes what a deleted one left behind.
-// To be removed in 4.0, with --enable-legacy-finalizer-cleanup and the update and patch rights on namespaces.
+// To be removed in 4.0, with the patch right on namespaces.
 type LegacyNamespaceFinalizerReconciler struct {
 	client.Client
 	Log logr.Logger
@@ -53,20 +55,22 @@ func (r *LegacyNamespaceFinalizerReconciler) Reconcile(ctx context.Context, req 
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	var kept, removed []string
+	var removed []string
 	for _, finalizer := range namespace.Finalizers {
 		if isLegacyNamespaceFinalizer(finalizer) {
 			removed = append(removed, finalizer)
-		} else {
-			kept = append(kept, finalizer)
 		}
 	}
 	if len(removed) == 0 {
 		return ctrl.Result{}, nil
 	}
 
-	namespace.Finalizers = kept
-	if err := r.Update(ctx, &namespace); err != nil {
+	// The patch names the finalizers to delete, so it does not undo what others change on the namespace meanwhile.
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"$deleteFromPrimitiveList/finalizers": removed}})
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.Patch(ctx, &namespace, client.RawPatch(types.StrategicMergePatchType, patch)); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	r.Log.Info("removed legacy finalizers", "namespace", namespace.Name, "finalizers", removed)

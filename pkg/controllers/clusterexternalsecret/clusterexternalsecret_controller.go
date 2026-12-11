@@ -54,8 +54,6 @@ type Reconciler struct {
 	Log             logr.Logger
 	Scheme          *runtime.Scheme
 	RequeueInterval time.Duration
-	// CleanupLegacyFinalizers removes ClusterExternalSecretFinalizer from the ClusterExternalSecrets that carry it.
-	CleanupLegacyFinalizers bool
 }
 
 const (
@@ -99,7 +97,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	if r.CleanupLegacyFinalizers && controllerutil.ContainsFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer) {
+	// Remove this block in 4.0: every 3.x release removes the finalizer set before 3.0, so none is left.
+	if controllerutil.ContainsFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer) {
 		patch := client.MergeFrom(clusterExternalSecret.DeepCopy())
 		controllerutil.RemoveFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer)
 		if err := r.Patch(ctx, &clusterExternalSecret, patch); err != nil {

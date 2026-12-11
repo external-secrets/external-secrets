@@ -119,7 +119,6 @@ The command removes all the Kubernetes components associated with the chart and 
 | certController.tls.minVersion | string | `""` | Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used. +docs:property |
 | certController.tolerations | list | `[]` |  |
 | certController.topologySpreadConstraints | list | `[]` |  |
-| cleanupLegacyFinalizers | bool | `true` | If true, the operator removes the finalizers set by releases before 3.0 on ClusterExternalSecrets. The operator gets update/patch permissions on namespaces to do so. Ignored when scopedRBAC is true. Manually set it to false when running multiple ESO controllers on a cluster on all ESO controllers until all of them run a version 3.x. When they are all upgraded to 3.x, set it to true (or unset it) on one of the controllers. This value will be removed in 4.x. See https://external-secrets.io/latest/guides/migration-3.0/ |
 | commonLabels | object | `{}` | Additional labels added to all helm chart resources. |
 | concurrent | int | `1` | Specifies the number of concurrent ExternalSecret Reconciles external-secret executes at a time. |
 | controllerClass | string | `""` | If set external secrets will filter matching Secret Stores with the appropriate controller values. |
@@ -214,7 +213,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | podSecurityContext.enabled | bool | `true` |  |
 | podSpecExtra | object | `{}` | Any extra pod spec on the deployment |
 | priorityClassName | string | `""` | Pod priority class name. |
-| processClusterExternalSecret | bool | `true` | if true, the operator will process cluster external secret. Else, it will ignore them. |
+| processClusterExternalSecret | bool | `true` | if true, the operator will process cluster external secret. Else, it will ignore them. Until 4.0, it then also removes the finalizers that releases before 3.0 set on namespaces and on ClusterExternalSecrets, and gets the patch permission on namespaces to do so (not when scopedRBAC is true). See https://external-secrets.io/latest/guides/migration-3.0/ |
 | processClusterGenerator | bool | `true` | if true, the operator will process cluster generator. Else, it will ignore them. |
 | processClusterPushSecret | bool | `true` | if true, the operator will process cluster push secret. Else, it will ignore them. |
 | processClusterStore | bool | `true` | if true, the operator will process cluster store. Else, it will ignore them. |

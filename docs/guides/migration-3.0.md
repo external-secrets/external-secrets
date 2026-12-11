@@ -16,8 +16,8 @@ Steps 2 and 3 are done on your current 2.x release.
 
 ## tl;dr: for finalizers on namespaces
 
-If you are running a single ESO controller on your cluster (and `scopedRBAC` to false, which is the default), you have nothing to do: We automatically clean up the finalizers by default.
-If you are running multiple ESO controllers on a single cluster (or have explicitly set `scopedRBAC` to true), you have to set a helm value until all your controllers are upgraded to 3.x, then unset such value.
+If your ESO controller processes `ClusterExternalSecret`s (`processClusterExternalSecret` to true and `scopedRBAC` to false, which are the defaults), you have nothing to do: We automatically clean up the finalizers.
+Otherwise nothing is cleaned up, you have to cleanup manually. See also [cleanup-finalizers-explained](#cleanup-finalizers-explained).
 
 ## History of v1beta1
 
@@ -207,17 +207,6 @@ done
 
 Run the command of [Which case applies to you](#which-case-applies-to-you) again. Every CRD must now show `storedVersions=["v1"]`. You can upgrade to 3.0.
 
-## ClusterExternalSecret finalizers in more details
-
-Since v0.20.0 the controller set two finalizers:
-
-| Finalizer | Set on |
-|-----------|--------|
-| `externalsecrets.external-secrets.io/ces-<name>` | Every namespace selected by the `ClusterExternalSecret` called `<name>`. A long name is shortened. |
-| `externalsecrets.external-secrets.io/clusterexternalsecret-cleanup` | Every `ClusterExternalSecret`. |
-
-Release 3.0 no longer sets them. The namespace finalizer did not prevent the error it was added for, and a namespace that carried it stayed in `Terminating` whenever the controller was not there to remove it. See [#7368](https://github.com/external-secrets/external-secrets/issues/7368).
-
 ### What changes
 
 * Deleting a `ClusterExternalSecret` no longer waits for the controller. Kubernetes garbage collection deletes its `ExternalSecret`s through their owner reference. A delete that fails is retried and logged by `kube-controller-manager`, not by External Secrets Operator.
@@ -227,34 +216,32 @@ Release 3.0 no longer sets them. The namespace finalizer did not prevent the err
 * A failed deletion of an outdated `ExternalSecret` is reported in `status.failedNamespaces` and retried with error backoff, independently of `refreshTime` (including `0`). Creation and updates for that CES are skipped in affected namespaces until deletion is accepted or the obsolete child is already absent; other namespaces and CES objects still reconcile. This does not wait for finalizers or garbage collection to finish.
 * A namespace deleted while the controller creates an `ExternalSecret` or its target in it is no longer reported as a failure: no error is logged, the namespace is not added to `status.failedNamespaces`, and the `ExternalSecret` is not set to `Ready=False`.
 
-### Cleanup of the old finalizers
+### Cleanup finalizers explained
 
-The 3.x releases remove the finalizers that older releases set. The cleanup is on by default:
+Since v0.20.0 the controller set two finalizers:
 
-| Helm value | Controller flag | Default |
-|------------|-----------------|---------|
-| `cleanupLegacyFinalizers` | `--enable-legacy-finalizer-cleanup` | `true` |
+| Finalizer | Set on |
+|-----------|--------|
+| `externalsecrets.external-secrets.io/ces-<name>` | Every namespace selected by the `ClusterExternalSecret` called `<name>`. A long name is shortened. |
+| `externalsecrets.external-secrets.io/clusterexternalsecret-cleanup` | Every `ClusterExternalSecret`. |
 
-* The finalizers on namespaces are removed whether the `ClusterExternalSecret` still exists or not, and whether `processClusterExternalSecret` is `true` or `false`. For this, the chart grants `update` and `patch` on namespaces while `cleanupLegacyFinalizers` is `true`. Before 3.0 it granted them while `processClusterExternalSecret` was `true`.
-* The finalizer on a `ClusterExternalSecret` is removed by the controller that processes it, so only while `processClusterExternalSecret` is `true`.
-* Each removal is logged, with the namespace or the `ClusterExternalSecret` it was removed from.
-* With `scopedRBAC: true` the chart turns the cleanup off: a namespaced Role can not watch the namespaces of the cluster.
+The namespace finalizer did not prevent the error it was added for, and a namespace that carried it stayed in `Terminating` whenever the controller was not there to remove it. See [#7368](https://github.com/external-secrets/external-secrets/issues/7368).
+
+Releases 3.X no longer set these finalizers.
 
 !!! warning "If you write the RBAC of the controller yourself"
-    The cleanup watches all namespaces. If the controller is not allowed to `list` and `watch` them, it exits two minutes after it started (the cache sync timeout of controller-runtime), with `failed to wait for legacynamespacefinalizer caches to sync`. Grant `get`, `list`, `watch` and `update` on namespaces, or set `--enable-legacy-finalizer-cleanup=false`.
+    Grant `patch` on namespaces until 4.0 if you also run `ClusterExternalSecrets` to allow the removal of such finalizers.
+    Without `patch`, the removal of a finalizer from a namespace fails, and is logged and retried.
 
-### If several installations share a cluster
+For the 3.X releases, if `processClusterExternalSecret` is `true` (the default):
 
-`ClusterExternalSecret` has no controller class: every installation with `processClusterExternalSecret: true` reconciles every `ClusterExternalSecret`. While one installation still runs a release before 3.0, it sets the finalizers again each time a 3.x installation removes them.
+* the chart grants `patch` on namespaces.
+* ESO removes the finalizers on namespaces (whether the `ClusterExternalSecret` that set them still exists or not) that were set before 3.0 release. When doing so, it logs the removal with the name of the namespace processed.
+* ESO removes the finalizer on `ClusterExternalSecrets` that were set before 3.0 release. When doing so, it logs the removal with the name of `ClusterExternalSecret` processed.
+* ESO processes `ClusterExternalSecrets`.
 
-1. Upgrade each installation to 3.0 with `cleanupLegacyFinalizers: false`.
-2. When all of them run 3.0 or later, set `cleanupLegacyFinalizers` back to `true`.
-
-With the cleanup off, a 3.x controller leaves the old finalizers alone. A `ClusterExternalSecret` that carries one and gets deleted then stays until a controller of an older release removes it, the cleanup is turned on, or you [remove it by hand](#remove-a-finalizer-by-hand).
-
-A downgrade to a release before 3.0 sets the finalizers again.
-
-### Check that nothing is left
+With `processClusterExternalSecret: false` or `scopedRBAC: true`, the processing of `ClusterExternalSecret` is off. No finalizer is removed (that includes namespace finalizers) automatically.
+In this case, check if there are remnants on any of your `ClusterExternalSecrets` or `namespaces`.
 
 ```bash
 kubectl get namespaces -o custom-columns=NAME:.metadata.name,FINALIZERS:.metadata.finalizers \
@@ -263,30 +250,22 @@ kubectl get clusterexternalsecrets -o custom-columns=NAME:.metadata.name,FINALIZ
   | grep 'externalsecrets.external-secrets.io/clusterexternalsecret-cleanup'
 ```
 
-No output means that nothing is left.
+No output means that nothing is left, work is done.
 
-### Remove a finalizer by hand
+If there are some, remove them by hand:
 
-Do this where the cleanup does not run: it is turned off, the installation uses `scopedRBAC`, or no installation processes `ClusterExternalSecret` anymore.
-
-Show the finalizers, then use the zero-based index of the one to remove in both `path` values below (the examples assume index `0`). The `test` operation makes the patch fail when that index holds another finalizer.
-
-On a namespace:
+!!! note
+    This shows the finalizers, then use the zero-based index of the one to remove in both `path` values below (the examples assume index `0`).
+    The `test` operation makes the patch fail when that index holds another finalizer.
+    Replace 0 with the index for the ESO finalizer if ESO does not have its finalizer in index 0 in the following commands.
 
 ```bash
+# Removing ESO's finalizer on a namespace
 kubectl get namespace <namespace> -o jsonpath='{.metadata.finalizers}'
 kubectl patch namespace <namespace> --type=json \
   -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/ces-<name>"},{"op":"remove","path":"/metadata/finalizers/0"}]'
-```
-
-On a `ClusterExternalSecret`:
-
-```bash
+# Removing ESO's finalizer on a ClusterExternalSecret
 kubectl get clusterexternalsecret <name> -o jsonpath='{.metadata.finalizers}'
 kubectl patch clusterexternalsecret <name> --type=json \
   -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/clusterexternalsecret-cleanup"},{"op":"remove","path":"/metadata/finalizers/0"}]'
 ```
-
-### What 4.x removes
-
-Release 4.x removes the cleanup, the Helm value `cleanupLegacyFinalizers`, the flag `--enable-legacy-finalizer-cleanup` and the `update` and `patch` rights on namespaces. [Check that nothing is left](#check-that-nothing-is-left) before you upgrade to 4.x. A finalizer that is still there after that upgrade has to be [removed by hand](#remove-a-finalizer-by-hand).

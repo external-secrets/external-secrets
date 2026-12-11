@@ -95,7 +95,6 @@ var (
 	enableClusterStoreReconciler          bool
 	enableSecretStoreReconciler           bool
 	enableClusterExternalSecretReconciler bool
-	enableLegacyFinalizerCleanup          bool
 	enableClusterPushSecretReconciler     bool
 	enablePushSecretReconciler            bool
 	enableFloodGate                       bool
@@ -294,19 +293,18 @@ var rootCmd = &cobra.Command{
 			cesmetrics.SetUpMetrics()
 
 			if err = (&clusterexternalsecret.Reconciler{
-				Client:                  mgr.GetClient(),
-				Log:                     ctrl.Log.WithName("controllers").WithName("ClusterExternalSecret"),
-				Scheme:                  mgr.GetScheme(),
-				RequeueInterval:         time.Hour,
-				CleanupLegacyFinalizers: enableLegacyFinalizerCleanup,
+				Client:          mgr.GetClient(),
+				Log:             ctrl.Log.WithName("controllers").WithName("ClusterExternalSecret"),
+				Scheme:          mgr.GetScheme(),
+				RequeueInterval: time.Hour,
 			}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 				setupLog.Error(err, errCreateController, "controller", "ClusterExternalSecret")
 				os.Exit(1)
 			}
 		}
 
-		// Namespaces can carry a legacy finalizer whether ClusterExternalSecrets are still processed or not.
-		if enableLegacyFinalizerCleanup {
+		// Remove this block in 4.0: every 3.x release removes the namespace finalizers set before 3.0, so none is left.
+		if enableClusterExternalSecretReconciler {
 			if err = (&clusterexternalsecret.LegacyNamespaceFinalizerReconciler{
 				Client: mgr.GetClient(),
 				Log:    ctrl.Log.WithName("controllers").WithName("LegacyNamespaceFinalizer"),
@@ -390,8 +388,6 @@ func init() {
 	rootCmd.Flags().BoolVar(&enableClusterStoreReconciler, "enable-cluster-store-reconciler", true, "Enable cluster store reconciler.")
 	rootCmd.Flags().BoolVar(&enableSecretStoreReconciler, "enable-secret-store-reconciler", true, "Enable secret store reconciler.")
 	rootCmd.Flags().BoolVar(&enableClusterExternalSecretReconciler, "enable-cluster-external-secret-reconciler", true, "Enable cluster external secret reconciler.")
-	rootCmd.Flags().BoolVar(&enableLegacyFinalizerCleanup, "enable-legacy-finalizer-cleanup", true,
-		"Remove the finalizers that releases before 3.0 set on namespaces and ClusterExternalSecrets. Will be removed in 4.0.")
 	rootCmd.Flags().BoolVar(&enableClusterPushSecretReconciler, "enable-cluster-push-secret-reconciler", true, "Enable cluster push secret reconciler.")
 	rootCmd.Flags().BoolVar(&enablePushSecretReconciler, "enable-push-secret-reconciler", true, "Enable push secret reconciler.")
 	rootCmd.Flags().BoolVar(&enableSecretsCache, "enable-secrets-caching", false, "Enable secrets caching for ALL secrets in the cluster (WARNING: can increase memory usage).")
