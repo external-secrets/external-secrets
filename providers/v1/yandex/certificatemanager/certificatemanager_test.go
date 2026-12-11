@@ -18,6 +18,7 @@ package certificatemanager
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -1003,8 +1004,8 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 }
 
 func fakeIAMTokenCreators(server *client.FakeCertificateManagerServer) ydxcommon.NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, caCertificate, clk)
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
 		if err != nil {
 			return nil, err
 		}

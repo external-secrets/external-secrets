@@ -19,6 +19,7 @@ package ydxcommon
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,7 +99,7 @@ type NewIAMTokenCreatorFunc func(
 	store esv1.GenericStore,
 	namespace string,
 	input *SecretsClientInput,
-	caCertificate []byte,
+	tlsConf *tls.Config,
 	clk clock.Clock,
 ) (iamtokencreator.Creator, error)
 
@@ -150,11 +151,12 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		}
 		caCertificateData = []byte(caCert)
 	}
-	if _, err := tlsConfig(caCertificateData); err != nil {
+	tlsConf, err := tlsConfig(caCertificateData)
+	if err != nil {
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
 
-	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, caCertificateData, p.clock)
+	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, p.clock)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +182,7 @@ func NewIAMTokenCreator(
 	store esv1.GenericStore,
 	namespace string,
 	input *SecretsClientInput,
-	caCertificate []byte,
+	tlsConf *tls.Config,
 	clk clock.Clock,
 ) (iamtokencreator.Creator, error) {
 	switch {
@@ -195,13 +197,9 @@ func NewIAMTokenCreator(
 		if err != nil {
 			return nil, err
 		}
-		config, err := tlsConfig(caCertificate)
-		if err != nil {
-			return nil, err
-		}
 		return &iamtokencreator.AuthorizedKey{
 			APIEndpoint: input.APIEndpoint,
-			TLSConfig:   config,
+			TLSConfig:   tlsConf,
 			Key:         authorizedKey,
 		}, nil
 	default:

@@ -18,6 +18,7 @@ package ydxcommon
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -55,8 +56,8 @@ func (c fakeTokenCreator) CacheKey() iamtokencreator.CacheKey { return c.key }
 func (c fakeTokenCreator) Create(ctx context.Context) (*IamToken, error) { return c.fn(ctx) }
 
 func fakeTokenCreators(newToken func(authorizedKey *iamkey.Key) *IamToken) NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, namespace string, input *SecretsClientInput, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := NewIAMTokenCreator(ctx, kube, store, namespace, input, caCertificate, clk)
+	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, namespace string, input *SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
 		if err != nil {
 			return nil, err
 		}
