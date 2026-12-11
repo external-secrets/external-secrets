@@ -54,6 +54,7 @@ func (r *realVaultClient) List(ctx context.Context) ([]dvls.Vault, error) {
 // storeClients holds the service clients and resolved vault for a DVLS store.
 type storeClients struct {
 	cred        credentialClient
+	folder      folderClient
 	vaults      vaultGetter
 	vaultID     string
 	pinnedVault bool
@@ -84,6 +85,7 @@ func newStoreClients(ctx context.Context, kube kclient.Client, storeKind, namesp
 
 	clients := &storeClients{
 		cred:   &realCredentialClient{cred: shared.client.Entries.Credential, cached: shared.cached},
+		folder: &realFolderClient{folder: shared.client.Entries.Folder, cached: shared.cached},
 		vaults: &realVaultClient{vaults: shared.client.Vaults, cached: shared.cached},
 	}
 	if shared.cached {
