@@ -223,10 +223,9 @@ tests:
             - "update"
             - "delete"
 
-  - it: should include namespaces update/patch when cleanupLegacyFinalizers is true
+  - it: should include namespaces patch when processClusterExternalSecret is true
     set:
-      cleanupLegacyFinalizers: true
-      processClusterExternalSecret: false
+      processClusterExternalSecret: true
     documentIndex: 0
     asserts:
       - isKind:
@@ -239,12 +238,11 @@ tests:
             resources:
             - "namespaces"
             verbs:
-            - "update"
             - "patch"
 
-  - it: should not include namespaces update/patch when cleanupLegacyFinalizers is false
+  - it: should not include namespaces patch when processClusterExternalSecret is false
     set:
-      cleanupLegacyFinalizers: false
+      processClusterExternalSecret: false
     documentIndex: 0
     asserts:
       - isKind:
@@ -257,10 +255,9 @@ tests:
             resources:
             - "namespaces"
             verbs:
-            - "update"
             - "patch"
 
-  - it: should not include namespaces update/patch when scopedRBAC is true
+  - it: should not include namespaces patch when scopedRBAC is true
     set:
       scopedRBAC: true
     documentIndex: 0
@@ -275,7 +272,6 @@ tests:
             resources:
             - "namespaces"
             verbs:
-            - "update"
             - "patch"
 
   - it: should render controller Role with explicit scopedNamespace when scopedRBAC is true

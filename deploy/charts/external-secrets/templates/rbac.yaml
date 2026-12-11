@@ -128,13 +128,13 @@ rules:
     - "get"
     - "list"
     - "watch"
-  {{- if and .Values.cleanupLegacyFinalizers (not .Values.scopedRBAC) }}
+  {{- /* Remove this rule in 4.0: only the cleanup of the finalizers set before 3.0 writes to namespaces. */}}
+  {{- if and .Values.processClusterExternalSecret (not .Values.scopedRBAC) }}
   - apiGroups:
     - ""
     resources:
     - "namespaces"
     verbs:
-    - "update"
     - "patch"
   {{- end }}
   - apiGroups:
