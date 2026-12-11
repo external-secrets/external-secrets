@@ -113,7 +113,7 @@ func TestSecretGetterCacheRetainsGettersAcrossClients(t *testing.T) {
 	require.Len(t, created, endpoints+1)
 }
 
-func TestLegacyTokenTrustScope(t *testing.T) {
+func TestLegacyAuthCacheScope(t *testing.T) {
 	ca, _, err := certutil.GenerateSelfSignedCertKey("before-rotation", nil, nil)
 	require.NoError(t, err)
 	rotatedCA, _, err := certutil.GenerateSelfSignedCertKey("after-rotation", nil, nil)
@@ -155,7 +155,7 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 				client, err := p.NewClient(ctx, &esv1.SecretStore{}, kube, "ns")
 				require.NoError(t, err)
 				require.NoError(t, client.Close(ctx))
-				require.Equal(t, want, tokens, "IAM tokens created")
+				require.Equal(t, 1, tokens, "IAM tokens created")
 				require.Equal(t, want, getters, "SecretGetters created")
 			}
 			check(1)

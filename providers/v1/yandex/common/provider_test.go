@@ -57,7 +57,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
 		SubResourceCreate: func(_ context.Context, _ kclient.Client, sub string, sa, body kclient.Object, _ ...kclient.SubResourceCreateOption) error {
 			require.Equal(t, "token", sub)
-			require.Equal(t, "reader", sa.GetName())
+			require.Equal(t, auth.ServiceAccountRef.Name, sa.GetName())
 			require.Equal(t, "app", sa.GetNamespace())
 			req := body.(*authv1.TokenRequest)
 			require.Equal(t, sa.GetNamespace(), req.Namespace)
@@ -110,6 +110,8 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	auth.ServiceAccountRef.Audiences = []string{"other"}
 	get("iam-3")
 	store.Name = "another-store"
+	get("iam-3")
+	auth.ServiceAccountRef.Name = "writer"
 	get("iam-4")
 	auth.YandexCloudServiceAccountID = "other-cloud-sa"
 	get("iam-5")

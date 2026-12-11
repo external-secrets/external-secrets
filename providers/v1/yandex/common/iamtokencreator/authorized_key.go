@@ -35,18 +35,14 @@ type AuthorizedKey struct {
 }
 
 type authorizedKeyCacheKey struct {
-	apiEndpoint      string
-	caHash           [sha256.Size]byte
 	keyID            string
 	serviceAccountID string
 	privateKeyHash   [sha256.Size]byte
 }
 
-// CacheKey identifies the key material and the API trust scope without storing the private key.
+// CacheKey identifies the key material without storing the private key.
 func (c *AuthorizedKey) CacheKey() CacheKey {
 	return authorizedKeyCacheKey{
-		apiEndpoint:      c.APIEndpoint,
-		caHash:           sha256.Sum256(c.CACertificate),
 		keyID:            c.Key.GetId(),
 		serviceAccountID: c.Key.GetServiceAccountId(),
 		privateKeyHash:   sha256.Sum256([]byte(c.Key.GetPrivateKey())),

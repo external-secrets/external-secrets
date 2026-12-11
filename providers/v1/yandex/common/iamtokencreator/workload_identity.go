@@ -57,8 +57,6 @@ type WorkloadIdentity struct {
 }
 
 type workloadIdentityKey struct {
-	storeUID     types.UID
-	storeName    string
 	kubernetesSA types.NamespacedName
 	cloudSA      string
 	audiences    string
@@ -87,8 +85,6 @@ func NewWorkloadIdentity(
 		return nil, err
 	}
 	key := workloadIdentityKey{
-		storeUID:     store.GetUID(),
-		storeName:    store.GetNamespacedName(),
 		kubernetesSA: serviceAccount,
 		cloudSA:      auth.YandexCloudServiceAccountID,
 		audiences:    fmt.Sprintf("%q", auth.ServiceAccountRef.Audiences),
@@ -110,7 +106,7 @@ func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkload
 	return err
 }
 
-// CacheKey identifies the store, both service accounts, the audiences, and the exchange endpoint.
+// CacheKey identifies both service accounts, the audiences, and the exchange endpoint.
 func (c *WorkloadIdentity) CacheKey() CacheKey {
 	return c.key
 }
@@ -168,8 +164,8 @@ func (c *WorkloadIdentity) parseTokenExchangeResponse(body io.Reader) (*Token, e
 }
 
 func (k workloadIdentityKey) String() string {
-	return fmt.Sprintf("workload identity of store %s: Kubernetes service account %s, audiences %s, Yandex Cloud service account %s",
-		k.storeName, k.kubernetesSA, k.audiences, k.cloudSA)
+	return fmt.Sprintf("workload identity: Kubernetes service account %s, audiences %s, Yandex Cloud service account %s",
+		k.kubernetesSA, k.audiences, k.cloudSA)
 }
 
 func serviceAccountName(store esv1.GenericStore, ref esmeta.ServiceAccountSelector) (types.NamespacedName, error) {

@@ -18,7 +18,6 @@ package iamtokencreator
 
 import (
 	"context"
-	"crypto/sha256"
 
 	ycsdk "github.com/yandex-cloud/go-sdk"
 )
@@ -26,27 +25,22 @@ import (
 var _ Creator = (*InstanceServiceAccount)(nil)
 
 // InstanceServiceAccount obtains IAM tokens for the service account of the compute instance.
-type InstanceServiceAccount struct {
-	APIEndpoint   string
-	CACertificate []byte
-}
+type InstanceServiceAccount struct{}
 
-type instanceServiceAccountCacheKey struct {
-	apiEndpoint string
-	caHash      [sha256.Size]byte
-}
+type instanceServiceAccountCacheKey struct{}
 
-// CacheKey identifies the API trust scope.
-func (c *InstanceServiceAccount) CacheKey() CacheKey {
-	return instanceServiceAccountCacheKey{
-		apiEndpoint: c.APIEndpoint,
-		caHash:      sha256.Sum256(c.CACertificate),
-	}
+// CacheKey returns the same key for every store, because the instance has a single service account.
+func (*InstanceServiceAccount) CacheKey() CacheKey {
+	return instanceServiceAccountCacheKey{}
 }
 
 // Create obtains a new IAM token from the instance metadata service.
-func (c *InstanceServiceAccount) Create(ctx context.Context) (*Token, error) {
-	return newSDKToken(ctx, c.APIEndpoint, c.CACertificate, ycsdk.InstanceServiceAccount())
+func (*InstanceServiceAccount) Create(ctx context.Context) (*Token, error) {
+	iamToken, err := ycsdk.InstanceServiceAccount().IAMToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Token{Token: iamToken.IamToken, ExpiresAt: iamToken.ExpiresAt.AsTime()}, nil
 }
 
 func (instanceServiceAccountCacheKey) String() string {

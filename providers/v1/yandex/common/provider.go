@@ -201,10 +201,7 @@ func NewIAMTokenCreator(
 			Key:           authorizedKey,
 		}, nil
 	default:
-		return &iamtokencreator.InstanceServiceAccount{
-			APIEndpoint:   input.APIEndpoint,
-			CACertificate: caCertificate,
-		}, nil
+		return &iamtokencreator.InstanceServiceAccount{}, nil
 	}
 }
 

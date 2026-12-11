@@ -28,7 +28,7 @@ type Creator interface {
 	Create(ctx context.Context) (*Token, error)
 }
 
-// CacheKey identifies the credentials and the trust scope of a token.
+// CacheKey identifies the credentials a token was issued for.
 type CacheKey interface {
 	String() string
 }
