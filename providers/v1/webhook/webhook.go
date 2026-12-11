@@ -122,11 +122,11 @@ func (w *WebHook) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRem
 		return fmt.Errorf(errFailedToGetStore, err)
 	}
 
-	escapedData := map[string]map[string]string{
-		"remoteRef": {
-			"remoteKey": remoteRef.GetRemoteKey(),
-		},
+	escapedData, err := w.wh.GetTemplateData(ctx, nil, nil, true)
+	if err != nil {
+		return err
 	}
+	escapedData["remoteRef"] = map[string]string{"remoteKey": remoteRef.GetRemoteKey()}
 
 	url, err := webhook.ExecuteTemplateString(provider.URL, escapedData)
 	if err != nil {
@@ -139,11 +139,11 @@ func (w *WebHook) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRem
 		return fmt.Errorf("failed to create delete request: %w", err)
 	}
 
-	rawData := map[string]map[string]string{
-		"remoteRef": {
-			"remoteKey": remoteRef.GetRemoteKey(),
-		},
+	rawData, err := w.wh.GetTemplateData(ctx, nil, nil, false)
+	if err != nil {
+		return err
 	}
+	rawData["remoteRef"] = map[string]string{"remoteKey": remoteRef.GetRemoteKey()}
 	if provider.Headers != nil {
 		req, err = w.wh.ReqAddHeaders(req, provider, rawData)
 		if err != nil {
