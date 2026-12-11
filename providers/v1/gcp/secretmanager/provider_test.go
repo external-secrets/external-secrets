@@ -266,3 +266,70 @@ func TestValidateStoreNilGCPSM(t *testing.T) {
 	assert.NotNil(t, err)
 	assert.Contains(t, err.Error(), errInvalidGCPProv)
 }
+
+func TestValidateStoreWIFExpirationSeconds(t *testing.T) {
+	p := &Provider{}
+
+	tests := []struct {
+		name    string
+		wif     *esv1.GCPWorkloadIdentityFederation
+		wantErr string
+	}{
+		{
+			name: "nil expirationSeconds with serviceAccountRef is valid",
+			wif: &esv1.GCPWorkloadIdentityFederation{
+				Audience:          "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/pool/providers/provider",
+				ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "test-sa"},
+			},
+		},
+		{
+			name: "valid expirationSeconds with serviceAccountRef",
+			wif: &esv1.GCPWorkloadIdentityFederation{
+				Audience:          "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/pool/providers/provider",
+				ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "test-sa"},
+				ExpirationSeconds: new(int64(3600)),
+			},
+		},
+		{
+			name: "expirationSeconds below minimum is rejected",
+			wif: &esv1.GCPWorkloadIdentityFederation{
+				Audience:          "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/pool/providers/provider",
+				ServiceAccountRef: &esmeta.ServiceAccountSelector{Name: "test-sa"},
+				ExpirationSeconds: new(int64(599)),
+			},
+			wantErr: "expirationSeconds must be at least 600",
+		},
+		{
+			name: "expirationSeconds without serviceAccountRef is rejected",
+			wif: &esv1.GCPWorkloadIdentityFederation{
+				CredConfig: &esv1.ConfigMapReference{
+					Name: "wif-cm",
+					Key:  "config.json",
+				},
+				ExpirationSeconds: new(int64(3600)),
+			},
+			wantErr: "expirationSeconds only applies to serviceAccountRef",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p.ValidateStore(&esv1.SecretStore{
+				Spec: esv1.SecretStoreSpec{
+					Provider: &esv1.SecretStoreProvider{
+						GCPSM: &esv1.GCPSMProvider{
+							Auth: esv1.GCPSMAuth{
+								WorkloadIdentityFederation: tc.wif,
+							},
+						},
+					},
+				},
+			})
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}

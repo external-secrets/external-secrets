@@ -341,6 +341,8 @@ Example `SecretStore` when Kubernetes is the external identity provider (see the
 
 For `ClusterSecretStore`, set `serviceAccountRef.namespace` when the `ServiceAccount` lives outside the referent namespace.
 
+**`expirationSeconds`:** Optional TTL (in seconds) requested from the Kubernetes `TokenRequest` API for the projected `ServiceAccount` token. Only valid when `serviceAccountRef` is set. Defaults to `900` (15 minutes); Kubernetes rejects values below `600` (10 minutes) and may clamp values above the API server's configured maximum. Without service account impersonation, Google STS caps the exchanged access token to the subject token's remaining lifetime (up to 1 hour). When used with the `GCRAccessToken` generator, regeneration is driven by the referencing `ExternalSecret`'s `refreshInterval`, so configure `expirationSeconds` (or service account impersonation) and `refreshInterval` so tokens are refreshed before they expire.
+
 #### Google service account impersonation
 
 After STS returns a federated identity, ESO may call the [IAM Credentials API](https://cloud.google.com/iam/docs/reference/credentials/rest) to **impersonate** a Google service account (GSA) and obtain an access token with Secret Manager scopes.
@@ -387,7 +389,7 @@ See [Manage workload identity pools and providers](https://cloud.google.com/iam/
 
 #### Other API surfaces
 
-The same `workloadIdentityFederation` block (including `serviceAccountRef`, `credConfig`, `awsSecurityCredentials`, `audience`, and `gcpServiceAccountEmail`) is available on **`GCRAccessToken`** and **`ClusterGenerator`** resources that talk to Google APIs; see the [API spec](https://external-secrets.io/latest/api/spec/#external-secrets.io/v1.GCPWorkloadIdentityFederation).
+The same `workloadIdentityFederation` block (including `serviceAccountRef`, `expirationSeconds`, `credConfig`, `awsSecurityCredentials`, `audience`, and `gcpServiceAccountEmail`) is available on **`GCRAccessToken`** and **`ClusterGenerator`** resources that talk to Google APIs; see the [API spec](https://external-secrets.io/latest/api/spec/#external-secrets.io/v1.GCPWorkloadIdentityFederation).
 
 #### References
 

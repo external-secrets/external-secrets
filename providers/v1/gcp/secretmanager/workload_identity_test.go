@@ -50,7 +50,7 @@ type workloadIdentityTest struct {
 	expErr         string
 	genAccessToken func(context.Context, *credentialspb.GenerateAccessTokenRequest, ...gax.CallOption) (*credentialspb.GenerateAccessTokenResponse, error)
 	genIDBindToken func(ctx context.Context, client *http.Client, k8sToken, idPool, idProvider string) (*oauth2.Token, error)
-	genSAToken     func(c context.Context, s1 []string, s2, s3 string) (*authv1.TokenRequest, error)
+	genSAToken     func(c context.Context, s1 []string, s2, s3 string, expirationSeconds *int64) (*authv1.TokenRequest, error)
 	instMetadata   map[string]string
 	store          esv1.GenericStore
 	kubeObjects    []client.Object
@@ -203,14 +203,63 @@ func TestClusterProjectID(t *testing.T) {
 }
 
 func TestSATokenGen(t *testing.T) {
-	corev1 := &fakeK8sV1{}
-	g := &k8sSATokenGenerator{
-		corev1: corev1,
+	tests := []struct {
+		name              string
+		expirationSeconds *int64
+		wantTTL           int64
+		wantErr           string
+	}{
+		{
+			name:              "defaults to 900 seconds when expirationSeconds is nil",
+			expirationSeconds: nil,
+			wantTTL:           defaultSATokenExpirationSeconds,
+		},
+		{
+			name:              "accepts minimum expirationSeconds of 600",
+			expirationSeconds: new(int64(600)),
+			wantTTL:           600,
+		},
+		{
+			name:              "passes through custom expirationSeconds",
+			expirationSeconds: new(int64(3600)),
+			wantTTL:           3600,
+		},
+		{
+			name:              "rejects zero expirationSeconds",
+			expirationSeconds: new(int64(0)),
+			wantErr:           "expirationSeconds must be at least 600",
+		},
+		{
+			name:              "rejects negative expirationSeconds",
+			expirationSeconds: new(int64(-60)),
+			wantErr:           "expirationSeconds must be at least 600",
+		},
+		{
+			name:              "rejects expirationSeconds below 600",
+			expirationSeconds: new(int64(599)),
+			wantErr:           "expirationSeconds must be at least 600",
+		},
 	}
-	token, err := g.Generate(context.Background(), []string{"my-fake-audience"}, "bar", "default")
-	assert.Nil(t, err)
-	assert.Equal(t, token.Status.Token, defaultSAToken)
-	assert.Equal(t, token.Spec.Audiences[0], "my-fake-audience")
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			corev1 := &fakeK8sV1{}
+			g := &k8sSATokenGenerator{
+				corev1: corev1,
+			}
+			token, err := g.Generate(t.Context(), []string{"my-fake-audience"}, "bar", "default", tc.expirationSeconds)
+			if tc.wantErr != "" {
+				assert.EqualError(t, err, tc.wantErr)
+				assert.Nil(t, token)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, defaultSAToken, token.Status.Token)
+			assert.Equal(t, "my-fake-audience", token.Spec.Audiences[0])
+			assert.NotNil(t, token.Spec.ExpirationSeconds)
+			assert.Equal(t, tc.wantTTL, *token.Spec.ExpirationSeconds)
+		})
+	}
 }
 
 func TestIDBTokenGen(t *testing.T) {
@@ -323,7 +372,7 @@ func defaultTestCase(name string) *workloadIdentityTest {
 				Expiry:      defaultIDBindTokenExpiry,
 			}, nil
 		},
-		genSAToken: func(c context.Context, s1 []string, s2, s3 string) (*authv1.TokenRequest, error) {
+		genSAToken: func(c context.Context, s1 []string, s2, s3 string, _ *int64) (*authv1.TokenRequest, error) {
 			return &authv1.TokenRequest{
 				Status: authv1.TokenRequestStatus{
 					Token: defaultSAToken,
@@ -476,11 +525,11 @@ func (f *fakeMetadataClient) ProjectIDWithContext(ctx context.Context) (string, 
 
 // fake SA Token Generator.
 type fakeSATokenGen struct {
-	GenerateFunc func(context.Context, []string, string, string) (*authv1.TokenRequest, error)
+	GenerateFunc func(context.Context, []string, string, string, *int64) (*authv1.TokenRequest, error)
 }
 
-func (f *fakeSATokenGen) Generate(ctx context.Context, idPool []string, namespace, name string) (*authv1.TokenRequest, error) {
-	return f.GenerateFunc(ctx, idPool, namespace, name)
+func (f *fakeSATokenGen) Generate(ctx context.Context, idPool []string, namespace, name string, expirationSeconds *int64) (*authv1.TokenRequest, error) {
+	return f.GenerateFunc(ctx, idPool, namespace, name, expirationSeconds)
 }
 
 // fake k8s client for creating tokens.

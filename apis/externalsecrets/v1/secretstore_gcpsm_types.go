@@ -89,6 +89,7 @@ type GCPSMProvider struct {
 }
 
 // GCPWorkloadIdentityFederation holds the configurations required for generating federated access tokens.
+// +kubebuilder:validation:XValidation:rule="!has(self.expirationSeconds) || has(self.serviceAccountRef)",message="expirationSeconds only applies to serviceAccountRef"
 type GCPWorkloadIdentityFederation struct {
 	// credConfig holds the configmap reference containing the GCP external account credential configuration in JSON format and the key name containing the json data.
 	// For using Kubernetes cluster as the identity provider, use serviceAccountRef instead. Operators mounted serviceaccount token cannot be used as the token source, instead
@@ -129,6 +130,15 @@ type GCPWorkloadIdentityFederation struct {
 	// +kubebuilder:validation:MinLength:=1
 	// +kubebuilder:validation:Optional
 	GCPServiceAccountEmail string `json:"gcpServiceAccountEmail,omitempty"`
+
+	// ExpirationSeconds is the requested duration of validity, in seconds, for the projected Kubernetes
+	// ServiceAccount token obtained via the TokenRequest API. Only valid when serviceAccountRef is set.
+	// Defaults to 900 (15 minutes). Kubernetes rejects TokenRequest values below 600 (10 minutes) and may
+	// clamp values above the API server's configured maximum. Without service account impersonation, Google
+	// STS caps the exchanged access token lifetime to the subject token's remaining lifetime (up to 1 hour).
+	// +kubebuilder:validation:Minimum=600
+	// +kubebuilder:validation:Optional
+	ExpirationSeconds *int64 `json:"expirationSeconds,omitempty"`
 }
 
 // ConfigMapReference holds the details of a configmap.
