@@ -135,7 +135,7 @@ Only the controller writes `GeneratorState` objects. Every write verb on `genera
 * `create` and `update` let their holder choose the manifest the cleanup runs from. The controller then reads the Secret that this manifest names in the namespace, and sends it as a credential to the endpoint that this manifest names. This amounts to read access to the Secrets of the namespace.
 * `update` and `delete` let their holder revoke credentials that workloads still use.
 
-Do not grant these verbs to users or workloads. Note that the `edit` role of the Helm chart grants them, and that it is aggregated to the Kubernetes `edit` and `admin` ClusterRoles unless `rbac.aggregateToEdit` and `rbac.aggregateToAdmin` are disabled. That role also grants write access to `ExternalSecret`, `SecretStore` and the generators, which must be restricted for the same reason.
+Do not grant these verbs to users or workloads. The Helm chart grants them through its `generatorstate` role only, which is aggregated to the Kubernetes `admin` ClusterRole unless `rbac.aggregateToAdmin` is disabled. The `edit` role of the chart does not grant them. It still grants write access to `ExternalSecret`, `SecretStore` and the generators, which must be restricted for the same reason.
 
 ### Restrict GeneratorState writes with an admission policy
 

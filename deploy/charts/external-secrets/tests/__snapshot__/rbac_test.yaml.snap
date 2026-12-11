@@ -72,6 +72,7 @@ should configure custom lease name when leaderElectionID is set:
           - fakes
           - gcraccesstokens
           - githubaccesstokens
+          - gitlabdeploytokens
           - quayaccesstokens
           - passwords
           - sshkeys
@@ -81,6 +82,7 @@ should configure custom lease name when leaderElectionID is set:
           - webhooks
           - grafanas
           - mfas
+          - beyondtrustworkloadcredentialsdynamicsecrets
         verbs:
           - get
           - list
@@ -181,12 +183,14 @@ should configure custom lease name when leaderElectionID is set:
           - generators.external-secrets.io
         resources:
           - acraccesstokens
+          - beyondtrustworkloadcredentialsdynamicsecrets
           - cloudsmithaccesstokens
           - clustergenerators
           - ecrauthorizationtokens
           - fakes
           - gcraccesstokens
           - githubaccesstokens
+          - gitlabdeploytokens
           - quayaccesstokens
           - passwords
           - sshkeys
@@ -201,6 +205,32 @@ should configure custom lease name when leaderElectionID is set:
           - watch
           - list
   3: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      labels:
+        app.kubernetes.io/instance: RELEASE-NAME
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: external-secrets
+        app.kubernetes.io/version: v2.15.0
+        helm.sh/chart: external-secrets-2.15.0
+        rbac.authorization.k8s.io/aggregate-to-admin: "true"
+      name: RELEASE-NAME-external-secrets-generatorstate
+    rules:
+      - apiGroups:
+          - generators.external-secrets.io
+        resources:
+          - generatorstates
+        verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+          - deletecollection
+  4: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
@@ -238,14 +268,15 @@ should configure custom lease name when leaderElectionID is set:
           - fakes
           - gcraccesstokens
           - githubaccesstokens
+          - gitlabdeploytokens
           - quayaccesstokens
           - passwords
           - sshkeys
           - vaultdynamicsecrets
           - webhooks
           - grafanas
-          - generatorstates
           - mfas
+          - beyondtrustworkloadcredentialsdynamicsecrets
           - uuids
         verbs:
           - create
@@ -253,7 +284,7 @@ should configure custom lease name when leaderElectionID is set:
           - deletecollection
           - patch
           - update
-  4: |
+  5: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
@@ -272,7 +303,7 @@ should configure custom lease name when leaderElectionID is set:
       - kind: ServiceAccount
         name: RELEASE-NAME-external-secrets
         namespace: NAMESPACE
-  5: |
+  6: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
@@ -310,7 +341,7 @@ should configure custom lease name when leaderElectionID is set:
           - create
           - update
           - patch
-  6: |
+  7: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
@@ -330,7 +361,7 @@ should configure custom lease name when leaderElectionID is set:
       - kind: ServiceAccount
         name: RELEASE-NAME-external-secrets
         namespace: NAMESPACE
-  7: |
+  8: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
