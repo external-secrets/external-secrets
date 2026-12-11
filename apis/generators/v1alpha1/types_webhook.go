@@ -65,6 +65,12 @@ type WebhookSpec struct {
 	// The provider for the CA bundle to use to validate webhook server certificate.
 	// +optional
 	CAProvider *WebhookCAProvider `json:"caProvider,omitempty"`
+
+	// The service account to use for Kubernetes token exchange before making the webhook call.
+	// The service account must be in the same namespace as the object that references the
+	// generator.
+	// +optional
+	ServiceAccountRef *esmeta.ServiceAccountSelector `json:"serviceAccountRef,omitempty"`
 }
 
 // AuthorizationProtocol contains the protocol-specific configuration
