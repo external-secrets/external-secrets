@@ -75,6 +75,10 @@ func SetUpMetrics() {
 
 	metrics.Registry.MustRegister(syncCallsTotal, syncCallsError, externalSecretCondition, externalSecretReconcileDuration)
 
+	// The index describes the series of the condition gauge, so it is created
+	// together with it.
+	condIndex = newConditionIndex()
+
 	counterVecMetrics = map[string]*prometheus.CounterVec{
 		SyncCallsKey:      syncCallsTotal,
 		SyncCallsErrorKey: syncCallsError,
@@ -106,10 +110,10 @@ func UpdateExternalSecretCondition(es *esv1.ExternalSecret, condition *esv1.Exte
 		// Remove condition=Ready metrics when the object gets deleted.
 		baseLabels["condition"] = string(esv1.ExternalSecretReady)
 		baseLabels["status"] = string(v1.ConditionFalse)
-		externalSecretCondition.DeletePartialMatch(baseLabels)
+		deleteConditionSeries(externalSecretCondition, baseLabels)
 
 		baseLabels["status"] = string(v1.ConditionTrue)
-		externalSecretCondition.DeletePartialMatch(baseLabels)
+		deleteConditionSeries(externalSecretCondition, baseLabels)
 		delete(baseLabels, "condition")
 		delete(baseLabels, "status")
 
@@ -117,10 +121,10 @@ func UpdateExternalSecretCondition(es *esv1.ExternalSecret, condition *esv1.Exte
 		// Remove condition=Deleted metrics when the object gets ready.
 		baseLabels["condition"] = string(esv1.ExternalSecretDeleted)
 		baseLabels["status"] = string(v1.ConditionFalse)
-		externalSecretCondition.DeletePartialMatch(baseLabels)
+		deleteConditionSeries(externalSecretCondition, baseLabels)
 
 		baseLabels["status"] = string(v1.ConditionTrue)
-		externalSecretCondition.DeletePartialMatch(baseLabels)
+		deleteConditionSeries(externalSecretCondition, baseLabels)
 		delete(baseLabels, "condition")
 		delete(baseLabels, "status")
 
@@ -131,30 +135,30 @@ func UpdateExternalSecretCondition(es *esv1.ExternalSecret, condition *esv1.Exte
 			// condition is fixed to ExternalSecretReady because other statuses were already handled above.
 			baseLabels["condition"] = string(esv1.ExternalSecretReady)
 			baseLabels["status"] = string(v1.ConditionTrue)
-			externalSecretCondition.DeletePartialMatch(baseLabels)
+			deleteConditionSeries(externalSecretCondition, baseLabels)
 			delete(baseLabels, "condition")
 			delete(baseLabels, "status")
 
 			// Set the metric with current labels
-			externalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			setConditionSeries(externalSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 				map[string]string{
 					"condition": string(esv1.ExternalSecretReady),
 					"status":    string(v1.ConditionTrue),
-				})).Set(0)
+				}), 0)
 		case v1.ConditionTrue:
 			// delete any existing metrics with status False (regardless of other labels)
 			baseLabels["condition"] = string(esv1.ExternalSecretReady)
 			baseLabels["status"] = string(v1.ConditionFalse)
-			externalSecretCondition.DeletePartialMatch(baseLabels)
+			deleteConditionSeries(externalSecretCondition, baseLabels)
 			delete(baseLabels, "condition")
 			delete(baseLabels, "status")
 
 			// finally, set the metric with current labels
-			externalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			setConditionSeries(externalSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 				map[string]string{
 					"condition": string(esv1.ExternalSecretReady),
 					"status":    string(v1.ConditionFalse),
-				})).Set(0)
+				}), 0)
 		case v1.ConditionUnknown:
 			break
 		default:
@@ -165,11 +169,11 @@ func UpdateExternalSecretCondition(es *esv1.ExternalSecret, condition *esv1.Exte
 		break
 	}
 
-	externalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+	setConditionSeries(externalSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
-		})).Set(value)
+		}), value)
 }
 
 // GetCounterVec returns the counter vec for the given key.
