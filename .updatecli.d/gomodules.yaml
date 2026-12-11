@@ -1,0 +1,82 @@
+name: Update Go module dependencies
+
+pipelineid: dependencies/gomodules
+
+# Publishing is opt-in so local runs continue to update the current checkout.
+#{{- if .scm.enabled }}
+actions:
+  dependency-pr:
+    kind: github/pullrequest
+    scmid: default
+    title: "chore(deps): update Go module dependencies"
+
+scms:
+  default:
+    kind: github
+    spec:
+      owner: "{{ .scm.owner }}"
+      repository: "{{ .scm.repository }}"
+      branch: main
+      token: '{{ requiredEnv "GITHUB_TOKEN" }}'
+      user: External Secrets Operator
+      email: ExternalSecretsOperator@users.noreply.github.com
+      commitusingapi: true
+      workingbranchprefix: dependencies
+      workingbranchseparator: "/"
+      commitmessage:
+        type: chore
+        scope: deps
+        hidecredit: true
+        footers: 'Signed-off-by: External Secrets Operator <ExternalSecretsOperator@users.noreply.github.com>'
+#{{- end }}
+
+targets:
+  gomodules:
+    #{{- if .scm.enabled }}
+    scmid: default
+    #{{- end }}
+    name: Bump dependencies in all Go modules
+    kind: shell
+    disablesourceinput: true
+    spec:
+      command: |
+        set -e
+        dir=.
+        if [ "$DRY_RUN" = "true" ]; then
+          # Run Go against a copy so `pipeline diff` never changes the checkout.
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          tar --exclude=.git --exclude=bin -cf - . | tar -C "$dir" -xf -
+        fi
+        (
+          cd "$dir"
+          # The binary is built from the root module, which reaches every provider
+          # and generator. `go get -u` ignores build tags, so this single
+          # resolution raises everything that ships.
+          GOWORK=off go get -u ./...
+          # `make go-work` runs `go work sync`, which copies the versions selected
+          # above into the go.mod of every workspace module, so that each module
+          # is built and tested with what ships.
+          make go-work
+          # e2e and the API docs tool are isolated modules, outside the workspace.
+          GOWORK=off go -C e2e get -u ./...
+          GOWORK=off go -C hack/tools/gen-crd-api-reference-docs get -u tool
+          find . -type f -name go.mod -print0 |
+            while IFS= read -r -d '' mod; do
+              GOWORK=off go -C "${mod%/*}" mod tidy
+          done
+        )
+        if [ "$DRY_RUN" = "true" ]; then
+          for file in $(git ls-files '*go.mod' '*go.sum'); do
+            diff -u "$file" "$dir/$file" || true
+          done
+        else
+          # Exit code 3 reports a change to Updatecli (see changedif).
+          git diff --quiet -- '*go.mod' '*go.sum' || exit 3
+        fi
+      changedif:
+        kind: exitcode
+        spec:
+          success: 0
+          warning: 3
+          failure: 1
