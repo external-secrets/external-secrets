@@ -29,6 +29,7 @@ import (
 	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/aws/aws-sdk-go-v2/service/ecrpublic"
 	ecrpublictypes "github.com/aws/aws-sdk-go-v2/service/ecrpublic/types"
+	"github.com/aws/aws-sdk-go-v2/service/signin"
 	v1 "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -43,6 +44,7 @@ func TestGenerate(t *testing.T) {
 		namespace            string
 		authTokenPrivateFunc func(*ecr.GetAuthorizationTokenInput) (*ecr.GetAuthorizationTokenOutput, error)
 		authTokenPublicFunc  func(*ecrpublic.GetAuthorizationTokenInput) (*ecrpublic.GetAuthorizationTokenOutput, error)
+		authTokenGlobalFunc  func(*signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error)
 	}
 	tests := []struct {
 		name    string
@@ -150,25 +152,199 @@ spec:
 				"expires_at": []byte("5678"),
 			},
 		},
+		{
+			name: "global ECR token",
+			args: args{
+				ctx: context.Background(),
+				authTokenGlobalFunc: func(in *signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error) {
+					if *in.GrantType != "client_credentials" || *in.Resource != "ecr.amazonaws.com" || in.DurationSeconds != nil {
+						return nil, errors.New("unexpected request")
+					}
+					return &signin.CreateBearerTokenOutput{
+						AccessToken: new("token"),
+						ExpiresIn:   new(int32(43200)),
+					}, nil
+				},
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global`),
+				},
+			},
+			want: map[string][]byte{
+				"username":   []byte("AWS"),
+				"password":   []byte("token"),
+				"expires_at": []byte("44200"),
+			},
+		},
+		{
+			name: "global ECR token with duration",
+			args: args{
+				ctx: context.Background(),
+				authTokenGlobalFunc: func(in *signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error) {
+					if in.DurationSeconds == nil || *in.DurationSeconds != 300 {
+						return nil, errors.New("unexpected request")
+					}
+					return &signin.CreateBearerTokenOutput{
+						AccessToken: new("token"),
+						ExpiresIn:   new(int32(300)),
+					}, nil
+				},
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global
+  duration: 5m`),
+				},
+			},
+			want: map[string][]byte{
+				"username":   []byte("AWS"),
+				"password":   []byte("token"),
+				"expires_at": []byte("1300"),
+			},
+		},
+		{
+			name: "global ECR token api error",
+			args: args{
+				ctx: context.Background(),
+				authTokenGlobalFunc: func(in *signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error) {
+					return nil, errors.New("boom")
+				},
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global`),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "global ECR token empty response",
+			args: args{
+				ctx: context.Background(),
+				authTokenGlobalFunc: func(in *signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error) {
+					return &signin.CreateBearerTokenOutput{}, nil
+				},
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global`),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "duration below minimum",
+			args: args{
+				ctx: context.Background(),
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global
+  duration: 4m`),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "duration above maximum",
+			args: args{
+				ctx: context.Background(),
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global
+  duration: 13h`),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "duration with regional token",
+			args: args{
+				ctx: context.Background(),
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  duration: 1h`),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "global token with public scope",
+			args: args{
+				ctx: context.Background(),
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: global
+  scope: public`),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "unknown token type",
+			args: args{
+				ctx: context.Background(),
+				jsonSpec: &apiextensions.JSON{
+					Raw: []byte(`apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+spec:
+  region: eu-west-2
+  tokenType: weekly`),
+				},
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := &Generator{}
-			got, _, err := g.generate(
-				tt.args.ctx,
-				tt.args.jsonSpec,
-				tt.args.kube,
-				tt.args.namespace,
-				func(cfg *aws.Config) ecrAPI {
+			clock := time.Unix(1000, 0)
+			g := &Generator{
+				newECR: func(cfg *aws.Config) ecrAPI {
 					return &FakeECRPrivate{
 						authTokenFunc: tt.args.authTokenPrivateFunc,
 					}
 				},
-				func(cfg *aws.Config) ecrPublicAPI {
+				newECRPublic: func(cfg *aws.Config) ecrPublicAPI {
 					return &FakeECRPublic{
 						authTokenFunc: tt.args.authTokenPublicFunc,
 					}
 				},
+				newSignin: func(cfg *aws.Config) signinAPI {
+					return &FakeSignin{
+						authTokenFunc: func(in *signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error) {
+							// a slow response must not push expires_at later.
+							clock = clock.Add(30 * time.Second)
+							return tt.args.authTokenGlobalFunc(in)
+						},
+					}
+				},
+				now: func() time.Time { return clock },
+			}
+			got, _, err := g.Generate(
+				tt.args.ctx,
+				tt.args.jsonSpec,
+				tt.args.kube,
+				tt.args.namespace,
 			)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Generator.Generate() error = %v, wantErr %v", err, tt.wantErr)
@@ -195,4 +371,24 @@ type FakeECRPublic struct {
 
 func (e *FakeECRPublic) GetAuthorizationToken(ctx context.Context, params *ecrpublic.GetAuthorizationTokenInput, optFns ...func(*ecrpublic.Options)) (*ecrpublic.GetAuthorizationTokenOutput, error) {
 	return e.authTokenFunc(params)
+}
+
+type FakeSignin struct {
+	authTokenFunc func(*signin.CreateBearerTokenInput) (*signin.CreateBearerTokenOutput, error)
+}
+
+func (e *FakeSignin) CreateBearerToken(ctx context.Context, params *signin.CreateBearerTokenInput, optFns ...func(*signin.Options)) (*signin.CreateBearerTokenOutput, error) {
+	return e.authTokenFunc(params)
+}
+
+func TestSigninEndpointOverride(t *testing.T) {
+	t.Setenv(SigninEndpointEnv, "https://signin.example.com")
+
+	got, err := signinCustomEndpointResolver{}.ResolveEndpoint(context.Background(), signin.EndpointParameters{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := "https://signin.example.com"; got.URI.String() != want {
+		t.Errorf("endpoint = %q, want %q", got.URI.String(), want)
+	}
 }
