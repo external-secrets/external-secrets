@@ -70,6 +70,33 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-external-secrets-edit
 
+  - it: should grant generatorstates writes to the generatorstate ClusterRole only
+    asserts:
+      - notContains:
+          path: rules[1].resources
+          content: generatorstates
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-edit
+      - equal:
+          path: rules[0].resources
+          value:
+            - generatorstates
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-generatorstate
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-edit"]
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-generatorstate
+      - equal:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"]
+          value: "true"
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-generatorstate
+
   - it: should not create auth delegator ClusterRoleBinding by default
     documentSelector:
       path: kind
@@ -310,7 +337,7 @@ tests:
     set:
       scopedRBAC: true
       scopedNamespace: ""
-    documentIndex: 3
+    documentIndex: 4
     asserts:
       - isKind:
           of: RoleBinding
@@ -331,7 +358,7 @@ tests:
     set:
       scopedRBAC: true
       scopedNamespace: "my-ns"
-    documentIndex: 3
+    documentIndex: 4
     asserts:
       - isKind:
           of: RoleBinding
@@ -351,7 +378,7 @@ tests:
   - it: should render controller ClusterRoleBinding when scopedRBAC is false
     set:
       scopedRBAC: false
-    documentIndex: 3
+    documentIndex: 4
     asserts:
       - isKind:
           of: ClusterRoleBinding

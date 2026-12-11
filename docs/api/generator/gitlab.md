@@ -7,6 +7,9 @@ The generated secret contains two keys:
 - `username`: the deploy token username (the value of `spec.username`, or the `gitlab+deploy-token-{n}` value GitLab assigns when `username` is omitted).
 - `token`: the deploy token value.
 
+!!! note
+    The controller should have `--enable-generator-state` set to `true` (the default) for this provider. Running it without state is not supported and can lead to deploy token persisting in gitlab. See also the section `GeneratorState create failure behavior`.
+
 ### Authentication
 
 The generator authenticates against the GitLab API with an access token (personal, group, or project) that has the `api` scope and at least the **Maintainer** role on the target project (or **Owner** on the target group). Store that token in a Kubernetes secret and reference it from `spec.auth.token.secretRef`.
@@ -26,6 +29,17 @@ Set exactly one of `spec.projectID` or `spec.groupID`. Both accept either a nume
 ### Token lifecycle
 
 GitLab deploy tokens are persistent: unlike short-lived tokens they are not garbage-collected by GitLab on their own. This generator therefore records the created token ID in its generator state and **revokes the previous token** whenever the value is regenerated (on refresh) and when the consuming `ExternalSecret` is deleted. Set `spec.expiresAt` if you also want GitLab to expire the token server-side as a backstop.
+
+### GeneratorState create failure behavior
+
+!!! note
+    Read more details about RBAC of `GeneratorState` in [GeneratorState is an admin resource](../../guides/security-best-practices.md#generatorstate-is-an-admin-resource)
+
+The controller needs full access to `generatorstates`, which the Helm chart grants. If it is not allowed to create them, the deploy token is created in GitLab but not recorded in state:
+
+- The token is never revoked, and every retry or refresh creates another one. They only go away if `spec.expiresAt` is set.
+- An `ExternalSecret` reports the error in its status and does not update its target Secret.
+- A `PushSecret` only logs the error and still pushes the token.
 
 ### Example Manifest
 

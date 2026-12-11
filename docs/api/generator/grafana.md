@@ -2,6 +2,9 @@ The Grafana generator creates short-lived [Grafana Service Account Tokens](https
 It creates or reuses a Grafana service account (not a Kubernetes ServiceAccount) and generates a new API token for it.
 When the ExternalSecret is deleted, the generated token is cleaned up automatically. Note that the Grafana service account itself is not deleted.
 
+!!! note
+    The controller should have `--enable-generator-state` set to `true` (the default) for this provider. Running it without state is not supported and can lead to token persisting in grafana. See also the section `GeneratorState create failure behavior`.
+
 ## Authentication
 
 You can authenticate against the Grafana instance using either a service account token or basic auth credentials.
@@ -16,6 +19,17 @@ The generator produces two keys:
 |---------|--------------------------------------------|
 | `login` | The login name of the created Grafana service account |
 | `token` | The generated Grafana service account token         |
+
+## GeneratorState create failure behavior
+
+!!! note
+    Read more details about RBAC of `GeneratorState` in [GeneratorState is an admin resource](../../guides/security-best-practices.md#generatorstate-is-an-admin-resource)
+
+The controller needs full access to `generatorstates` , which the Helm chart grants. If it is not allowed to create them, the token is created in Grafana but not recorded in state:
+
+- The token is never deleted, and every retry or refresh creates another one. They only expire if `spec.serviceAccount.secondsToLive` is set.
+- An `ExternalSecret` reports the error in its status and does not update its target Secret.
+- A `PushSecret` only logs the error and still pushes the token.
 
 ## Example Manifests
 

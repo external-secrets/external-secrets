@@ -258,6 +258,15 @@ rbac:
   # -- Specifies whether permissions are aggregated to the admin ClusterRole
   aggregateToAdmin: true
 
+generatorStatePolicy:
+  # -- If true, create a ValidatingAdmissionPolicy that lets only the controller's ServiceAccount
+  # create a GeneratorState or change its `spec.resource` and `spec.state`.
+  # Read the security best practices before enabling it with more than one controller.
+  create: false
+  # -- Usernames of the other controllers that create GeneratorStates in the namespaces
+  # this policy covers, in the form `system:serviceaccount:<namespace>:<name>`.
+  additionalUsernames: []
+
 ## -- Extra environment variables to add to container.
 extraEnv: []
 
