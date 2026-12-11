@@ -22,6 +22,7 @@
 - [Mixpanel](https://mixpanel.com)
 - [OpenChoreo](https://openchoreo.dev/)
 - [OpenClassrooms](https://openclassrooms.com)
+- [Oreon IT](https://www.oreonit.com/)
 - [OVHcloud](https://www.ovhcloud.com)
 - [Pento](https://www.pento.io/)
 - [Petco Health and Wellness Company, Inc](https://www.petco.com/)
