@@ -136,7 +136,7 @@ The following table show the support for features across different providers.
 | Delinea                          |              |              |                      |                         |        x         |             |                             |
 | Devolutions Server               |              |              |                      |                         |        x         |      x      |              x              |
 | CyberArk Secrets Manager         |      x       |      x       |                      |            x            |        x         |      x      |                             |
-| Doppler                          |      x       |              |                      |                         |        x         |             |                             |
+| Doppler                          |      x       |              |                      |                         |        x         |      x      |                             |
 | Fortanix                         |              |              |                      |            x            |        x         |             |                             |
 | GCP Secret Manager               |      x       |      x       |          x           |            x            |        x         |      x      |              x              |
 | GitHub Actions and Dependabot Secrets |         |              |                      |            x            |                  |      x      |                             |
@@ -156,7 +156,7 @@ The following table show the support for features across different providers.
 | Passbolt                         |      x       |              |                      |            x            |        x         |             |                             |
 | Password Depot                   |              |              |                      |                         |                  |             |                             |
 | Previder                         |              |              |                      |            x            |        x         |             |                             |
-| Pulumi ESC                       |              |              |                      |            x            |        x         |             |                             |
+| Pulumi ESC                       |              |              |                      |            x            |        x         |      x      |                             |
 | Scaleway                         |      x       |      x       |                      |            x            |        x         |      x      |              x              |
 | SecretServer                     |              |              |                      |            x            |        x         |      x      |              x              |
 | Senhasegura DSM                  |              |              |                      |            x            |        x         |             |              x              |
