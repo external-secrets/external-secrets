@@ -17,6 +17,16 @@ You must specify the `spec.projectID` in which GCR is located.
 Use `spec.auth.workloadIdentity` to point to a Service Account that has Workload Identity enabled.
 For details see [GCP Secret Manager](../../provider/google-secrets-manager.md#authentication).
 
+### Workload Identity Federation
+
+Use `spec.auth.workloadIdentityFederation` for clusters outside GKE or when authenticating through an IAM workload identity pool and provider.
+For the supported credential sources and the `gcpServiceAccountEmail` impersonation option, see [GCP Secret Manager Workload Identity Federation](../../provider/google-secrets-manager.md#workload-identity-federation).
+
+### Token lifetime and refresh
+
+The generator does not schedule regeneration from the token expiry. The referencing `ExternalSecret` refreshes it according to `spec.refreshInterval`.
+
+With Workload Identity Federation and no `gcpServiceAccountEmail` impersonation, the emitted token cannot outlive the projected Kubernetes service account token. ESO currently requests that token with a 15-minute TTL, so set `refreshInterval` safely below 15 minutes for this authentication mode. With service account impersonation, Google can issue a longer-lived access token; choose the interval for the actual authentication mode and environment.
 
 ### GCP Service Account
 
