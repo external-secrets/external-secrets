@@ -1,0 +1,39 @@
+suite: test TLS minimum version
+templates:
+  - deployment.yaml
+  - webhook-deployment.yaml
+  - cert-controller-deployment.yaml
+tests:
+  - it: should pass a supported global minimum to every component
+    set:
+      tls.minVersion: "1.3"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --tls-min-version=1.3
+  - it: should refuse a global minimum of TLS 1.0
+    set:
+      tls.minVersion: "1.0"
+      webhook.create: false
+      certController.create: false
+    templates:
+      - deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: TLS minimum version "1.0" is no longer supported
+  - it: should refuse a webhook minimum of TLS 1.1
+    set:
+      webhook.tls.minVersion: "1.1"
+    templates:
+      - webhook-deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: TLS minimum version "1.1" is no longer supported
+  - it: should refuse a certController minimum of TLS 1.1
+    set:
+      certController.tls.minVersion: "1.1"
+    templates:
+      - cert-controller-deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: TLS minimum version "1.1" is no longer supported

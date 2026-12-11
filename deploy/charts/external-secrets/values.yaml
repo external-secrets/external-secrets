@@ -183,17 +183,17 @@ enableHTTP2: false
 # -- TLS security profile settings applied to all controller, webhook, and certController deployments.
 # These can be overridden per-component via webhook.tls and certController.tls.
 tls:
-  # -- Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the Go CLI default applies.
+  # -- Minimum TLS version supported ("1.2" or "1.3"). If empty, Go defaults apply.
   # +docs:property
   minVersion: ""
 
-  # -- Comma-separated list of TLS cipher suites (TLS_CIPHER_SUITE names).
-  # Does not apply to TLS 1.3. If empty, Go defaults apply.
+  # -- Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites().
+  # Insecure suites are rejected. Does not apply to TLS 1.3. If empty, Go defaults apply.
   # +docs:property
   ciphers: ""
 
-  # -- Ordered list of TLS key exchange curves (e.g. X25519, CurveP256, or decimal CurveID).
-  # If empty, Go defaults apply.
+  # -- List of TLS key exchange curves (e.g. X25519, CurveP256, or decimal CurveID).
+  # Go chooses the preference order. If empty, Go defaults apply.
   # +docs:property
   curvePreferences: []
 
@@ -537,15 +537,15 @@ webhook:
   # -- Webhook-specific TLS security profile overrides.
   # When set, these override the global tls.* values for the webhook deployment.
   tls:
-    # -- Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used.
+    # -- Minimum TLS version supported ("1.2" or "1.3"). If empty, the global tls.minVersion is used.
     # +docs:property
     minVersion: ""
 
-    # -- Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used.
+    # -- Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). If empty, the global tls.ciphers is used.
     # +docs:property
     ciphers: ""
 
-    # -- Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used.
+    # -- List of TLS key exchange curves; Go chooses the preference order. If empty, the global tls.curvePreferences is used.
     # +docs:property
     curvePreferences: []
 
@@ -839,15 +839,15 @@ certController:
   # -- CertController-specific TLS security profile overrides.
   # When set, these override the global tls.* values for the cert-controller deployment.
   tls:
-    # -- Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used.
+    # -- Minimum TLS version supported ("1.2" or "1.3"). If empty, the global tls.minVersion is used.
     # +docs:property
     minVersion: ""
 
-    # -- Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used.
+    # -- Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). If empty, the global tls.ciphers is used.
     # +docs:property
     ciphers: ""
 
-    # -- Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used.
+    # -- List of TLS key exchange curves; Go chooses the preference order. If empty, the global tls.curvePreferences is used.
     # +docs:property
     curvePreferences: []
 
