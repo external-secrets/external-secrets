@@ -40,6 +40,23 @@ type ECRAuthorizationTokenSpec struct {
 	// Valid options are private and public.
 	// +optional
 	Scope string `json:"scope,omitempty"`
+
+	// TokenType selects the kind of token to request for the private scope.
+	// "regional" (default) calls ECR GetAuthorizationToken: the token is valid
+	// for the region of the request only and always for 12 hours.
+	// "global" requests a token from the AWS Sign-In CreateBearerToken API: the token
+	// is valid for every ECR private registry in the partition and its lifetime is
+	// set with duration. The caller needs signin:CreateBearerToken permission.
+	// Ignored (and rejected when "global") for the public scope.
+	// +kubebuilder:validation:Enum=regional;global
+	// +kubebuilder:default=regional
+	// +optional
+	TokenType string `json:"tokenType,omitempty"`
+
+	// Duration is the lifetime requested for a global token, between 5m and 12h.
+	// Defaults to 12h when unset. Only valid with tokenType "global".
+	// +optional
+	Duration *metav1.Duration `json:"duration,omitempty"`
 }
 
 // AWSAuth tells the controller how to do authentication with aws.

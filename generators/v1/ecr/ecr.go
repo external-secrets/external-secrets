@@ -24,11 +24,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecrpublic"
+	"github.com/aws/aws-sdk-go-v2/service/signin"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -45,6 +48,16 @@ type ecrPublicAPI interface {
 	GetAuthorizationToken(ctx context.Context, params *ecrpublic.GetAuthorizationTokenInput, optFuncs ...func(*ecrpublic.Options)) (*ecrpublic.GetAuthorizationTokenOutput, error)
 }
 
+type signinAPI interface {
+	CreateBearerToken(ctx context.Context, params *signin.CreateBearerTokenInput, optFuncs ...func(*signin.Options)) (*signin.CreateBearerTokenOutput, error)
+}
+
+// newSession builds the AWS config. It is a variable so tests can avoid
+// reading the real AWS configuration of the machine they run on.
+var newSession = func(ctx context.Context, auth esv1.AWSAuth, role, region string, kube client.Client, namespace string) (*aws.Config, error) {
+	return awsauth.NewGeneratorSession(ctx, auth, role, region, kube, namespace, awsauth.DefaultSTSProvider, awsauth.DefaultJWTProvider)
+}
+
 // Generator implements ECR token generation functionality.
 type Generator struct{}
 
@@ -54,11 +67,25 @@ const (
 	errCreateSess      = "unable to create aws session: %w"
 	errGetPrivateToken = "unable to get authorization token: %w"
 	errGetPublicToken  = "unable to get public authorization token: %w"
+	errGetGlobalToken  = "unable to get global authorization token: %w"
+
+	tokenTypeRegional = "regional"
+	tokenTypeGlobal   = "global"
+
+	// globalTokenResource is the resource the Sign-In token is requested for.
+	globalTokenResource = "ecr.amazonaws.com"
+	// globalTokenGrantType is the only grant type CreateBearerToken accepts.
+	globalTokenGrantType = "client_credentials"
+	// globalTokenUsername is the registry username for bearer tokens.
+	globalTokenUsername = "AWS"
+
+	minGlobalTokenDuration = 5 * time.Minute
+	maxGlobalTokenDuration = 12 * time.Hour
 )
 
 // Generate creates an authentication token for AWS ECR.
 func (g *Generator) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kube client.Client, namespace string) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	return g.generate(ctx, jsonSpec, kube, namespace, ecrPrivateFactory, ecrPublicFactory)
+	return g.generate(ctx, jsonSpec, kube, namespace, ecrPrivateFactory, ecrPublicFactory, signinFactory)
 }
 
 // Cleanup performs any necessary cleanup after token generation.
@@ -73,6 +100,7 @@ func (g *Generator) generate(
 	namespace string,
 	ecrPrivateFunc ecrPrivateFactoryFunc,
 	ecrPublicFunc ecrPublicFactoryFunc,
+	signinFunc signinFactoryFunc,
 ) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
 	if jsonSpec == nil {
 		return nil, nil, errors.New(errNoSpec)
@@ -81,7 +109,10 @@ func (g *Generator) generate(
 	if err != nil {
 		return nil, nil, fmt.Errorf(errParseSpec, err)
 	}
-	cfg, err := awsauth.NewGeneratorSession(
+	if err := validateSpec(&res.Spec); err != nil {
+		return nil, nil, fmt.Errorf(errParseSpec, err)
+	}
+	cfg, err := newSession(
 		ctx,
 		esv1.AWSAuth{
 			SecretRef: (*esv1.AWSAuthSecretRef)(res.Spec.Auth.SecretRef),
@@ -90,9 +121,7 @@ func (g *Generator) generate(
 		res.Spec.Role,
 		res.Spec.Region,
 		kube,
-		namespace,
-		awsauth.DefaultSTSProvider,
-		awsauth.DefaultJWTProvider)
+		namespace)
 	if err != nil {
 		return nil, nil, fmt.Errorf(errCreateSess, err)
 	}
@@ -101,7 +130,63 @@ func (g *Generator) generate(
 		return fetchECRPublicToken(ctx, cfg, ecrPublicFunc)
 	}
 
+	if res.Spec.TokenType == tokenTypeGlobal {
+		return fetchECRGlobalToken(ctx, cfg, signinFunc, res.Spec.Duration)
+	}
+
 	return fetchECRPrivateToken(ctx, cfg, ecrPrivateFunc)
+}
+
+// validateSpec rejects combinations of fields that make no sense together.
+func validateSpec(spec *genv1alpha1.ECRAuthorizationTokenSpec) error {
+	switch spec.TokenType {
+	case "", tokenTypeRegional:
+		if spec.Duration != nil {
+			return errors.New("duration is only supported with tokenType global: regional tokens are always valid for 12 hours")
+		}
+	case tokenTypeGlobal:
+		if spec.Scope == "public" {
+			return errors.New("tokenType global is not supported with scope public")
+		}
+		if d := spec.Duration; d != nil && (d.Duration < minGlobalTokenDuration || d.Duration > maxGlobalTokenDuration) {
+			return fmt.Errorf("duration must be between %s and %s, got %s", minGlobalTokenDuration, maxGlobalTokenDuration, d.Duration)
+		}
+	default:
+		return fmt.Errorf("unknown tokenType %q: must be %q or %q", spec.TokenType, tokenTypeRegional, tokenTypeGlobal)
+	}
+	return nil
+}
+
+// fetchECRGlobalToken requests a token valid for every ECR private registry in the
+// partition from the AWS Sign-In CreateBearerToken API.
+func fetchECRGlobalToken(ctx context.Context, cfg *aws.Config, signinFunc signinFactoryFunc, duration *metav1.Duration) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
+	in := &signin.CreateBearerTokenInput{
+		GrantType: aws.String(globalTokenGrantType),
+		Resource:  aws.String(globalTokenResource),
+	}
+	if duration != nil {
+		in.DurationSeconds = aws.Int32(int32(duration.Duration / time.Second)) //nolint:gosec // bounded by validateSpec
+	}
+	// ExpiresIn counts from when the token was issued, which is somewhere between
+	// now and the response arriving. Measure from before the request so latency
+	// can only make expires_at earlier, never later than the real expiry.
+	requestedAt := time.Now()
+	out, err := signinFunc(cfg).CreateBearerToken(ctx, in)
+	if err != nil {
+		return nil, nil, fmt.Errorf(errGetGlobalToken, err)
+	}
+	if out.AccessToken == nil || *out.AccessToken == "" || out.ExpiresIn == nil {
+		return nil, nil, errors.New("unexpected response from CreateBearerToken: missing access token or expiry")
+	}
+
+	exp := requestedAt.UTC().Add(time.Duration(*out.ExpiresIn) * time.Second).Unix()
+	// There is no proxy_endpoint: the token is not tied to a registry,
+	// use {account}.dkr.ecr.{region}.amazonaws.com.
+	return map[string][]byte{
+		"username":   []byte(globalTokenUsername),
+		"password":   []byte(*out.AccessToken),
+		"expires_at": []byte(strconv.FormatInt(exp, 10)),
+	}, nil, nil
 }
 
 func fetchECRPrivateToken(ctx context.Context, cfg *aws.Config, ecrPrivateFunc ecrPrivateFactoryFunc) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
@@ -159,6 +244,11 @@ func fetchECRPublicToken(ctx context.Context, cfg *aws.Config, ecrPublicFunc ecr
 
 type ecrPrivateFactoryFunc func(aws *aws.Config) ecrAPI
 type ecrPublicFactoryFunc func(aws *aws.Config) ecrPublicAPI
+type signinFactoryFunc func(aws *aws.Config) signinAPI
+
+func signinFactory(cfg *aws.Config) signinAPI {
+	return signin.NewFromConfig(*cfg)
+}
 
 func ecrPrivateFactory(cfg *aws.Config) ecrAPI {
 	return ecr.NewFromConfig(*cfg, func(o *ecr.Options) {

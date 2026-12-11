@@ -1,0 +1,20 @@
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: ECRAuthorizationToken
+metadata:
+  name: ecr-global-gen
+spec:
+
+  # specify aws region (mandatory): the region used to call AWS Sign-In
+  region: eu-west-2
+
+  # request a token valid for every ECR private registry in the partition
+  # (default: regional, i.e. ECR GetAuthorizationToken, valid for 12h in one region).
+  # Needs the signin:CreateBearerToken permission. Not supported with scope: public.
+  tokenType: global
+
+  # optional: lifetime of the token, from 5m to 12h (default: 12h).
+  # Only valid with tokenType: global.
+  duration: 15m
+
+  # authentication works as for regional tokens: role, auth.secretRef,
+  # auth.jwt, or the controller's own credentials (IRSA, EKS Pod Identity).
