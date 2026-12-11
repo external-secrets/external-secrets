@@ -68,7 +68,7 @@ func fakeTokenCreators(newToken func(authorizedKey *iamkey.Key) *IamToken) NewIA
 	}
 }
 
-func TestConnectionCacheRetainsConnectionsAcrossClients(t *testing.T) {
+func TestSecretGetterCacheRetainsGettersAcrossClients(t *testing.T) {
 	ctx := t.Context()
 	store := &esv1.SecretStore{}
 	input := SecretsClientInput{}
@@ -156,7 +156,7 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, client.Close(ctx))
 				require.Equal(t, want, tokens, "IAM tokens created")
-				require.Equal(t, want, getters, "gRPC connections created")
+				require.Equal(t, want, getters, "SecretGetters created")
 			}
 			check(1)
 			check(1)
@@ -172,9 +172,9 @@ func TestLegacyTokenTrustScope(t *testing.T) {
 	}
 }
 
-func TestConnectionCacheConcurrentDiscovery(t *testing.T) {
+func TestSecretGetterCacheConcurrentDiscovery(t *testing.T) {
 	ctx := t.Context()
-	cache := newConnectionCache()
+	cache := newSecretGetterCache()
 	getter := &fakeGetter{}
 	started, resume := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
@@ -213,10 +213,10 @@ func TestConnectionCacheConcurrentDiscovery(t *testing.T) {
 	require.Same(t, rotated, next, "failed discovery is not cached")
 }
 
-func TestConnectionCacheDiscoveryTimeout(t *testing.T) {
+func TestSecretGetterCacheDiscoveryTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		_, err := newConnectionCache().getOrCreate(t.Context(), "api", func(ctx context.Context) (SecretGetter, error) {
+		_, err := newSecretGetterCache().getOrCreate(t.Context(), "api", func(ctx context.Context) (SecretGetter, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})

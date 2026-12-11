@@ -26,25 +26,25 @@ import (
 
 const endpointDiscoveryTimeout = 3 * time.Second
 
-type connectionKey string
+type secretGetterKey string
 
-func newConnectionKey(endpoint string, ca []byte) connectionKey {
-	return connectionKey(fmt.Sprintf("%s/%x", endpoint, sha256.Sum256(ca)))
+func newSecretGetterKey(endpoint string, ca []byte) secretGetterKey {
+	return secretGetterKey(fmt.Sprintf("%s/%x", endpoint, sha256.Sum256(ca)))
 }
 
-type connectionCache struct {
+type secretGetterCache struct {
 	mu      sync.Mutex
-	getters map[connectionKey]SecretGetter
+	getters map[secretGetterKey]SecretGetter
 }
 
-func newConnectionCache() *connectionCache {
-	return &connectionCache{getters: make(map[connectionKey]SecretGetter)}
+func newSecretGetterCache() *secretGetterCache {
+	return &secretGetterCache{getters: make(map[secretGetterKey]SecretGetter)}
 }
 
-func (c *connectionCache) getOrCreate(ctx context.Context, connection connectionKey, create func(context.Context) (SecretGetter, error)) (SecretGetter, error) {
+func (c *secretGetterCache) getOrCreate(ctx context.Context, key secretGetterKey, create func(context.Context) (SecretGetter, error)) (SecretGetter, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if g, ok := c.getters[connection]; ok {
+	if g, ok := c.getters[key]; ok {
 		return g, nil
 	}
 
@@ -54,6 +54,6 @@ func (c *connectionCache) getOrCreate(ctx context.Context, connection connection
 	if err != nil {
 		return nil, err
 	}
-	c.getters[connection] = getter
+	c.getters[key] = getter
 	return getter, nil
 }

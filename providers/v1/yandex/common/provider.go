@@ -47,8 +47,8 @@ type YandexCloudProvider struct {
 	newSecretGetterFunc NewSecretGetterFunc
 	newIAMTokenCreator  NewIAMTokenCreatorFunc
 
-	connections *connectionCache
-	iamTokens   *iamTokenCache
+	secretGetters *secretGetterCache
+	iamTokens     *iamTokenCache
 }
 
 // InitYandexCloudProvider creates and initializes a new YandexCloudProvider instance.
@@ -66,7 +66,7 @@ func InitYandexCloudProvider(
 		adaptInputFunc:      adaptInputFunc,
 		newSecretGetterFunc: newSecretGetterFunc,
 		newIAMTokenCreator:  newIAMTokenCreator,
-		connections:         newConnectionCache(),
+		secretGetters:       newSecretGetterCache(),
 		iamTokens:           newIAMTokenCache(logger, clock),
 	}
 
@@ -162,7 +162,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 	if err != nil {
 		return nil, fmt.Errorf("failed to create IAM token: %w", err)
 	}
-	getter, err := p.connections.getOrCreate(ctx, newConnectionKey(input.APIEndpoint, caCertificateData), func(ctx context.Context) (SecretGetter, error) {
+	getter, err := p.secretGetters.getOrCreate(ctx, newSecretGetterKey(input.APIEndpoint, caCertificateData), func(ctx context.Context) (SecretGetter, error) {
 		p.logger.Info("creating SecretGetter", "apiEndpoint", input.APIEndpoint)
 		return p.newSecretGetterFunc(ctx, input.APIEndpoint, iamToken.Token, caCertificateData)
 	})
