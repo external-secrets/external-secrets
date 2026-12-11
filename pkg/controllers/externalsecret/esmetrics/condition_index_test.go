@@ -60,11 +60,8 @@ func snapshot(t *testing.T, g *prometheus.GaugeVec) string {
 func TestConditionSeriesMatchReference(t *testing.T) {
 	for _, extended := range []bool{false, true} {
 		t.Run(fmt.Sprintf("extendedLabels=%v", extended), func(t *testing.T) {
-			setUpLabels(extended)
-			condIndex = &conditionIndex{entries: map[esKey]map[conditionKey][][]string{}}
-			newG := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "new"}, ctrlmetrics.ConditionMetricLabelNames)
+			newG := newTestGauge("new", extended)
 			refG := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "ref"}, ctrlmetrics.ConditionMetricLabelNames)
-			gaugeVecMetrics = map[string]*prometheus.GaugeVec{ExternalSecretStatusConditionKey: newG}
 
 			r := rand.New(rand.NewSource(42))
 			versions := []string{"", "1.0", "2.0", "3.0"}

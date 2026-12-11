@@ -75,6 +75,10 @@ func SetUpMetrics() {
 
 	metrics.Registry.MustRegister(syncCallsTotal, syncCallsError, externalSecretCondition, externalSecretReconcileDuration)
 
+	// The index describes the series of the condition gauge, so it is created
+	// together with it.
+	condIndex = newConditionIndex()
+
 	counterVecMetrics = map[string]*prometheus.CounterVec{
 		SyncCallsKey:      syncCallsTotal,
 		SyncCallsErrorKey: syncCallsError,

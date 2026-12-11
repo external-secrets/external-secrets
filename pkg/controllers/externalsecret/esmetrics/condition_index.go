@@ -29,7 +29,8 @@ import (
 // published to the status condition gauge, grouped by condition and status.
 // It lets stale series be removed with an exact DeleteLabelValues instead of
 // scanning the gauge with DeletePartialMatch. The gauge is only written through
-// setConditionSeries and deleteConditionSeries, so the two stay in sync.
+// setConditionSeries and deleteConditionSeries, so the two stay in sync. SetUpMetrics
+// creates a new index together with the gauge, so they always start empty together.
 type conditionIndex struct {
 	mu      sync.Mutex
 	entries map[esKey]map[conditionKey][][]string
@@ -39,7 +40,11 @@ type esKey struct{ namespace, name string }
 
 type conditionKey struct{ condition, status string }
 
-var condIndex = &conditionIndex{entries: map[esKey]map[conditionKey][][]string{}}
+var condIndex = newConditionIndex()
+
+func newConditionIndex() *conditionIndex {
+	return &conditionIndex{entries: map[esKey]map[conditionKey][][]string{}}
+}
 
 // labelValues returns the values of labels in the gauge's label order.
 func labelValues(labels prometheus.Labels) []string {
