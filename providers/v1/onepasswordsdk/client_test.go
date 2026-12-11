@@ -151,6 +151,7 @@ func TestProviderGetSecretMap(t *testing.T) {
 					},
 					fileLister: &fakeFileLister{
 						readContent: []byte("content"),
+						itemExists:  func(id string) bool { return id == "test-item-id" },
 					},
 				}
 				return &onepassword.Client{
@@ -654,6 +655,17 @@ var _ onepassword.ItemsAPI = (*fakeLister)(nil)
 
 type fakeFileLister struct {
 	readContent []byte
+	// itemExists tells whether the vault has an item with this ID. Like the
+	// 1Password SDK, Read fails for an ID that is not an item ID, for example a
+	// file's field ID. A nil itemExists accepts every ID.
+	itemExists func(itemID string) bool
+}
+
+func (f *fakeFileLister) checkItem(itemID string) error {
+	if f.itemExists != nil && !f.itemExists(itemID) {
+		return errors.New("item couldn't be found")
+	}
+	return nil
 }
 
 func (f *fakeFileLister) Attach(ctx context.Context, item onepassword.Item, fileParams onepassword.FileCreateParams) (onepassword.Item, error) {
@@ -661,6 +673,9 @@ func (f *fakeFileLister) Attach(ctx context.Context, item onepassword.Item, file
 }
 
 func (f *fakeFileLister) Read(ctx context.Context, vaultID, itemID string, attr onepassword.FileAttributes) ([]byte, error) {
+	if err := f.checkItem(itemID); err != nil {
+		return nil, err
+	}
 	return f.readContent, nil
 }
 
@@ -1345,6 +1360,9 @@ func (f *fakeFileListerWithCounter) Attach(ctx context.Context, item onepassword
 
 func (f *fakeFileListerWithCounter) Read(ctx context.Context, vaultID, itemID string, attr onepassword.FileAttributes) ([]byte, error) {
 	f.readCallCount++
+	if err := f.checkItem(itemID); err != nil {
+		return nil, err
+	}
 	return f.readContent, nil
 }
 
@@ -1722,12 +1740,12 @@ func TestGetAllSecrets(t *testing.T) {
 	}
 
 	createLister := func(items ...onepassword.Item) *statefulFakeLister {
+		files := &fakeFileLister{readContent: []byte("content")}
 		fl := &statefulFakeLister{
-			items: make(map[string]onepassword.Item),
-			fileLister: &fakeFileLister{
-				readContent: []byte("content"),
-			},
+			items:      make(map[string]onepassword.Item),
+			fileLister: files,
 		}
+		files.itemExists = func(id string) bool { _, ok := fl.items[id]; return ok }
 		for _, it := range items {
 			fl.items[it.ID] = it
 			fl.listAllResult = append(fl.listAllResult, onepassword.ItemOverview{
@@ -2006,16 +2024,14 @@ func TestCachingGetAllSecrets(t *testing.T) {
 	}
 
 	createLister := func(items ...onepassword.Item) *statefulFakeListerWithCounter {
+		files := &fakeFileLister{readContent: []byte("content")}
 		fl := &statefulFakeListerWithCounter{
 			statefulFakeLister: &statefulFakeLister{
-				items: make(map[string]onepassword.Item),
-				fileLister: &fakeFileListerWithCounter{
-					fakeFileLister: &fakeFileLister{
-						readContent: []byte("content"),
-					},
-				},
+				items:      make(map[string]onepassword.Item),
+				fileLister: &fakeFileListerWithCounter{fakeFileLister: files},
 			},
 		}
+		files.itemExists = func(id string) bool { _, ok := fl.items[id]; return ok }
 		for _, it := range items {
 			fl.items[it.ID] = it
 			fl.listAllResult = append(fl.listAllResult, onepassword.ItemOverview{
