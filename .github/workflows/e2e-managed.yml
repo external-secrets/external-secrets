@@ -8,6 +8,11 @@ permissions:
   contents: read
 
 env:
+  # SHA under test, from `/ok-to-test-managed sha=<sha> provider=<provider>`.
+  # setup rejects the run unless it is the full SHA of the PR head, and every
+  # job checks out exactly this commit: a PR ref (refs/pull/N/merge) can move
+  # between the maintainer's approval and the checkout.
+  TARGET_SHA: ${{ github.event.client_payload.slash_command.args.named.sha }}
   DOCKER_BUILDX_VERSION: 'v0.4.2'
   GHCR_USERNAME: ${{ github.actor }}
   USE_GKE_GCLOUD_AUTH_PLUGIN: true
@@ -25,6 +30,7 @@ jobs:
     permissions:
       checks: write
       contents: read
+      pull-requests: write # to explain a rejected /ok-to-test-managed on the PR
     outputs:
       check_run_id: ${{ steps.create_check.outputs.check_run_id }}
     steps:
@@ -32,17 +38,39 @@ jobs:
         with:
           egress-policy: audit
 
+      # The test jobs run this commit with cloud credentials, so it must be the
+      # one the maintainer approved. Require a full 40-char SHA (a branch name
+      # or short SHA would be resolved at checkout time) that is also the PR
+      # head recorded when the command was dispatched, so a SHA pasted from
+      # elsewhere cannot stand in for the code shown on the PR. An invalid
+      # value is never echoed: it could inject `::workflow commands::`.
+      - name: Validate the target sha
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.client_payload.pull_request.number }}
+          HEAD_SHA: ${{ github.event.client_payload.pull_request.head.sha }}
+          MSG: '`/ok-to-test-managed` needs the full commit SHA of the current PR head: `/ok-to-test-managed sha=<40-char-sha> provider=<aws|gcp|azure>`.'
+        run: |
+          if [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$TARGET_SHA" == "$HEAD_SHA" ]]; then
+            echo "target sha $TARGET_SHA"
+            exit 0
+          fi
+          echo "::error::${MSG}"
+          gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+            -f body="[Bot] - :warning: ${MSG}"
+          exit 1
+
       - name: Create status check
         id: create_check
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PROVIDER: ${{ github.event.client_payload.slash_command.args.named.provider }}
-          HEAD_SHA: ${{ github.event.client_payload.pull_request.head.sha }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const job_name = "e2e-managed-" + process.env.PROVIDER
-            const ref = process.env.HEAD_SHA
+            const ref = process.env.TARGET_SHA
             const { data: checks } = await github.rest.checks.listForRef({
               ...context.repo,
               ref
@@ -89,7 +117,7 @@ jobs:
       - name: Fork based /ok-to-test-managed checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 'refs/pull/${{ github.event.client_payload.pull_request.number }}/merge'
+          ref: ${{ env.TARGET_SHA }}
           persist-credentials: false
 
       - name: Setup Go
@@ -176,7 +204,7 @@ jobs:
       - name: Fork based /ok-to-test-managed checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 'refs/pull/${{ github.event.client_payload.pull_request.number }}/merge'
+          ref: ${{ env.TARGET_SHA }}
           persist-credentials: false
 
       - name: Setup Go
@@ -271,7 +299,7 @@ jobs:
       - name: Fork based /ok-to-test-managed checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 'refs/pull/${{ github.event.client_payload.pull_request.number }}/merge'
+          ref: ${{ env.TARGET_SHA }}
           persist-credentials: false
 
       - name: Setup Go

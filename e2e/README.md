@@ -138,13 +138,14 @@ many legs exist.
 ## Trusted vs fork runs
 
 - **Same-repo PR** (`integration-trusted`): runs automatically with secrets.
-- **Fork PR**: a maintainer comments `/ok-to-test sha=<40-char-sha>` (or submits
-  a review whose body contains `/ok-to-test`, which pins the reviewed commit).
+- **Fork PR**: a maintainer comments `/ok-to-test sha=<40-char-sha>`.
   `guard-fork` rejects a bare command without a pinned SHA; `integration-fork`
   then runs. Note that the fork path runs the workflow from `main`, not from the
   PR branch.
-- **Managed** (`e2e-managed.yml`): `/ok-to-test-managed`, one job per cloud
-  provider, `GINKGO_LABELS="<provider> && managed"`.
+- **Managed** (`e2e-managed.yml`): `/ok-to-test-managed sha=<40-char-sha>
+  provider=<aws|gcp|azure>`, one job per cloud provider,
+  `GINKGO_LABELS="<provider> && managed"`. The run is rejected unless `sha` is
+  the PR head, and that commit is the one checked out.
 
 ## Local usage
 

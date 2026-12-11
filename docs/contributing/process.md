@@ -113,12 +113,15 @@ These tests are time intensive (~20-45min) and must be triggered manually by
 a maintainer when a particular provider or authentication mechanism was changed:
 
 ```
-/ok-to-test-managed sha=xxxxxx provider=aws
+/ok-to-test-managed sha=<full_commit_hash> provider=aws
 # or
-/ok-to-test-managed sha=xxxxxx provider=gcp
+/ok-to-test-managed sha=<full_commit_hash> provider=gcp
 # or
-/ok-to-test-managed sha=xxxxxx provider=azure
+/ok-to-test-managed sha=<full_commit_hash> provider=azure
 ```
+
+`sha` must be the full commit hash of the current head of the PR. That exact commit
+is the one checked out and tested; a command without it, or with any other commit, is rejected.
 
 Both tests can run in parallel. Once started they add a dynamic GitHub check `integration-managed-(gcp|aws|azure)` to the PR that triggered the test.
 
