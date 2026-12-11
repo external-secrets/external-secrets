@@ -68,7 +68,7 @@ func NewWorkloadIdentity(
 	ctx context.Context,
 	kube kclient.Client,
 	store esv1.GenericStore,
-	auth *esv1.YandexWorkloadIdentityAuth,
+	auth *esv1.YandexWorkloadIdentity,
 	clk clock.Clock,
 	transport http.RoundTripper,
 ) (*WorkloadIdentity, error) {
@@ -94,13 +94,13 @@ func NewWorkloadIdentity(
 }
 
 // ValidateWorkloadIdentity checks the identity fields and the service account namespace for the store kind.
-func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkloadIdentityAuth) error {
+func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkloadIdentity) error {
 	ref := auth.ServiceAccountRef
 	if auth.YandexCloudServiceAccountID == "" || ref.Name == "" {
-		return errors.New("Yandex auth.jwt requires yandexCloudServiceAccountID and serviceAccountRef.name")
+		return errors.New("Yandex auth.workloadIdentity requires yandexCloudServiceAccountID and serviceAccountRef.name")
 	}
 	if len(ref.Audiences) == 0 || slices.Contains(ref.Audiences, "") {
-		return errors.New("Yandex auth.jwt requires non-empty serviceAccountRef.audiences")
+		return errors.New("Yandex auth.workloadIdentity requires non-empty serviceAccountRef.audiences")
 	}
 	_, err := serviceAccountName(store, ref)
 	return err
@@ -172,11 +172,11 @@ func serviceAccountName(store esv1.GenericStore, ref esmeta.ServiceAccountSelect
 	name := types.NamespacedName{Name: ref.Name, Namespace: store.GetNamespace()}
 	if store.GetKind() == esv1.ClusterSecretStoreKind {
 		if ref.Namespace == nil || *ref.Namespace == "" {
-			return types.NamespacedName{}, errors.New("Yandex auth.jwt requires serviceAccountRef.namespace for ClusterSecretStore")
+			return types.NamespacedName{}, errors.New("Yandex auth.workloadIdentity requires serviceAccountRef.namespace for ClusterSecretStore")
 		}
 		name.Namespace = *ref.Namespace
 	} else if ref.Namespace != nil && *ref.Namespace != store.GetNamespace() {
-		return types.NamespacedName{}, errors.New("Yandex auth.jwt must reference a service account in the SecretStore namespace")
+		return types.NamespacedName{}, errors.New("Yandex auth.workloadIdentity must reference a service account in the SecretStore namespace")
 	}
 	return name, nil
 }

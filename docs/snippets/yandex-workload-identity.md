@@ -6,7 +6,7 @@ external secret or certificate. ESO handles token requests and renewal. This met
 Managed Service for Kubernetes and with Kubernetes clusters outside Yandex Cloud, without storing
 a cloud service account key in a Kubernetes Secret.
 
-Install a controller image and CRDs that both support `auth.jwt`. The commands below use your
+Install a controller image and CRDs that both support `auth.workloadIdentity`. The commands below use your
 current Kubernetes context and the folder configured in your `yc` profile. The account running `yc`
 needs permission to create the cloud resources, link the service account to the federation, and
 assign access to the secret or certificate. The cluster must support the Kubernetes TokenRequest API

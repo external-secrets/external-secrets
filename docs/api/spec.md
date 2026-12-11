@@ -15147,10 +15147,10 @@ External Secrets meta/v1.SecretKeySelector
 </tr>
 <tr>
 <td>
-<code>jwt</code></br>
+<code>workloadIdentity</code></br>
 <em>
-<a href="#external-secrets.io/v1.YandexWorkloadIdentityAuth">
-YandexWorkloadIdentityAuth
+<a href="#external-secrets.io/v1.YandexWorkloadIdentity">
+YandexWorkloadIdentity
 </a>
 </em>
 </td>
@@ -15337,14 +15337,14 @@ FetchingPolicy
 </tr>
 </tbody>
 </table>
-<h3 id="external-secrets.io/v1.YandexWorkloadIdentityAuth">YandexWorkloadIdentityAuth
+<h3 id="external-secrets.io/v1.YandexWorkloadIdentity">YandexWorkloadIdentity
 </h3>
 <p>
 (<em>Appears on:</em>
 <a href="#external-secrets.io/v1.YandexAuth">YandexAuth</a>)
 </p>
 <p>
-<p>YandexWorkloadIdentityAuth configures authentication with a federated workload identity.</p>
+<p>YandexWorkloadIdentity configures authentication with a federated workload identity.</p>
 </p>
 <table>
 <thead>

@@ -16,7 +16,7 @@ Choose the authentication method that matches your installation:
 
 | Method | Store configuration | When to use it |
 | --- | --- | --- |
-| [Workload identity federation](#workload-identity-federation) | `auth.jwt` | Authenticate with a Kubernetes ServiceAccount linked to a Yandex Cloud service account, using short-lived tokens |
+| [Workload identity federation](#workload-identity-federation) | `auth.workloadIdentity` | Authenticate with a Kubernetes ServiceAccount linked to a Yandex Cloud service account, using short-lived tokens |
 | [Authorized key](#authorized-key) | `auth.authorizedKeySecretRef` | Authenticate with a cloud service account key stored in a Kubernetes Secret |
 | [Instance service account](#instance-service-account) | `auth: {}` | Use the cloud service account available through the instance metadata service |
 
@@ -51,7 +51,7 @@ spec:
   provider:
     yandexcertificatemanager:
       auth:
-        jwt:
+        workloadIdentity:
           yandexCloudServiceAccountID: "<yandex-cloud-service-account-id>"
           serviceAccountRef:
             name: eso-reader
@@ -146,7 +146,7 @@ cloud account access to the resource as described below.
 ### Creating external secret
 
 The following steps apply to all three authentication methods. For WLIF, grant access to the cloud
-service account whose ID is set in `auth.jwt.yandexCloudServiceAccountID`.
+service account whose ID is set in `auth.workloadIdentity.yandexCloudServiceAccountID`.
 
 To make External Secrets Operator sync a k8s secret with a Certificate Manager certificate:
 

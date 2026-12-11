@@ -29,11 +29,11 @@ type YandexAuth struct {
 
 	// WorkloadIdentity configures workload identity federation with Yandex Cloud.
 	// +optional
-	WorkloadIdentity *YandexWorkloadIdentityAuth `json:"jwt,omitempty"`
+	WorkloadIdentity *YandexWorkloadIdentity `json:"workloadIdentity,omitempty"`
 }
 
-// YandexWorkloadIdentityAuth configures authentication with a federated workload identity.
-type YandexWorkloadIdentityAuth struct {
+// YandexWorkloadIdentity configures authentication with a federated workload identity.
+type YandexWorkloadIdentity struct {
 	// YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
 	// +kubebuilder:validation:MinLength=1
 	YandexCloudServiceAccountID string `json:"yandexCloudServiceAccountID"`

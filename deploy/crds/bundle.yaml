@@ -9675,7 +9675,7 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
-                            jwt:
+                            workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
                                 serviceAccountRef:
@@ -9808,7 +9808,7 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
-                            jwt:
+                            workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
                                 serviceAccountRef:
@@ -23567,7 +23567,7 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
-                            jwt:
+                            workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
                                 serviceAccountRef:
@@ -23700,7 +23700,7 @@ spec:
                                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                                   type: string
                               type: object
-                            jwt:
+                            workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
                                 serviceAccountRef:

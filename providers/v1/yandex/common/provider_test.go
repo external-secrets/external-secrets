@@ -49,7 +49,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	t.Setenv(tokenExchangeEndpointEnv, "")
 	wantEndpoint := "https://auth.yandex.cloud/oauth/token"
 	store := &esv1.SecretStore{Name: "store", Namespace: "app"}
-	auth := &esv1.YandexWorkloadIdentityAuth{
+	auth := &esv1.YandexWorkloadIdentity{
 		YandexCloudServiceAccountID: "cloud-sa",
 		ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 	}
@@ -122,7 +122,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 }
 
 func TestWorkloadIdentityValidation(t *testing.T) {
-	workloadIdentity := &esv1.YandexWorkloadIdentityAuth{
+	workloadIdentity := &esv1.YandexWorkloadIdentity{
 		YandexCloudServiceAccountID: "cloud-sa",
 		ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 	}
