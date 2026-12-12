@@ -90,7 +90,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | certController.readinessProbe.port | int | `8081` | Set this value to 'ready' (for named port) or an integer for readiness probes. @schema type: [string, integer] |
 | certController.readinessProbe.successThreshold | int | `1` |  |
 | certController.readinessProbe.timeoutSeconds | int | `5` |  |
-| certController.replicaCount | int | `1` |  |
+| certController.replicaCount | int | `1` | Number of replicas of the certificate controller. When deploying multiple replicas, the top-level `leaderElect` should be set to `true`. |
 | certController.requeueInterval | string | `"5m"` |  |
 | certController.resources | object | `{}` |  |
 | certController.revisionHistoryLimit | int | `10` | Specifies the amount of historic ReplicaSets k8s should keep (see https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy) |
@@ -130,7 +130,6 @@ The command removes all the Kubernetes components associated with the chart and 
 | crds.createClusterSecretStore | bool | `true` | If true, create CRDs for Cluster Secret Store. If set to false you must also set processClusterStore: false. |
 | crds.createPushSecret | bool | `true` | If true, create CRDs for Push Secret. If set to false you must also set processPushSecret: false. |
 | crds.createSecretStore | bool | `true` | If true, create CRDs for Secret Store. If set to false you must also set processSecretStore: false. |
-| crds.unsafeServeV1Beta1 | bool | `false` | If true, enable v1beta1 API version serving for ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore CRDs. v1beta1 is deprecated. Only enable this for backward compatibility if you have existing v1beta1 resources. Warning: This flag will be removed on 2026.05.01. |
 | createOperator | bool | `true` | Specifies whether an external secret operator deployment be created. |
 | deploymentAnnotations | object | `{}` | Annotations to add to Deployment |
 | dnsConfig | object | `{}` | Specifies `dnsOptions` to deployment |
@@ -237,7 +236,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | readinessProbe.spec.periodSeconds | int | `10` | Period in seconds for K8s to start performing probes. |
 | readinessProbe.spec.successThreshold | int | `1` | Number of successful probes to mark probe successful. |
 | readinessProbe.spec.timeoutSeconds | int | `5` | Specify the maximum amount of time to wait for a probe to respond before considering it fails. |
-| replicaCount | int | `1` |  |
+| replicaCount | int | `1` | Number of replicas of the external-secrets controller. When deploying multiple replicas, `leaderElect` should be set to `true`. |
 | resources | object | `{}` |  |
 | revisionHistoryLimit | int | `10` | Specifies the amount of historic ReplicaSets k8s should keep (see https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy) |
 | runtimeClassName | string | `""` | Pod runtime class name. |
@@ -309,6 +308,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | webhook.image.repository | string | `"ghcr.io/external-secrets/external-secrets"` |  |
 | webhook.image.tag | string | `""` | The image tag to use. The default is the chart appVersion. |
 | webhook.imagePullSecrets | list | `[]` |  |
+| webhook.lifecycle | object | `{"preStop":{"sleep":{"seconds":10}}}` | Lifecycle hooks of the webhook container. The default preStop hook keeps the pod serving until the API server stops sending it admission requests. Set to null to remove it. Helm merges these values with the default, so to use another preStop handler, also set `preStop.sleep` to null. @schema type: [object, null] |
 | webhook.livenessProbe.enabled | bool | `false` |  |
 | webhook.livenessProbe.failureThreshold | int | `5` |  |
 | webhook.livenessProbe.initialDelaySeconds | int | `10` |  |
@@ -375,6 +375,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | webhook.startupProbe.initialDelaySeconds | int | `10` | Number of seconds after the container has started before the startup probe is initiated. |
 | webhook.startupProbe.periodSeconds | int | `10` | How often (in seconds) to perform the startup probe. |
 | webhook.strategy | object | `{}` | Set deployment strategy |
+| webhook.terminationGracePeriodSeconds | int | `30` | Seconds the webhook pod has to shut down, including the preStop hook. Kubernetes rejects a preStop sleep longer than this. @schema type: [integer, null] |
 | webhook.tls | object | `{"ciphers":"","curvePreferences":[],"minVersion":""}` | Webhook-specific TLS security profile overrides. When set, these override the global tls.* values for the webhook deployment. |
 | webhook.tls.ciphers | string | `""` | Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used. +docs:property |
 | webhook.tls.curvePreferences | list | `[]` | Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used. +docs:property |

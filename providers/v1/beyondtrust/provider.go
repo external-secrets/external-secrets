@@ -128,12 +128,18 @@ type AuthenticatorInput struct {
 	RetryMaxElapsedTimeMinutes int
 }
 
-// Capabilities implements v1beta1.Provider.
-func (*Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (*Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+		esv1.CapabilityClose,
+	}
 }
 
-// Close implements v1beta1.SecretsClient.
+// Close implements v1.SecretsClient.
 // Signs out of the Password Safe session (when authenticated) and always
 // closes idle HTTP connections so each reconcile does not leave ESTABLISHED
 // sockets behind — including when SignOut fails.
@@ -177,17 +183,17 @@ func (p *Provider) Close(_ context.Context) error {
 	return err
 }
 
-// DeleteSecret implements v1beta1.SecretsClient.
+// DeleteSecret implements v1.SecretsClient.
 func (*Provider) DeleteSecret(_ context.Context, _ esv1.PushSecretRemoteRef) error {
 	return errors.New(errNotImplemented)
 }
 
-// GetSecretMap implements v1beta1.SecretsClient.
+// GetSecretMap implements v1.SecretsClient.
 func (*Provider) GetSecretMap(_ context.Context, _ esv1.ExternalSecretDataRemoteRef) (map[string][]byte, error) {
 	return make(map[string][]byte), errors.New(errNotImplemented)
 }
 
-// Validate implements v1beta1.SecretsClient.
+// Validate implements v1.SecretsClient.
 func (p *Provider) Validate() (esv1.ValidationResult, error) {
 	timeout := 15 * time.Second
 	clientURL := p.apiURL
@@ -645,7 +651,7 @@ func MaintenanceStatus() esv1.MaintenanceStatus {
 	return esv1.MaintenanceStatusMaintained
 }
 
-// PushSecret implements v1beta1.SecretsClient.
+// PushSecret implements v1.SecretsClient.
 func (p *Provider) PushSecret(_ context.Context, secret *v1.Secret, psd esv1.PushSecretData) error {
 	ESOLogger.Info("Pushing secret to BeyondTrust Password Safe")
 	value, err := esutils.ExtractSecretData(psd, secret)

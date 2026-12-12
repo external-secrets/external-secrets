@@ -832,22 +832,22 @@ func TestLoadConfigSecretReferentValidation(t *testing.T) {
 // TestCapabilities tests the Capabilities function.
 func TestCapabilities(t *testing.T) {
 	tests := map[string]struct {
-		want esv1.SecretStoreCapabilities
+		want string
 	}{
-		"returns ReadWrite capability": {
-			want: esv1.SecretStoreReadWrite,
+		"returns PushSecret capability": {
+			want: esv1.CapabilityPushSecret,
 		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			p := &Provider{}
-			got := p.Capabilities()
-			assert.Equal(t, tc.want, got)
+			got := p.Capabilities(nil)
+			assert.Contains(t, got, tc.want)
 
 			// Edge: call Capabilities on nil Provider
 			var nilP *Provider
-			assert.Equal(t, esv1.SecretStoreReadWrite, nilP.Capabilities())
+			assert.Contains(t, nilP.Capabilities(nil), esv1.CapabilityPushSecret)
 		})
 	}
 }

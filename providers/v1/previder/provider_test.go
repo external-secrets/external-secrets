@@ -17,6 +17,7 @@ package previder
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -25,7 +26,7 @@ import (
 
 func TestSecretManagerCapabilities(t *testing.T) {
 	previderProvider := &SecretManager{}
-	if previderProvider.Capabilities() != esv1.SecretStoreReadOnly {
+	if slices.Contains(previderProvider.Capabilities(nil), esv1.CapabilityPushSecret) {
 		t.Errorf("Store does not return correct value for capabilities")
 	}
 }
