@@ -21,6 +21,8 @@ spec:
         key: string
         name: string
         namespace: string
+  duration: string
   region: string
   role: string
   scope: string
+  tokenType: "regional"

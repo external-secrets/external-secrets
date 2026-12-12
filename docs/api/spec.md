@@ -17950,6 +17950,39 @@ string
 Valid options are private and public.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>tokenType</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>TokenType selects the kind of token to request for the private scope.
+&ldquo;regional&rdquo; (default) calls ECR GetAuthorizationToken: the token is valid
+for the region of the request only and always for 12 hours.
+&ldquo;global&rdquo; requests a token from the AWS Sign-In CreateBearerToken API: the token
+is valid for every ECR private registry in the partition and its lifetime is
+set with duration. The caller needs signin:CreateBearerToken permission.
+Ignored (and rejected when &ldquo;global&rdquo;) for the public scope.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>duration</code></br>
+<em>
+<a href="https://pkg.go.dev/k8s.io/apimachinery/pkg/apis/meta/v1#Duration">
+Kubernetes meta/v1.Duration
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Duration is the lifetime requested for a global token, between 5m and 12h.
+Defaults to 12h when unset. Only valid with tokenType &ldquo;global&rdquo;.</p>
+</td>
+</tr>
 </table>
 </td>
 </tr>
@@ -18022,6 +18055,39 @@ string
 <em>(Optional)</em>
 <p>Scope specifies the ECR service scope.
 Valid options are private and public.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>tokenType</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>TokenType selects the kind of token to request for the private scope.
+&ldquo;regional&rdquo; (default) calls ECR GetAuthorizationToken: the token is valid
+for the region of the request only and always for 12 hours.
+&ldquo;global&rdquo; requests a token from the AWS Sign-In CreateBearerToken API: the token
+is valid for every ECR private registry in the partition and its lifetime is
+set with duration. The caller needs signin:CreateBearerToken permission.
+Ignored (and rejected when &ldquo;global&rdquo;) for the public scope.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>duration</code></br>
+<em>
+<a href="https://pkg.go.dev/k8s.io/apimachinery/pkg/apis/meta/v1#Duration">
+Kubernetes meta/v1.Duration
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Duration is the lifetime requested for a global token, between 5m and 12h.
+Defaults to 12h when unset. Only valid with tokenType &ldquo;global&rdquo;.</p>
 </td>
 </tr>
 </tbody>
