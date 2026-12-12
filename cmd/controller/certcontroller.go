@@ -107,7 +107,9 @@ var certcontrollerCmd = &cobra.Command{
 			WebhookServer: webhook.NewServer(webhook.Options{
 				Port: 9443,
 			}),
-			HealthProbeBindAddress: healthzAddr,
+			// Health probes are served by newHealthProbeServer below,
+			// so that failed checks answer 503 instead of 500.
+			HealthProbeBindAddress: "0",
 			LeaderElection:         enableLeaderElection,
 			LeaderElectionID:       "crd-certs-controller",
 			Cache: cache.Options{
@@ -153,19 +155,21 @@ var certcontrollerCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-			setupLog.Error(err, "unable to add cert controller healthz check")
-			os.Exit(1)
-		}
-		err = mgr.AddReadyzCheck("crd-inject", crdctrl.ReadyCheck)
-		if err != nil {
-			setupLog.Error(err, "unable to add crd readyz check")
-			os.Exit(1)
-		}
-		err = mgr.AddReadyzCheck("validation-webhook-inject", whc.ReadyCheck)
-		if err != nil {
-			setupLog.Error(err, "unable to add webhook readyz check")
-			os.Exit(1)
+		if healthzAddr != "" && healthzAddr != "0" {
+			probes, err := newHealthProbeServer(healthzAddr,
+				map[string]healthz.Checker{"healthz": healthz.Ping},
+				map[string]healthz.Checker{
+					"crd-inject":                crdctrl.ReadyCheck,
+					"validation-webhook-inject": whc.ReadyCheck,
+				})
+			if err != nil {
+				setupLog.Error(err, "unable to listen for health probes", "addr", healthzAddr)
+				os.Exit(1)
+			}
+			if err := mgr.Add(probes); err != nil {
+				setupLog.Error(err, "unable to add health probe server")
+				os.Exit(1)
+			}
 		}
 
 		setupLog.Info("starting manager")
