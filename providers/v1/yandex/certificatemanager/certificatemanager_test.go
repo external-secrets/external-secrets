@@ -995,7 +995,7 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 		ctrl.Log.WithName("provider").WithName("yandex").WithName("certificatemanager"),
 		clock,
 		adaptInput,
-		func(_ context.Context, _ string, _ string, _ []byte) (ydxcommon.SecretGetter, error) {
+		func(_ context.Context, _, _ string, _ []byte) (ydxcommon.SecretGetter, error) {
 			return newCertificateManagerSecretGetter(client.NewFakeCertificateManagerClient(fakeCertificateManagerServer))
 		},
 		fakeIAMTokenCreators(fakeCertificateManagerServer),

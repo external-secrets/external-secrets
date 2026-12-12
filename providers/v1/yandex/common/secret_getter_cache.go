@@ -18,18 +18,19 @@ package ydxcommon
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"sync"
 	"time"
 )
 
 const endpointDiscoveryTimeout = 3 * time.Second
 
-type secretGetterKey string
+type secretGetterKey struct {
+	endpoint string
+	ca       string
+}
 
 func newSecretGetterKey(endpoint string, ca []byte) secretGetterKey {
-	return secretGetterKey(fmt.Sprintf("%s/%x", endpoint, sha256.Sum256(ca)))
+	return secretGetterKey{endpoint: endpoint, ca: string(ca)}
 }
 
 type secretGetterCache struct {

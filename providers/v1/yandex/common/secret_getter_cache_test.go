@@ -185,7 +185,7 @@ func TestSecretGetterCacheConcurrentDiscovery(t *testing.T) {
 	}
 	results := make(chan result, 2)
 	fetch := func() {
-		g, err := cache.getOrCreate(ctx, "api", func(context.Context) (SecretGetter, error) {
+		g, err := cache.getOrCreate(ctx, secretGetterKey{endpoint: "api"}, func(context.Context) (SecretGetter, error) {
 			if calls.Add(1) == 1 {
 				close(started)
 			}
@@ -206,10 +206,10 @@ func TestSecretGetterCacheConcurrentDiscovery(t *testing.T) {
 	require.EqualValues(t, 1, calls.Load(), "concurrent callers share one discovery")
 
 	failure := errors.New("discovery failed")
-	_, err := cache.getOrCreate(ctx, "rotated", func(context.Context) (SecretGetter, error) { return nil, failure })
+	_, err := cache.getOrCreate(ctx, secretGetterKey{endpoint: "rotated"}, func(context.Context) (SecretGetter, error) { return nil, failure })
 	require.ErrorIs(t, err, failure)
 	rotated := &fakeGetter{}
-	next, err := cache.getOrCreate(ctx, "rotated", func(context.Context) (SecretGetter, error) { return rotated, nil })
+	next, err := cache.getOrCreate(ctx, secretGetterKey{endpoint: "rotated"}, func(context.Context) (SecretGetter, error) { return rotated, nil })
 	require.NoError(t, err)
 	require.Same(t, rotated, next, "failed discovery is not cached")
 }
@@ -217,7 +217,7 @@ func TestSecretGetterCacheConcurrentDiscovery(t *testing.T) {
 func TestSecretGetterCacheDiscoveryTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		_, err := newSecretGetterCache().getOrCreate(t.Context(), "api", func(ctx context.Context) (SecretGetter, error) {
+		_, err := newSecretGetterCache().getOrCreate(t.Context(), secretGetterKey{endpoint: "api"}, func(ctx context.Context) (SecretGetter, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})
