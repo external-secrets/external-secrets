@@ -8,7 +8,15 @@ for secret management.
 * [Yandex.Cloud CLI installed](https://cloud.yandex.com/docs/cli/quickstart)
 
 ### Authentication
-At the moment, [authorized key](https://cloud.yandex.com/docs/iam/concepts/authorization/key) authentication is only supported:
+Configure exactly one authentication method in `auth`:
+
+* [Authorized key](#authorized-key): `authorizedKeySecretRef`
+* [Workload identity federation](#workload-identity-federation): `workloadIdentity`
+* [Instance service account](#instance-service-account): `auth: {}`
+
+#### Authorized key
+
+Authenticate with an [authorized key](https://cloud.yandex.com/docs/iam/concepts/authorization/key) of a service account:
 
 * Create a [service account](https://cloud.yandex.com/docs/iam/concepts/users/service-accounts) in Yandex.Cloud:
 ```bash
@@ -46,6 +54,14 @@ spec:
 ```
 
 **NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in all `authorizedKeySecretRef` with the namespace where the secret resides.
+
+{% include 'yandex-workload-identity.md' %}
+
+#### Instance service account
+
+With `auth: {}`, ESO uses the service account attached to the VM where the controller runs and gets IAM tokens
+from the instance metadata service.
+
 ### Creating external secret
 To make External Secrets Operator sync a k8s secret with a Lockbox secret:
 
