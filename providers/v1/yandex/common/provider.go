@@ -34,6 +34,7 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
+	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 )
 
@@ -187,7 +188,12 @@ func NewIAMTokenCreator(
 ) (iamtokencreator.Creator, error) {
 	switch {
 	case input.Auth.WorkloadIdentity != nil:
-		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clk, nil)
+		transport, err := esutils.CloneDefaultHTTPTransport()
+		if err != nil {
+			return nil, err
+		}
+		transport.TLSClientConfig = tlsConf
+		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clk, transport)
 		if err != nil {
 			return nil, err
 		}

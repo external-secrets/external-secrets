@@ -81,7 +81,7 @@ func (certificateContent) Get(context.Context, *certapi.GetCertificateContentReq
 
 func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 	exchange := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/stand/oauth/token" || r.PostFormValue("subject_token") != "test-jwt" {
+		if r.Method != http.MethodPost || r.URL.Path != "/oauth/token" || r.PostFormValue("subject_token") != "test-jwt" {
 			http.Error(w, "unexpected token exchange request", http.StatusBadRequest)
 			return
 		}
@@ -89,14 +89,12 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 		_, _ = io.WriteString(w, `{"access_token":"federated","token_type":"Bearer","expires_in":3600}`)
 	}))
 	t.Cleanup(exchange.Close)
-	t.Setenv("YANDEX_TOKEN_EXCHANGE_ENDPOINT", exchange.URL+"/stand/oauth/token")
-	originalTransport := http.DefaultTransport
-	http.DefaultTransport = exchange.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = originalTransport })
 
 	api := startProviderAPI(t)
 	addr := api.Listener.Addr().String()
+	// The system pool trusts neither test server: caProvider must apply to the API and the token exchange.
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
+	cert = append(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: exchange.Certificate().Raw})...)
 	caSecret := &corev1.Secret{
 		Name: "api-ca", Namespace: "identity",
 		Data: map[string][]byte{"ca.crt": cert},
@@ -115,6 +113,7 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 		WorkloadIdentity: &esv1.YandexWorkloadIdentity{
 			YandexCloudServiceAccountID: "cloud-sa",
 			ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
+			TokenExchangeEndpoint:       exchange.Listener.Addr().String(),
 		},
 	}
 	caProvider := &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "api-ca", Key: "ca.crt"}}

@@ -39,14 +39,11 @@ import (
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
-const tokenExchangeEndpointEnv = "YANDEX_TOKEN_EXCHANGE_ENDPOINT"
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestWorkloadIdentityToken(t *testing.T) {
-	t.Setenv(tokenExchangeEndpointEnv, "")
 	wantEndpoint := "https://auth.yandex.cloud/oauth/token"
 	store := &esv1.SecretStore{Name: "store", Namespace: "app"}
 	auth := &esv1.YandexWorkloadIdentity{
@@ -115,8 +112,8 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	get("iam-4")
 	auth.YandexCloudServiceAccountID = "other-cloud-sa"
 	get("iam-5")
-	wantEndpoint = "https://kz.auth.yandex.cloud/oauth/token"
-	t.Setenv(tokenExchangeEndpointEnv, wantEndpoint)
+	wantEndpoint = "https://kz.auth.yandex.cloud:443/oauth/token"
+	auth.TokenExchangeEndpoint = "kz.auth.yandex.cloud:443"
 	get("iam-6")
 	get("iam-6")
 }
@@ -133,6 +130,7 @@ func TestWorkloadIdentityValidation(t *testing.T) {
 		store     esv1.GenericStore
 		namespace *string
 		key       esmeta.SecretKeySelector
+		endpoint  string
 		wantErr   string
 	}{
 		{name: "namespaced store", store: namespaced},
@@ -141,10 +139,13 @@ func TestWorkloadIdentityValidation(t *testing.T) {
 		{name: "cluster store without namespace", store: cluster, wantErr: "requires serviceAccountRef.namespace"},
 		{name: "cluster store with namespace", store: cluster, namespace: new("app")},
 		{name: "conflicting authentication", store: namespaced, key: esmeta.SecretKeySelector{Name: "key"}, wantErr: "mutually exclusive"},
+		{name: "exchange endpoint", store: namespaced, endpoint: "oauth.example.com:9090"},
+		{name: "exchange URL instead of endpoint", store: namespaced, endpoint: "https://oauth.example.com/oauth/token", wantErr: "tokenExchangeEndpoint must be host:port"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			auth := esv1.YandexAuth{WorkloadIdentity: workloadIdentity.DeepCopy(), AuthorizedKey: tc.key}
 			auth.WorkloadIdentity.ServiceAccountRef.Namespace = tc.namespace
+			auth.WorkloadIdentity.TokenExchangeEndpoint = tc.endpoint
 			p := &YandexCloudProvider{adaptInputFunc: func(esv1.GenericStore) (*SecretsClientInput, error) {
 				return &SecretsClientInput{Auth: auth}, nil
 			}}

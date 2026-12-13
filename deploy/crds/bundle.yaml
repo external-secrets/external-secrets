@@ -9711,6 +9711,11 @@ spec:
                                   x-kubernetes-validations:
                                     - message: at least one federation audience is required
                                       rule: has(self.audiences) && size(self.audiences) > 0
+                                tokenExchangeEndpoint:
+                                  description: |-
+                                    TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+                                    Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
+                                  type: string
                                 yandexCloudServiceAccountID:
                                   description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
                                   minLength: 1
@@ -9844,6 +9849,11 @@ spec:
                                   x-kubernetes-validations:
                                     - message: at least one federation audience is required
                                       rule: has(self.audiences) && size(self.audiences) > 0
+                                tokenExchangeEndpoint:
+                                  description: |-
+                                    TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+                                    Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
+                                  type: string
                                 yandexCloudServiceAccountID:
                                   description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
                                   minLength: 1
@@ -23603,6 +23613,11 @@ spec:
                                   x-kubernetes-validations:
                                     - message: at least one federation audience is required
                                       rule: has(self.audiences) && size(self.audiences) > 0
+                                tokenExchangeEndpoint:
+                                  description: |-
+                                    TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+                                    Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
+                                  type: string
                                 yandexCloudServiceAccountID:
                                   description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
                                   minLength: 1
@@ -23736,6 +23751,11 @@ spec:
                                   x-kubernetes-validations:
                                     - message: at least one federation audience is required
                                       rule: has(self.audiences) && size(self.audiences) > 0
+                                tokenExchangeEndpoint:
+                                  description: |-
+                                    TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+                                    Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
+                                  type: string
                                 yandexCloudServiceAccountID:
                                   description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
                                   minLength: 1

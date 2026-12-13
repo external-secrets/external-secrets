@@ -15379,6 +15379,19 @@ External Secrets meta/v1.ServiceAccountSelector
 A ClusterSecretStore must set the namespace. A SecretStore may only reference its own namespace.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>tokenExchangeEndpoint</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+Defaults to auth.yandex.cloud. The provider&rsquo;s caProvider also applies to this connection.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <hr/>

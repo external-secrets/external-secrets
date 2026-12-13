@@ -29,7 +29,6 @@ auth:
 For a `SecretStore`, the Kubernetes service account must be in the same namespace as the store.
 For a `ClusterSecretStore`, set `serviceAccountRef.namespace` explicitly.
 
-ESO exchanges tokens at `https://auth.yandex.cloud/oauth/token`. To use another endpoint, set the
-`YANDEX_TOKEN_EXCHANGE_ENDPOINT` environment variable on the controller, for example through the Helm chart's `extraEnv`.
-It applies to all stores. `caProvider` does not apply to this connection, so the endpoint's certificate must be trusted
-by the controller's system CA pool.
+ESO exchanges tokens at `auth.yandex.cloud`. To use another token exchange service, set `workloadIdentity.tokenExchangeEndpoint`
+to its `host:port`. `caProvider` also applies to this connection. ESO sends the Kubernetes service account token to this
+endpoint, so limit which service accounts ESO can create tokens for, as described in step 5.

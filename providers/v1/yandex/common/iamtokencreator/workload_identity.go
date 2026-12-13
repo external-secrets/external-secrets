@@ -25,7 +25,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -41,10 +40,7 @@ import (
 	"github.com/external-secrets/external-secrets/runtime/oidc"
 )
 
-const (
-	tokenExchangeEndpointEnv = "YANDEX_TOKEN_EXCHANGE_ENDPOINT"
-	defaultTokenExchangeURL  = "https://auth.yandex.cloud/oauth/token"
-)
+const defaultTokenExchangeURL = "https://auth.yandex.cloud/oauth/token"
 
 var _ Creator = (*WorkloadIdentity)(nil)
 
@@ -72,7 +68,7 @@ func NewWorkloadIdentity(
 	clk clock.Clock,
 	transport http.RoundTripper,
 ) (*WorkloadIdentity, error) {
-	endpoint, err := tokenExchangeEndpoint()
+	endpoint, err := tokenExchangeURL(auth.TokenExchangeEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +97,9 @@ func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkload
 	}
 	if len(ref.Audiences) == 0 || slices.Contains(ref.Audiences, "") {
 		return errors.New("Yandex auth.workloadIdentity requires non-empty serviceAccountRef.audiences")
+	}
+	if _, err := tokenExchangeURL(auth.TokenExchangeEndpoint); err != nil {
+		return err
 	}
 	_, err := serviceAccountName(store, ref)
 	return err
@@ -199,16 +198,16 @@ func requestServiceAccountToken(ctx context.Context, kube kclient.Client, servic
 	return req.Status.Token, nil
 }
 
-func tokenExchangeEndpoint() (string, error) {
-	raw := os.Getenv(tokenExchangeEndpointEnv)
-	if raw == "" {
+func tokenExchangeURL(endpoint string) (string, error) {
+	if endpoint == "" {
 		return defaultTokenExchangeURL, nil
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return "", fmt.Errorf("%s must be an absolute HTTPS URL without user information or a fragment", tokenExchangeEndpointEnv)
+	u, err := url.Parse("https://" + endpoint)
+	if err != nil || u.Host != endpoint || u.Hostname() == "" || u.Port() == "" {
+		return "", errors.New("Yandex auth.workloadIdentity.tokenExchangeEndpoint must be host:port")
 	}
-	return raw, nil
+	u.Path = "/oauth/token"
+	return u.String(), nil
 }
 
 func newTokenExchangeClient(transport http.RoundTripper) *http.Client {

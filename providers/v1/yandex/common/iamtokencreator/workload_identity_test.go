@@ -44,19 +44,28 @@ func exchangeToken(ctx context.Context, transport http.RoundTripper, endpoint, s
 	return creator.Create(ctx)
 }
 
-func TestWorkloadIdentityInvalidEndpoint(t *testing.T) {
+func TestWorkloadIdentityTokenExchangeURL(t *testing.T) {
+	for endpoint, want := range map[string]string{
+		"":                       defaultTokenExchangeURL,
+		"oauth.example.com:9090": "https://oauth.example.com:9090/oauth/token",
+		"[2001:db8::1]:443":      "https://[2001:db8::1]:443/oauth/token",
+	} {
+		got, err := tokenExchangeURL(endpoint)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
 	for name, endpoint := range map[string]string{
-		"http":           "http://iam.example.com/oauth/token",
-		"relative URL":   "/oauth/token",
-		"missing host":   "https:///oauth/token",
-		"credentials":    "https://user:password@iam.example.com/oauth/token",
-		"fragment":       "https://iam.example.com/oauth/token#fragment",
-		"malformed port": "https://iam.example.com:bad/oauth/token",
+		"URL":            "https://iam.example.com/oauth/token",
+		"missing port":   "iam.example.com",
+		"missing host":   ":443",
+		"path":           "iam.example.com:443/oauth/token",
+		"credentials":    "user:password@iam.example.com:443",
+		"query":          "iam.example.com:443?x=1",
+		"malformed port": "iam.example.com:bad",
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(tokenExchangeEndpointEnv, endpoint)
-			_, err := tokenExchangeEndpoint()
-			require.ErrorContains(t, err, tokenExchangeEndpointEnv)
+			_, err := tokenExchangeURL(endpoint)
+			require.ErrorContains(t, err, "tokenExchangeEndpoint must be host:port")
 			require.NotContains(t, err.Error(), endpoint)
 		})
 	}
