@@ -77,6 +77,16 @@ func TestWorkloadIdentityRejectsRedirects(t *testing.T) {
 	require.False(t, redirected.Load())
 }
 
+func TestWorkloadIdentityExpiryUsesWallClock(t *testing.T) {
+	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := `{"access_token":"iam","token_type":"Bearer","expires_in":3600}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	token, err := exchangeToken(t.Context(), transport, defaultTokenExchangeURL, "test-jwt", "cloud-sa")
+	require.NoError(t, err)
+	require.Equal(t, token.ExpiresAt.Round(0), token.ExpiresAt, "expiry must not carry a monotonic clock reading")
+}
+
 func TestWorkloadIdentityExchangeErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

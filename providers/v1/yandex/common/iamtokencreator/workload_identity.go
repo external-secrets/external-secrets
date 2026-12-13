@@ -160,7 +160,7 @@ func (c *WorkloadIdentity) parseTokenExchangeResponse(body io.Reader) (*Token, e
 		result.ExpiresIn <= 0 || result.ExpiresIn > math.MaxInt64/int64(time.Second) {
 		return nil, errors.New("invalid token or lifetime in Yandex IAM token exchange response")
 	}
-	return &Token{Token: result.AccessToken, ExpiresAt: c.clock.CurrentTime().Add(time.Duration(result.ExpiresIn) * time.Second)}, nil
+	return &Token{Token: result.AccessToken, ExpiresAt: c.clock.CurrentTime().Round(0).Add(time.Duration(result.ExpiresIn) * time.Second)}, nil
 }
 
 func (k workloadIdentityKey) String() string {
