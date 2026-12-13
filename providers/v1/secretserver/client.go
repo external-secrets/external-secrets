@@ -391,18 +391,44 @@ func (c *client) createSecret(name string, fields []pushField, meta PushSecretMe
 		return fmt.Errorf("failed to get secret template: %w", err)
 	}
 
+	normalizedName, err := normalizeCreateSecretName(name)
+	if err != nil {
+		return err
+	}
+
+	secretFields, err := buildCreateFields(template, fields, meta.SecretTemplateID)
+	if err != nil {
+		return err
+	}
+
+	newSecret := server.Secret{
+		Name:             normalizedName,
+		FolderID:         meta.FolderID,
+		SiteID:           siteID,
+		SecretTemplateID: meta.SecretTemplateID,
+		Fields:           secretFields,
+	}
+
+	_, err = c.api.CreateSecret(newSecret)
+	if err != nil {
+		return fmt.Errorf("failed to create secret: %w", err)
+	}
+	return nil
+}
+
+func normalizeCreateSecretName(name string) (string, error) {
 	if strings.HasSuffix(name, "/") {
-		return fmt.Errorf("invalid secret name %q: name must not be empty or end with a trailing slash", name)
+		return "", fmt.Errorf("invalid secret name %q: name must not be empty or end with a trailing slash", name)
 	}
 
 	// Strip the "folderId:<id>/" prefix if present so the secret is created
-	// with just the plain name.  The folder is already specified in meta.FolderID.
+	// with just the plain name. The folder is already specified in meta.FolderID.
 	if _, stripped, ok := parseFolderPrefix(name); ok {
 		name = stripped
 		// After prefix stripping, the name should be a simple name (no slashes).
 		// The folderId format is "folderId:<id>/<name>", not "folderId:<id>/<path>".
 		if strings.Contains(name, "/") {
-			return fmt.Errorf("invalid secret name %q in folderId prefix: name must not contain path separators", name)
+			return "", fmt.Errorf("invalid secret name %q in folderId prefix: name must not contain path separators", name)
 		}
 	}
 
@@ -413,64 +439,67 @@ func (c *client) createSecret(name string, fields []pushField, meta PushSecretMe
 		parts := strings.Split(normalizedName, "/")
 		normalizedName = parts[len(parts)-1]
 	}
+	return normalizedName, nil
+}
 
-	newSecret := server.Secret{
-		Name:             normalizedName,
-		FolderID:         meta.FolderID,
-		SiteID:           siteID,
-		SecretTemplateID: meta.SecretTemplateID,
-		Fields:           make([]server.SecretField, 0, len(fields)),
-	}
-
+func buildCreateFields(template *server.SecretTemplate, fields []pushField, templateID int) ([]server.SecretField, error) {
+	secretFields := make([]server.SecretField, 0, len(fields))
 	fieldPositions := make(map[int]int, len(fields))
+
 	for _, field := range fields {
-		var fieldID int
-		if field.property == "" {
-			if len(template.Fields) == 0 {
-				return errors.New("secret template has no fields")
-			}
-			fieldID = template.Fields[0].SecretTemplateFieldID
-		} else {
-			var found bool
-			fieldID, found = findTemplateFieldID(template, field.property)
-			if !found {
-				return fmt.Errorf("field %s not found in secret template", field.property)
-			}
+		fieldID, err := resolveTemplateFieldID(template, field.property)
+		if err != nil {
+			return nil, err
 		}
 		// A field name and slug can refer to the same field. Keep the last mapping.
 		if position, exists := fieldPositions[fieldID]; exists {
-			newSecret.Fields[position].ItemValue = field.value
+			secretFields[position].ItemValue = field.value
 			continue
 		}
-		fieldPositions[fieldID] = len(newSecret.Fields)
-		newSecret.Fields = append(newSecret.Fields, server.SecretField{
+		fieldPositions[fieldID] = len(secretFields)
+		secretFields = append(secretFields, server.SecretField{
 			FieldID:   fieldID,
 			ItemValue: field.value,
 		})
 	}
 
-	var missingRequired []string
+	if missing := missingRequiredTemplateFields(template, secretFields, fieldPositions); len(missing) > 0 {
+		return nil, fmt.Errorf("missing required template fields for template %d: %s", templateID, strings.Join(missing, ", "))
+	}
+	return secretFields, nil
+}
+
+func resolveTemplateFieldID(template *server.SecretTemplate, property string) (int, error) {
+	if property == "" {
+		if len(template.Fields) == 0 {
+			return 0, errors.New("secret template has no fields")
+		}
+		return template.Fields[0].SecretTemplateFieldID, nil
+	}
+	fieldID, found := findTemplateFieldID(template, property)
+	if !found {
+		return 0, fmt.Errorf("field %s not found in secret template", property)
+	}
+	return fieldID, nil
+}
+
+func missingRequiredTemplateFields(template *server.SecretTemplate, fields []server.SecretField, positions map[int]int) []string {
+	var missing []string
 	for _, tf := range template.Fields {
 		if !tf.IsRequired {
 			continue
 		}
-		if pos, ok := fieldPositions[tf.SecretTemplateFieldID]; !ok || newSecret.Fields[pos].ItemValue == "" {
-			fieldName := tf.Name
-			if fieldName == "" {
-				fieldName = tf.FieldSlugName
-			}
-			missingRequired = append(missingRequired, fieldName)
+		pos, ok := positions[tf.SecretTemplateFieldID]
+		if ok && fields[pos].ItemValue != "" {
+			continue
 		}
+		fieldName := tf.Name
+		if fieldName == "" {
+			fieldName = tf.FieldSlugName
+		}
+		missing = append(missing, fieldName)
 	}
-	if len(missingRequired) > 0 {
-		return fmt.Errorf("missing required template fields for template %d: %s", meta.SecretTemplateID, strings.Join(missingRequired, ", "))
-	}
-
-	_, err = c.api.CreateSecret(newSecret)
-	if err != nil {
-		return fmt.Errorf("failed to create secret: %w", err)
-	}
-	return nil
+	return missing
 }
 
 // DeleteSecret deletes a secret in Delinea Secret Server.
