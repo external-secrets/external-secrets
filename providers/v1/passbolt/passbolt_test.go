@@ -249,7 +249,7 @@ func TestSecretJSONOmitsEmptyCustomFields(t *testing.T) {
 func TestCapabilities(t *testing.T) {
 	g.RegisterTestingT(t)
 	p := &ProviderPassbolt{}
-	g.Expect(p.Capabilities()).To(g.Equal(esv1.SecretStoreReadOnly))
+	g.Expect(p.Capabilities(nil)).NotTo(g.ContainElement(esv1.CapabilityPushSecret))
 }
 
 func TestSecretExists(t *testing.T) {

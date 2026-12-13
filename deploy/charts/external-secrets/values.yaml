@@ -33,6 +33,8 @@ global:
       # disabled - No modification applied.
       adaptSecurityContext: auto
 
+# -- Number of replicas of the external-secrets controller.
+# When deploying multiple replicas, `leaderElect` should be set to `true`.
 replicaCount: 1
 
 bitwarden-sdk-server:
@@ -73,10 +75,6 @@ crds:
   conversion:
     # -- Conversion is disabled by default as we stopped supporting v1alpha1.
     enabled: false
-  # -- If true, enable v1beta1 API version serving for ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore CRDs.
-  # v1beta1 is deprecated. Only enable this for backward compatibility if you have existing v1beta1 resources.
-  # Warning: This flag will be removed on 2026.05.01.
-  unsafeServeV1Beta1: false
 
 imagePullSecrets: []
 nameOverride: ""
@@ -744,6 +742,20 @@ webhook:
     # -- Number of consecutive failures before the container is restarted. The startup window is initialDelaySeconds + failureThreshold * periodSeconds.
     failureThreshold: 30
 
+  # -- (object) Lifecycle hooks of the webhook container. The default preStop hook keeps the pod serving until the
+  # API server stops sending it admission requests. Set to null to remove it. Helm merges these values with the
+  # default, so to use another preStop handler, also set `preStop.sleep` to null.
+  # @schema type: [object, null]
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 10
+
+  # -- (int) Seconds the webhook pod has to shut down, including the preStop hook. Kubernetes rejects a preStop
+  # sleep longer than this.
+  # @schema type: [integer, null]
+  terminationGracePeriodSeconds: 30
+
 
     ## -- Extra environment variables to add to container.
   extraEnv: []
@@ -810,6 +822,8 @@ certController:
   # -- Specifies whether a certificate controller deployment be created.
   create: true
   requeueInterval: "5m"
+  # -- Number of replicas of the certificate controller.
+  # When deploying multiple replicas, the top-level `leaderElect` should be set to `true`.
   replicaCount: 1
   # -- Restrict the cert controller's informer cache to CustomResourceDefinitions and
   # ValidatingWebhookConfigurations carrying the `external-secrets.io/component` label.

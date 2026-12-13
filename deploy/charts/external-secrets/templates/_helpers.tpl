@@ -271,6 +271,15 @@ Fail the install if a cluster scoped reconciler is enabled while its namespace s
 {{- end -}}
 
 {{/*
+Fail the install if the removed crds.unsafeServeV1Beta1 is still enabled, instead of ignoring it
+*/}}
+{{- define "external-secrets.removed-values-test" -}}
+{{- if .Values.crds.unsafeServeV1Beta1 -}}
+  {{- fail "crds.unsafeServeV1Beta1 was removed in 3.0: v1beta1 can no longer be served. Remove this value and read https://external-secrets.io/latest/guides/migration-3.0/ before upgrading." -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Decide whether to render the ServiceMonitor resource.
 */}}
 {{- define "external-secrets.shouldRenderServiceMonitor" -}}

@@ -450,7 +450,7 @@ func TestProvider_ValidateStore(t *testing.T) {
 
 func TestProvider_Capabilities(t *testing.T) {
 	p := &Provider{}
-	assert.Equal(t, esv1.SecretStoreReadWrite, p.Capabilities())
+	assert.Contains(t, p.Capabilities(nil), esv1.CapabilityPushSecret)
 }
 
 func TestNewProvider(t *testing.T) {
