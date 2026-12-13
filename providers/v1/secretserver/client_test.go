@@ -684,11 +684,10 @@ func TestPushSecretGroup(t *testing.T) {
 		assert.Empty(t, api.secrets)
 	})
 
-	t.Run("keeps metadata-scoped folders separate", func(t *testing.T) {
+	t.Run("rejects conflicting folderId values without writing", func(t *testing.T) {
 		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{
 			secrets: []*server.Secret{
 				{ID: 1, Name: "web-password", FolderID: 1, Fields: []server.SecretField{{FieldID: 2, FieldName: "Password", Slug: "password"}}},
-				{ID: 2, Name: "web-password", FolderID: 2, Fields: []server.SecretField{{FieldID: 3, FieldName: "URL", Slug: "url"}}},
 			},
 		}}
 		c := &client{api: api}
@@ -697,13 +696,9 @@ func TestPushSecretGroup(t *testing.T) {
 			{Data: fakePushSecretData{remoteKey: "web-password", property: "Password", metadata: meta}, Value: []byte("pw1")},
 			{Data: fakePushSecretData{remoteKey: "web-password", property: "URL", metadata: otherMeta}, Value: []byte("https://two")},
 		})
-		require.NoError(t, err)
+		require.ErrorContains(t, err, "conflicting folderId values")
 		assert.Empty(t, api.creates)
-		require.Len(t, api.updates, 2)
-		assert.Equal(t, 1, api.updates[0].FolderID)
-		assert.Equal(t, "pw1", api.updates[0].Fields[0].ItemValue)
-		assert.Equal(t, 2, api.updates[1].FolderID)
-		assert.Equal(t, "https://two", api.updates[1].Fields[0].ItemValue)
+		assert.Empty(t, api.updates)
 	})
 }
 

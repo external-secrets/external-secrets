@@ -232,12 +232,7 @@ type pushField struct {
 	value    string
 }
 
-type folderPushGroup struct {
-	meta   PushSecretMetadataSpec
-	fields []pushField
-}
-
-// PushSecretGroup creates or updates a secret with all its mapped properties in one request.
+// PushSecretGroup creates or updates a single secret with all its mapped properties in one request.
 func (c *client) PushSecretGroup(ctx context.Context, writes []esv1.PushSecretWrite) error {
 	if len(writes) == 0 {
 		return nil
@@ -247,9 +242,8 @@ func (c *client) PushSecretGroup(ctx context.Context, writes []esv1.PushSecretWr
 		return errors.New("remote key must be defined")
 	}
 
-	// Group by effective folderId so plain-name keys targeting different folders stay separate.
-	var groups []*folderPushGroup
-	byFolder := make(map[int]*folderPushGroup)
+	var meta PushSecretMetadataSpec
+	fields := make([]pushField, 0, len(writes))
 	for _, write := range writes {
 		if write.Data.GetRemoteKey() != key {
 			return fmt.Errorf("mismatched remote key %q in group for %q", write.Data.GetRemoteKey(), key)
@@ -258,31 +252,27 @@ func (c *client) PushSecretGroup(ctx context.Context, writes []esv1.PushSecretWr
 		if err != nil {
 			return err
 		}
+		if err := mergePushMetadata(&meta, spec); err != nil {
+			return err
+		}
 		value, err := pushValue(write.Value)
 		if err != nil {
 			return err
 		}
-
-		group, ok := byFolder[spec.FolderID]
-		if !ok {
-			group = &folderPushGroup{meta: spec}
-			byFolder[spec.FolderID] = group
-			groups = append(groups, group)
-		} else if err := mergePushMetadata(&group.meta, spec); err != nil {
-			return err
-		}
-		group.fields = append(group.fields, pushField{property: write.Data.GetProperty(), value: value})
+		fields = append(fields, pushField{property: write.Data.GetProperty(), value: value})
 	}
 
-	for _, group := range groups {
-		if err := c.pushFields(ctx, key, group.fields, group.meta); err != nil {
-			return err
-		}
-	}
-	return nil
+	return c.pushFields(ctx, key, fields, meta)
 }
 
 func mergePushMetadata(dst *PushSecretMetadataSpec, src PushSecretMetadataSpec) error {
+	if src.FolderID != 0 {
+		if dst.FolderID == 0 {
+			dst.FolderID = src.FolderID
+		} else if dst.FolderID != src.FolderID {
+			return errors.New("conflicting folderId values for grouped secret push; use folderId:<id>/<name> in remoteKey to target different folders")
+		}
+	}
 	if src.SecretTemplateID != 0 {
 		if dst.SecretTemplateID == 0 {
 			dst.SecretTemplateID = src.SecretTemplateID

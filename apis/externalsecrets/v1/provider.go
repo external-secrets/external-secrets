@@ -107,7 +107,8 @@ type SecretsClient interface {
 type PushSecretGroupClient interface {
 	SecretsClient
 
-	// PushSecretGroup creates or updates a remote secret from ordered property writes sharing the same remote key.
+	// PushSecretGroup creates or updates a single remote secret from ordered property writes
+	// sharing the same remote key in one atomic operation.
 	PushSecretGroup(ctx context.Context, writes []PushSecretWrite) error
 }
 
