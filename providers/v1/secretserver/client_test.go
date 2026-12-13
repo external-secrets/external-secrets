@@ -647,8 +647,9 @@ func TestPushSecretGroup(t *testing.T) {
 	t.Run("creates required fields together and updates existing secret in one request", func(t *testing.T) {
 		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{}}
 		c := &client{api: api}
-		err := c.PushSecretGroup(t.Context(), writes)
+		completed, err := c.PushSecretGroup(t.Context(), writes)
 		require.NoError(t, err)
+		require.Len(t, completed, 3)
 		require.Len(t, api.creates, 1)
 		assert.Equal(t, "web-password", api.creates[0].Name)
 		assert.Equal(t, 1477, api.creates[0].FolderID)
@@ -665,8 +666,9 @@ func TestPushSecretGroup(t *testing.T) {
 			{Data: fakePushSecretData{remoteKey: key, property: "URL", secretKey: "Name", metadata: meta}, Value: []byte("https://example.com")},
 			{Data: fakePushSecretData{remoteKey: key, property: "username", secretKey: "Name", metadata: meta}, Value: []byte("alice")},
 		}
-		err = c.PushSecretGroup(t.Context(), updatedWrites)
+		completed, err = c.PushSecretGroup(t.Context(), updatedWrites)
 		require.NoError(t, err)
+		require.Len(t, completed, 3)
 		assert.Len(t, api.creates, 1)
 		require.Len(t, api.updates, 1)
 		assert.Equal(t, "new-password", api.updates[0].Fields[0].ItemValue)
@@ -677,28 +679,47 @@ func TestPushSecretGroup(t *testing.T) {
 	t.Run("reports missing required template fields on incomplete create", func(t *testing.T) {
 		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{}}
 		c := &client{api: api}
-		err := c.PushSecretGroup(t.Context(), writes[:2])
+		completed, err := c.PushSecretGroup(t.Context(), writes[:2])
 		require.ErrorContains(t, err, "missing required template fields")
 		require.ErrorContains(t, err, "Username")
+		assert.Empty(t, completed)
 		assert.Empty(t, api.creates)
 		assert.Empty(t, api.secrets)
 	})
 
-	t.Run("rejects conflicting folderId values without writing", func(t *testing.T) {
+	t.Run("keeps metadata-scoped folders separate and reports completed writes on partial failure", func(t *testing.T) {
 		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{
 			secrets: []*server.Secret{
 				{ID: 1, Name: "web-password", FolderID: 1, Fields: []server.SecretField{{FieldID: 2, FieldName: "Password", Slug: "password"}}},
+				{ID: 2, Name: "web-password", FolderID: 2, Fields: []server.SecretField{{FieldID: 3, FieldName: "URL", Slug: "url"}}},
 			},
 		}}
 		c := &client{api: api}
 		otherMeta := &apiextensionsv1.JSON{Raw: []byte(`{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"folderId":2,"secretTemplateId":9,"siteId":1}}`)}
-		err := c.PushSecretGroup(t.Context(), []esv1.PushSecretWrite{
-			{Data: fakePushSecretData{remoteKey: "web-password", property: "Password", metadata: meta}, Value: []byte("pw1")},
-			{Data: fakePushSecretData{remoteKey: "web-password", property: "URL", metadata: otherMeta}, Value: []byte("https://two")},
+		entry1 := fakePushSecretData{remoteKey: "web-password", property: "Password", metadata: meta}
+		entry2 := fakePushSecretData{remoteKey: "web-password", property: "URL", metadata: otherMeta}
+		completed, err := c.PushSecretGroup(t.Context(), []esv1.PushSecretWrite{
+			{Data: entry1, Value: []byte("pw1")},
+			{Data: entry2, Value: []byte("https://two")},
 		})
-		require.ErrorContains(t, err, "conflicting folderId values")
+		require.NoError(t, err)
+		require.Equal(t, []esv1.PushSecretData{entry1, entry2}, completed)
 		assert.Empty(t, api.creates)
-		assert.Empty(t, api.updates)
+		require.Len(t, api.updates, 2)
+		assert.Equal(t, 1, api.updates[0].FolderID)
+		assert.Equal(t, "pw1", api.updates[0].Fields[0].ItemValue)
+		assert.Equal(t, 2, api.updates[1].FolderID)
+		assert.Equal(t, "https://two", api.updates[1].Fields[0].ItemValue)
+
+		// When a later folder fails, earlier completed folder entries are still returned.
+		missingTemplateMeta := &apiextensionsv1.JSON{Raw: []byte(`{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"folderId":3}}`)}
+		entry3 := fakePushSecretData{remoteKey: "web-password", property: "URL", metadata: missingTemplateMeta}
+		completed, err = c.PushSecretGroup(t.Context(), []esv1.PushSecretWrite{
+			{Data: entry1, Value: []byte("pw2")},
+			{Data: entry3, Value: []byte("https://three")},
+		})
+		require.ErrorContains(t, err, errCreateMetadata)
+		require.Equal(t, []esv1.PushSecretData{entry1}, completed)
 	})
 }
 

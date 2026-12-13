@@ -232,47 +232,68 @@ type pushField struct {
 	value    string
 }
 
-// PushSecretGroup creates or updates a single secret with all its mapped properties in one request.
-func (c *client) PushSecretGroup(ctx context.Context, writes []esv1.PushSecretWrite) error {
+type folderPushGroup struct {
+	meta    PushSecretMetadataSpec
+	fields  []pushField
+	entries []esv1.PushSecretData
+}
+
+// PushSecretGroup creates or updates secrets with all their mapped properties grouped by effective folder.
+func (c *client) PushSecretGroup(ctx context.Context, writes []esv1.PushSecretWrite) ([]esv1.PushSecretData, error) {
 	if len(writes) == 0 {
-		return nil
+		return nil, nil
 	}
 	key := writes[0].Data.GetRemoteKey()
 	if key == "" {
-		return errors.New("remote key must be defined")
+		return nil, errors.New("remote key must be defined")
 	}
 
-	var meta PushSecretMetadataSpec
-	fields := make([]pushField, 0, len(writes))
+	groups, err := partitionFolderGroups(key, writes)
+	if err != nil {
+		return nil, err
+	}
+
+	completed := make([]esv1.PushSecretData, 0, len(writes))
+	for _, group := range groups {
+		if err := c.pushFields(ctx, key, group.fields, group.meta); err != nil {
+			return completed, err
+		}
+		completed = append(completed, group.entries...)
+	}
+	return completed, nil
+}
+
+func partitionFolderGroups(key string, writes []esv1.PushSecretWrite) ([]*folderPushGroup, error) {
+	var groups []*folderPushGroup
+	byFolder := make(map[int]*folderPushGroup)
 	for _, write := range writes {
 		if write.Data.GetRemoteKey() != key {
-			return fmt.Errorf("mismatched remote key %q in group for %q", write.Data.GetRemoteKey(), key)
+			return nil, fmt.Errorf("mismatched remote key %q in group for %q", write.Data.GetRemoteKey(), key)
 		}
 		spec, err := pushMetadata(write.Data)
 		if err != nil {
-			return err
-		}
-		if err := mergePushMetadata(&meta, spec); err != nil {
-			return err
+			return nil, err
 		}
 		value, err := pushValue(write.Value)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		fields = append(fields, pushField{property: write.Data.GetProperty(), value: value})
-	}
 
-	return c.pushFields(ctx, key, fields, meta)
+		group, ok := byFolder[spec.FolderID]
+		if !ok {
+			group = &folderPushGroup{meta: spec}
+			byFolder[spec.FolderID] = group
+			groups = append(groups, group)
+		} else if err := mergePushMetadata(&group.meta, spec); err != nil {
+			return nil, err
+		}
+		group.fields = append(group.fields, pushField{property: write.Data.GetProperty(), value: value})
+		group.entries = append(group.entries, write.Data)
+	}
+	return groups, nil
 }
 
 func mergePushMetadata(dst *PushSecretMetadataSpec, src PushSecretMetadataSpec) error {
-	if src.FolderID != 0 {
-		if dst.FolderID == 0 {
-			dst.FolderID = src.FolderID
-		} else if dst.FolderID != src.FolderID {
-			return errors.New("conflicting folderId values for grouped secret push; use folderId:<id>/<name> in remoteKey to target different folders")
-		}
-	}
 	if src.SecretTemplateID != 0 {
 		if dst.SecretTemplateID == 0 {
 			dst.SecretTemplateID = src.SecretTemplateID

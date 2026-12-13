@@ -32,23 +32,24 @@ import (
 
 type groupedPushClient struct {
 	*fake.Client
-	pushGroup func([]esv1.PushSecretWrite) error
+	pushGroup func([]esv1.PushSecretWrite) ([]esv1.PushSecretData, error)
 }
 
-func (c groupedPushClient) PushSecretGroup(_ context.Context, writes []esv1.PushSecretWrite) error {
+func (c groupedPushClient) PushSecretGroup(_ context.Context, writes []esv1.PushSecretWrite) ([]esv1.PushSecretData, error) {
 	return c.pushGroup(writes)
 }
 
 type groupedPushTestCase struct {
-	name         string
-	legacyClient bool
-	ifNotExists  bool
-	exists       bool
-	groupErr     error
-	mappings     []esapi.PushSecretData
-	wantGroups   int
-	wantSingle   int
-	wantSynced   int
+	name          string
+	legacyClient  bool
+	ifNotExists   bool
+	exists        bool
+	groupErr      error
+	partialSynced int
+	mappings      []esapi.PushSecretData
+	wantGroups    int
+	wantSingle    int
+	wantSynced    []esapi.PushSecretData
 }
 
 func newPushMapping(key, property, source string) esapi.PushSecretData {
@@ -64,16 +65,18 @@ func TestPushStoreEntriesGroupedPush(t *testing.T) {
 	username := newPushMapping("web", "username", "a_U005f_b")
 	other := newPushMapping("other", "username", "a_U005f_b")
 	defaultMappings := []esapi.PushSecretData{url, other, username}
+	wholeSecretMappings := []esapi.PushSecretData{url, username, newPushMapping("web", "", "")}
 	source := &v1.Secret{Data: map[string][]byte{"a_U005f_b": []byte("test value")}}
 	rejected := errors.New("API_RequiredFieldMissing")
 
 	tests := []groupedPushTestCase{
-		{name: "group same remote key and isolate another", mappings: defaultMappings, wantGroups: 1, wantSingle: 1, wantSynced: 3},
+		{name: "group same remote key and isolate another", mappings: defaultMappings, wantGroups: 1, wantSingle: 1, wantSynced: defaultMappings},
 		{name: "record no mappings for rejected group", mappings: defaultMappings, groupErr: rejected, wantGroups: 1},
-		{name: "push missing target under IfNotExists", mappings: defaultMappings, ifNotExists: true, wantGroups: 1, wantSingle: 1, wantSynced: 3},
-		{name: "skip existing target under IfNotExists", mappings: defaultMappings, ifNotExists: true, exists: true, wantSingle: 1, wantSynced: 3},
-		{name: "keep legacy provider path", mappings: defaultMappings, legacyClient: true, wantSingle: 3, wantSynced: 3},
-		{name: "preserve whole-secret mapping", mappings: []esapi.PushSecretData{url, username, newPushMapping("web", "", "")}, wantSingle: 3, wantSynced: 3},
+		{name: "retain completed mappings on partial group failure", mappings: defaultMappings, groupErr: rejected, partialSynced: 1, wantGroups: 1, wantSynced: []esapi.PushSecretData{url}},
+		{name: "push missing target under IfNotExists", mappings: defaultMappings, ifNotExists: true, wantGroups: 1, wantSingle: 1, wantSynced: defaultMappings},
+		{name: "skip existing target under IfNotExists", mappings: defaultMappings, ifNotExists: true, exists: true, wantSingle: 1, wantSynced: defaultMappings},
+		{name: "keep legacy provider path", mappings: defaultMappings, legacyClient: true, wantSingle: 3, wantSynced: defaultMappings},
+		{name: "preserve whole-secret mapping", mappings: wholeSecretMappings, wantSingle: 3, wantSynced: wholeSecretMappings},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,14 +99,14 @@ func runGroupedPushTestCase(t *testing.T, tt groupedPushTestCase, source *v1.Sec
 	groupCalls := 0
 	var provider esv1.SecretsClient = base
 	if !tt.legacyClient {
-		provider = groupedPushClient{Client: base, pushGroup: func(writes []esv1.PushSecretWrite) error {
+		provider = groupedPushClient{Client: base, pushGroup: func(writes []esv1.PushSecretWrite) ([]esv1.PushSecretData, error) {
 			groupCalls++
 			require.Len(t, writes, 2)
 			require.Equal(t, url, writes[0].Data)
 			require.Equal(t, username, writes[1].Data)
 			require.Equal(t, []byte("test value"), writes[0].Value)
 			require.Equal(t, []byte("test value"), writes[1].Value)
-			return tt.groupErr
+			return completedWrites(writes, tt.groupErr, tt.partialSynced), tt.groupErr
 		}}
 	}
 
@@ -121,16 +124,25 @@ func runGroupedPushTestCase(t *testing.T, tt groupedPushTestCase, source *v1.Sec
 	}
 	require.Equal(t, tt.wantGroups, groupCalls)
 	require.Equal(t, tt.wantSingle, singleCalls)
-	require.Len(t, synced, tt.wantSynced)
-	assertSyncedMappings(t, tt.wantSynced, tt.mappings, synced)
+	assertSyncedMappings(t, tt.wantSynced, synced)
 }
 
-func assertSyncedMappings(t *testing.T, wantSynced int, mappings []esapi.PushSecretData, synced map[string]esapi.PushSecretData) {
-	t.Helper()
-	if wantSynced == 0 {
-		return
+func completedWrites(writes []esv1.PushSecretWrite, groupErr error, partialSynced int) []esv1.PushSecretData {
+	count := len(writes)
+	if groupErr != nil {
+		count = partialSynced
 	}
-	for _, entry := range mappings {
+	out := make([]esv1.PushSecretData, 0, count)
+	for _, w := range writes[:count] {
+		out = append(out, w.Data)
+	}
+	return out
+}
+
+func assertSyncedMappings(t *testing.T, want []esapi.PushSecretData, synced map[string]esapi.PushSecretData) {
+	t.Helper()
+	require.Len(t, synced, len(want))
+	for _, entry := range want {
 		require.Equal(t, entry, synced[statusRef(entry)])
 	}
 }

@@ -609,11 +609,12 @@ func (r *Reconciler) pushStoreEntries(
 			continue
 		}
 		if group := groups[key]; len(group) > 1 {
-			if err := pushSecretGroup(ctx, groupClient, params, group); err != nil {
-				return err
-			}
-			for _, entry := range group {
+			completed, err := pushSecretGroup(ctx, groupClient, params, group)
+			for _, entry := range completed {
 				synced[statusRef(entry)] = entry
+			}
+			if err != nil {
+				return err
 			}
 			handled[key] = true
 			continue
@@ -647,33 +648,43 @@ func pushSecretGroup(
 	groupClient esv1.PushSecretGroupClient,
 	params pushEntryParams,
 	group []esapi.PushSecretData,
-) error {
+) ([]esapi.PushSecretData, error) {
 	writes := make([]esv1.PushSecretWrite, 0, len(group))
 	for _, entry := range group {
 		params.data = entry
 		params.dataOverride = nil
 		secretData, err := preparePushData(params)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		value, err := esutils.ExtractSecretData(entry, &v1.Secret{Data: secretData})
 		if err != nil {
-			return fmt.Errorf("failed to extract secret data: %w", err)
+			return nil, fmt.Errorf("failed to extract secret data: %w", err)
 		}
 		writes = append(writes, esv1.PushSecretWrite{Data: entry, Value: value})
 	}
 
 	if params.updatePolicy == esapi.PushSecretUpdatePolicyIfNotExists {
 		exists, err := secretExists(ctx, groupClient, esapi.PushSecretRemoteRef{RemoteKey: group[0].GetRemoteKey()})
-		if err != nil || exists {
-			return err
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return group, nil
 		}
 	}
 
-	if err := groupClient.PushSecretGroup(ctx, writes); err != nil {
-		return fmt.Errorf(errSetSecretFailed, group[0].GetRemoteKey(), params.storeName, err)
+	completed, err := groupClient.PushSecretGroup(ctx, writes)
+	syncedEntries := make([]esapi.PushSecretData, 0, len(completed))
+	for _, item := range completed {
+		if entry, ok := item.(esapi.PushSecretData); ok {
+			syncedEntries = append(syncedEntries, entry)
+		}
 	}
-	return nil
+	if err != nil {
+		return syncedEntries, fmt.Errorf(errSetSecretFailed, group[0].GetRemoteKey(), params.storeName, err)
+	}
+	return syncedEntries, nil
 }
 
 // pushEntryParams groups the parameters for pushSecretEntry to keep the
