@@ -465,6 +465,35 @@ func TestBuildSecretFieldOrderIsStable(t *testing.T) {
 	}
 }
 
+func TestClientUpdateSecretLegacyLoginKeepsLabelledLogin(t *testing.T) {
+	client := &Client{ksmClient: &fake.MockKeeperClient{SaveFn: func(*ksm.Record) error { return nil }}}
+	record := &ksm.Record{RecordDict: map[string]any{
+		"type": externalSecretType,
+		"fields": []any{
+			map[string]any{"type": LoginType, "label": UsernameLabel, "value": []any{"alice"}},
+		},
+	}}
+
+	// old-style push (R/login) has no label and must not touch the labelled username field.
+	if err := client.updateSecret(record, &Secret{Fields: []Field{{Type: LoginType, Value: []any{"bob"}}}}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	username := record.GetFieldsByLabel(UsernameLabel)
+	if len(username) != 1 || username[0]["value"].([]any)[0] != "alice" {
+		t.Fatalf("labelled username was overwritten: %#v", username)
+	}
+	var login map[string]any
+	for _, f := range record.GetFieldsByType(LoginType) {
+		if label, _ := f["label"].(string); label == "" {
+			login = f
+		}
+	}
+	if login == nil || login["value"].([]any)[0] != "bob" {
+		t.Fatalf("unlabelled login was not inserted with the pushed value: %#v", record.GetFieldsByType(LoginType))
+	}
+}
+
 func TestLegacyPushSecretCompatibility(t *testing.T) {
 	client := &Client{}
 	secret := &corev1.Secret{Data: map[string][]byte{"username": []byte("alice")}}

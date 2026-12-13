@@ -630,14 +630,7 @@ func insertStandardField(record *ksm.Record, field Field) error {
 	default:
 		return fmt.Errorf("unsupported standard field type %q", field.Type)
 	}
-	if err := record.InsertField("fields", keeperField); err != nil {
-		return err
-	}
-	key := field.Label
-	if key == "" {
-		key = field.Type
-	}
-	return record.SetStandardFieldValue(key, field.Value)
+	return record.InsertField("fields", keeperField)
 }
 
 func hasUnlabelledStandardField(record *ksm.Record, fieldType string) bool {
