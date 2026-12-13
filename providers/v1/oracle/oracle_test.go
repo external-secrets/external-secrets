@@ -216,6 +216,43 @@ func TestGetSecretMap(t *testing.T) {
 	}
 }
 
+func TestOracleVaultGetSecretNotFound(t *testing.T) {
+	tests := []struct {
+		name         string
+		apiErr       error
+		wantNoSecret bool
+	}{
+		{name: "404 is reported as a missing secret", apiErr: &fakeoracle.ServiceError{Code: 404}, wantNoSecret: true},
+		{name: "403 is not a missing secret", apiErr: &fakeoracle.ServiceError{Code: 403}},
+		{name: "500 is not a missing secret", apiErr: &fakeoracle.ServiceError{Code: 500}},
+		{name: "non-service error is not a missing secret", apiErr: errors.New("oh no")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			smtc := makeValidVaultTestCaseCustom(func(smtc *vaultTestCase) {
+				smtc.apiErr = tc.apiErr
+			})
+			sm := VaultManagementService{Client: smtc.mockClient}
+
+			_, err := sm.GetSecret(context.Background(), *smtc.ref)
+			if err == nil {
+				t.Fatal("GetSecret: expected an error, got nil")
+			}
+			if got := errors.Is(err, esv1.NoSecretErr); got != tc.wantNoSecret {
+				t.Errorf("GetSecret: errors.Is(err, NoSecretErr) = %v, want %v (err: %v)", got, tc.wantNoSecret, err)
+			}
+
+			_, err = sm.GetSecretMap(context.Background(), *smtc.ref)
+			if err == nil {
+				t.Fatal("GetSecretMap: expected an error, got nil")
+			}
+			if got := errors.Is(err, esv1.NoSecretErr); got != tc.wantNoSecret {
+				t.Errorf("GetSecretMap: errors.Is(err, NoSecretErr) = %v, want %v (err: %v)", got, tc.wantNoSecret, err)
+			}
+		})
+	}
+}
+
 func ErrorContains(out error, want string) bool {
 	if out == nil {
 		return want == ""
