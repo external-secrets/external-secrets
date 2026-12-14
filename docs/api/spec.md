@@ -11609,13 +11609,18 @@ SecretStoreStatus
 </tbody>
 </table>
 <h3 id="external-secrets.io/v1.SecretStoreCapabilities">SecretStoreCapabilities
+</h3>
+<p>
+<p>SecretStoreCapabilities is an alias for compatibility reasons.</p>
+</p>
+<h3 id="external-secrets.io/v1.SecretStoreCoarseCapabilities">SecretStoreCoarseCapabilities
 (<code>string</code> alias)</p></h3>
 <p>
 (<em>Appears on:</em>
 <a href="#external-secrets.io/v1.SecretStoreStatus">SecretStoreStatus</a>)
 </p>
 <p>
-<p>SecretStoreCapabilities defines the possible operations a SecretStore can do.</p>
+<p>SecretStoreCoarseCapabilities summarizes the fine capabilities of a SecretStore as read and/or write.</p>
 </p>
 <table>
 <thead>
@@ -11656,6 +11661,15 @@ SecretStoreStatus
 </td>
 </tr></tbody>
 </table>
+<h3 id="external-secrets.io/v1.SecretStoreFineCapabilities">SecretStoreFineCapabilities
+(<code>[]string</code> alias)</p></h3>
+<p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1.SecretStoreStatus">SecretStoreStatus</a>)
+</p>
+<p>
+<p>SecretStoreFineCapabilities lists the SecretsClient methods a provider implements for a SecretStore.</p>
+</p>
 <h3 id="external-secrets.io/v1.SecretStoreProvider">SecretStoreProvider
 </h3>
 <p>
@@ -12491,13 +12505,30 @@ of seconds (legacy) or a Go duration string such as &ldquo;1h&rdquo; or &ldquo;5
 <td>
 <code>capabilities</code></br>
 <em>
-<a href="#external-secrets.io/v1.SecretStoreCapabilities">
-SecretStoreCapabilities
+<a href="#external-secrets.io/v1.SecretStoreCoarseCapabilities">
+SecretStoreCoarseCapabilities
 </a>
 </em>
 </td>
 <td>
 <em>(Optional)</em>
+<p>Capabilities is derived from FineCapabilities: the store reads when the provider
+implements GetSecret, GetSecretMap or GetAllSecrets, and writes when it implements PushSecret.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>fineCapabilities</code></br>
+<em>
+<a href="#external-secrets.io/v1.SecretStoreFineCapabilities">
+SecretStoreFineCapabilities
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>FineCapabilities lists the SecretsClient methods the provider implements for this store.
+It is what the provider declares, not what the store&rsquo;s credentials are allowed to do.</p>
 </td>
 </tr>
 </tbody>
