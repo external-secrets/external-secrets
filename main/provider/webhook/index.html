@@ -5476,6 +5476,8 @@
 
 <h2 id="generic-webhook">Generic Webhook</h2>
 <p>External Secrets Operator can integrate with simple web apis by specifying the endpoint</p>
+<p>For endpoints with literal IPv6 addresses, enclose the address in brackets, for
+example <code>https://[2001:db8::1]:8443/secrets</code>.</p>
 <h3 id="example">Example</h3>
 <p>First, create a SecretStore with a webhook backend.  We'll use a static user/password <code>test</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">external-secrets.io/v1</span>
