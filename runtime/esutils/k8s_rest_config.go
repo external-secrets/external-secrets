@@ -26,6 +26,7 @@ import (
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -40,6 +41,10 @@ var ErrMultipleAuthMethods = errors.New("multiple auth methods provided: set exa
 
 // ErrAuthRefWithInlineAuth is returned when both authRef and inline auth are set.
 var ErrAuthRefWithInlineAuth = errors.New("authRef and inline auth cannot both be set")
+
+// ErrKubeconfigLocalCredentials is returned when a tenant-supplied authRef kubeconfig
+// uses local files or an exec/auth-provider plugin instead of inline credentials.
+var ErrKubeconfigLocalCredentials = errors.New("authRef kubeconfig must carry inline credentials")
 
 // BuildRESTConfigFromKubernetesConnection builds a *rest.Config from the same
 // server/auth fields used by the Kubernetes SecretStore provider. It is shared
@@ -61,7 +66,19 @@ func BuildRESTConfigFromKubernetesConnection(
 		if err != nil {
 			return nil, err
 		}
-		return clientcmd.RESTConfigFromKubeConfig(cfg)
+		kubeconfig, err := clientcmd.Load(cfg)
+		if err != nil {
+			return nil, err
+		}
+		// Local files (Token/Certs), auth-provider, and exec credentials
+		// are only safe for ClusterSecretStore with authRef.namespace explicitly set.
+		// It's the duty of the ClusterSecretStore owner to manage the safety of the referred Secret.
+		if storeKind != esv1.ClusterSecretStoreKind || authRef.Namespace == nil {
+			if err := rejectKubeconfigLocalCredentials(kubeconfig); err != nil {
+				return nil, err
+			}
+		}
+		return clientcmd.NewNonInteractiveClientConfig(*kubeconfig, "", &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 	}
 
 	if auth == nil {
@@ -193,4 +210,27 @@ func clientCertKeyFromSecrets(ctx context.Context, ctrlClient kclient.Client, st
 		return nil, nil, fmt.Errorf("unable to fetch client key: %w", err)
 	}
 	return keyPEM, certPEM, nil
+}
+
+// rejectKubeconfigLocalCredentials refuses kubeconfig fields that read files on the
+// controller or run a program, which would let a tenant borrow the controller's identity.
+func rejectKubeconfigLocalCredentials(c *clientcmdapi.Config) error {
+	for name, cl := range c.Clusters {
+		if cl.CertificateAuthority != "" {
+			return fmt.Errorf("%w: cluster %q sets certificate-authority, use certificate-authority-data", ErrKubeconfigLocalCredentials, name)
+		}
+	}
+	for name, u := range c.AuthInfos {
+		switch {
+		case u.TokenFile != "":
+			return fmt.Errorf("%w: user %q sets tokenFile, use token", ErrKubeconfigLocalCredentials, name)
+		case u.ClientCertificate != "" || u.ClientKey != "":
+			return fmt.Errorf("%w: user %q sets client-certificate or client-key, use the -data fields", ErrKubeconfigLocalCredentials, name)
+		case u.Exec != nil:
+			return fmt.Errorf("%w: user %q sets exec", ErrKubeconfigLocalCredentials, name)
+		case u.AuthProvider != nil:
+			return fmt.Errorf("%w: user %q sets auth-provider", ErrKubeconfigLocalCredentials, name)
+		}
+	}
+	return nil
 }
