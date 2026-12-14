@@ -2,6 +2,9 @@
 
 External Secrets Operator can integrate with simple web apis by specifying the endpoint
 
+For endpoints with literal IPv6 addresses, enclose the address in brackets, for
+example `https://[2001:db8::1]:8443/secrets`.
+
 ### Example
 
 First, create a SecretStore with a webhook backend.  We'll use a static user/password `test`:
