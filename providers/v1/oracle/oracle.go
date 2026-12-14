@@ -425,6 +425,12 @@ func (vms *VaultManagementService) filteredSummaryResult(ctx context.Context, se
 		secret, err := vms.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{
 			Key: *summary.SecretName,
 		})
+		if errors.Is(err, esv1.NoSecretErr) {
+			// The secret was listed but reading it returned 404: it was deleted since the list,
+			// or read access to it is denied. Do not report the whole find as missing, as that
+			// would apply deletionPolicy to a target that still has readable matching secrets.
+			return nil, fmt.Errorf("secret %s was listed but could not be read: %s", *summary.SecretName, err.Error())
+		}
 		if err != nil {
 			return nil, err
 		}

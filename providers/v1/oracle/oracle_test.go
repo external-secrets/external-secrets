@@ -253,6 +253,32 @@ func TestOracleVaultGetSecretNotFound(t *testing.T) {
 	}
 }
 
+func TestOracleVaultGetAllSecretsItemNotFound(t *testing.T) {
+	// s2 is listed but has no bundle, so reading it returns a 404.
+	vms := &VaultManagementService{
+		Client: &fakeoracle.OracleMockClient{
+			SecretBundles: map[string]secrets.SecretBundle{
+				s1id: s1bundle,
+			},
+		},
+		VaultClient: &fakeoracle.OracleMockVaultClient{
+			SecretSummaries: []vault.SecretSummary{
+				s1summary,
+				s2summary,
+			},
+		},
+	}
+	_, err := vms.GetAllSecrets(context.Background(), esv1.ExternalSecretFind{
+		Name: &esv1.FindName{RegExp: ".*"},
+	})
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if errors.Is(err, esv1.NoSecretErr) {
+		t.Errorf("a 404 on one listed secret must not be reported as NoSecretErr for the whole find, got: %v", err)
+	}
+}
+
 func ErrorContains(out error, want string) bool {
 	if out == nil {
 		return want == ""
