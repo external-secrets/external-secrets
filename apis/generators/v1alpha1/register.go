@@ -86,7 +86,7 @@ func init() {
 		===============================================================================
 		 NOTE: when adding support for new kinds of generators:
 		  1. register the struct types in `SchemeBuilder` (right below this note)
-		  2. update the `kubebuilder:validation:Enum` annotation for GeneratorRef.Kind (apis/externalsecrets/v1beta1/externalsecret_types.go)
+		  2. update the `kubebuilder:validation:Enum` annotation for GeneratorRef.Kind (apis/externalsecrets/v1/externalsecret_types.go)
 		  3. add it to the imports of (pkg/generator/register/register.go)
 		  4. add it to the ClusterRole called "*-controller" (deploy/charts/external-secrets/templates/rbac.yaml)
 		  5. support it in ClusterGenerator:

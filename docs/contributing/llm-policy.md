@@ -27,6 +27,22 @@ For pull requests, include:
 
 For issues and discussions, disclose AI assistance if an LLM helped draft, structure, summarize, or rewrite the content.
 
+## Work Must Be Linked to a Triaged Issue
+
+Like every pull request, an AI-assisted pull request must be linked to an issue that a maintainer has triaged (see [Submitting a Pull Request](process.md#submitting-a-pull-request)). An issue is triaged once it no longer carries the `triage/pending-triage` label. Pull requests without a linked, triaged issue will be closed on sight. Open the issue first, wait for triage, then start the work. Do not point an agent at the repository to find work on its own.
+
+## Commits
+
+AI tools may create commits for you, but every commit must carry your own sign-off (`git commit --signoff`). Commits with an AI `Co-Authored-By` trailer, or any other AI attribution, will be denied. If your tool insists on adding one, create the commit yourself. Disclose AI assistance in the pull request description, not in commits.
+
+## Pull Request Descriptions
+
+Apart from commits, the pull request description is the only part of a pull request that AI tools may write. The description must follow our [pull request template](https://github.com/external-secrets/external-secrets/blob/main/.github/pull_request_template.md), including the AI assistance disclosure section. Pull requests that do not follow the template are closed automatically.
+
+## Talking to People
+
+AI tools and bots must not interact with other people through issues, pull requests, reviews, or discussions. A human is always responsible for the interaction, in their own words. Approving or sending a message an AI wrote for you is not enough.
+
 ## Human Ownership
 
 You must understand your contribution well enough to explain it without using an AI tool.
@@ -59,7 +75,7 @@ Before submitting, check the existing codebase conventions (check other provider
 
 ## Issues and Discussions
 
-AI-assisted issues and discussions are allowed, but **they must be human-reviewed and edited if needed before submission**.
+AI-assisted issues and discussions are allowed, but **they must be written by a human, in their own words**. See [Talking to People](#talking-to-people).
 
 A good issue should describe a real bug, use case, regression, limitation, or design problem, with the code base version and a full context.
 The context is required for maintainers to evaluate the issue without having to reconstruct the problem from generic AI-generated text.
@@ -77,6 +93,7 @@ Examples of violations that may lead to a temporary ban include:
 * repeatedly submitting undisclosed AI-generated content,
 * submitting large unreviewed AI-generated pull requests,
 * using autonomous agents to open issues or pull requests without human review,
+* opening AI-assisted pull requests that are not linked to a triaged issue,
 * resubmitting closed AI-generated content without addressing maintainer feedback,
 * or misrepresenting generated work as personally authored and verified.
 

@@ -12,6 +12,7 @@ the API. Please pick one of the following guides:
 * [Key Rewriting](datafrom-rewrite.md)
 * [Controller Class](controller-class.md)
 * [Decoding Strategy](decoding-strategy.md)
+* [Migration guide for 3.0 release](migration-3.0.md)
 * [v1beta1 Migration](v1beta1.md)
 * [Deploying image from main](using-latest-image.md)
 * [Deploying without cluster features](disable-cluster-features.md)
