@@ -121,6 +121,12 @@ Signer policy, from chart values:
   certificates in every namespace, ESO's own included. It is the unhardened
   mode, for development or clusters that accept the risk, and the chart
   prints its generic warning when it is on.
+
+  Installing a provider middleware therefore includes adding its namespace to
+  `signer.serverNamespaces` on the ESO chart: the provider chart cannot change
+  another release's values. Until the namespace is listed, the signer denies
+  the provider middleware's certificate request, records an event that names
+  the namespace, and the pod does not start.
 - **Lifetime:** 24 hours by default. The Pod Certificates API allows 1 hour to
   91 days.
 
@@ -289,6 +295,7 @@ What it costs compared with mTLS + token:
 | --- | --- | --- |
 | A token is copied (a log line, a proxy, a debug dump) | it can be replayed from anywhere until it expires | useless without the client key, when the SDK requires the token and the certificate to name the same workload |
 | A token is sent to the wrong server | the TLS check prevents it, as long as the server certificate is verified | the same |
+| The owner of a `RuntimeConfig` points it at its own server and collects the token | it can replay the token, but only for calls in that runtime config's namespace: the SDK binds the audience to `RequestContext` ([AUTHORIZATION.md](./AUTHORIZATION.md) "By the token's audience") | it cannot replay it at all without the core's client key |
 | Revocation | only by expiry, unless the provider middleware calls `TokenReview` | the same, plus the certificate's own expiry |
 | Who can reach the provider middleware at all | anyone on the network; every call is rejected without a token, but the endpoint is open | only holders of a certificate the trust bundle accepts |
 
@@ -452,7 +459,11 @@ spec:
   isCA: true
   commonName: eso-provider-ca
   secretName: eso-provider-ca
-  privateKey: {algorithm: ECDSA, size: 256}
+  duration: 87600h                 # 10 years; cert-manager's default is 90 days
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never          # keep the CA key across renewals (see below)
   issuerRef: {name: eso-selfsigned, kind: ClusterIssuer}
 ---
 apiVersion: cert-manager.io/v1
@@ -481,7 +492,20 @@ spec:
 
 cert-manager's CA issuer also writes `ca.crt` into each Secret, so the same
 Secret carries the core's certificate and the trust bundle. There are two ways
-to use it.
+to use it, after a word on the CA itself.
+
+**Renewing the CA.** cert-manager renews the CA certificate on its own
+schedule and, since 1.18, generates a new key by default when it does. The
+leaf certificates renew separately, and each leaf Secret's `ca.crt` is the CA
+that signed that leaf. After a CA key change, one side would present a
+certificate from the new CA while the other still trusts only the old one, and
+the handshake would fail. `rotationPolicy: Never` keeps the CA key across
+renewals, so leaves signed before and after a renewal chain to the same key.
+To change the CA key on purpose, publish both CAs first, for example with
+trust-manager into a ConfigMap mounted as `trustBundle.source: ConfigMap`, or
+in `caBundle` for `External`; let every leaf renew from the new CA; then drop
+the old one. The ESO signer does the same staged rollover with its
+`ClusterTrustBundle`.
 
 **Mounted, with `issuer: Managed`: one identity for the core.** The ESO chart
 mounts the Secret into the core pod at install time, once, and the core

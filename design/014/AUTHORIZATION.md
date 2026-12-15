@@ -86,6 +86,30 @@ points at a shared provider middleware, but its calls are refused until the
 provider middleware's configuration accepts that runtime config's audience.
 The provider chart accepts the runtime config it renders itself.
 
+**A namespaced runtime config's token only works in its namespace.** The owner
+of a `RuntimeConfig` can point it at a server of its own and collect the token
+the core sends there. With the token-only composition, it could then replay
+that token to the real provider middleware with a `RequestContext` it made up,
+for example one that names another namespace. The SDK prevents that: when the
+audience names a namespaced runtime config (`runtimeconfig/<namespace>/<name>`),
+the call is accepted only if every namespace in its `RequestContext` is that
+namespace, the requesting object, the source store or generator and
+`credentialNamespace` alike. Anything else is `PermissionDenied`.
+
+> **Warning:** only provider middlewares built on the SDK get this check for
+> free. A provider middleware that does not use the SDK must implement it
+> itself; until it does, it is open to this replay, and fixing it is that
+> provider middleware's responsibility, not ESO's.
+
+The rule never refuses a legitimate call, because the API already guarantees
+it: a namespaced `RuntimeConfig` is resolved only in the referencing object's
+own namespace, a `ClusterSecretStore` or `ClusterGenerator` cannot reference
+one, and a `SecretStore`'s credentials resolve in its own namespace. A replayed
+token therefore reaches only what its owner can already reach with an ordinary
+`SecretStore` in that namespace. It cannot be used to collect another runtime
+config's token either: R19 keeps a namespaced `RuntimeConfig` on its own
+audience, and only cluster administrators can change a `ClusterRuntimeConfig`.
+
 The threat analysis of these rules is to be addressed later in the threat
 model.
 
@@ -155,7 +179,9 @@ type AuthorizationConfig struct {
 	// authorization is done by a mesh policy or a gateway.
 	Mode AuthorizationMode
 	// The runtime configs this provider middleware serves, as token audiences,
-	// per trusted issuer (AUTHENTICATION.md TrustedIssuer.Issuer).
+	// per trusted issuer (AUTHENTICATION.md TrustedIssuer.Issuer). An audience
+	// that names a namespaced runtime config is only accepted with a
+	// RequestContext in that namespace; the SDK enforces it.
 	Audiences []IssuerAudiences
 	// SPIFFE IDs or DNS names the client certificate may carry.
 	// Default: the ESO core's SPIFFE ID.
