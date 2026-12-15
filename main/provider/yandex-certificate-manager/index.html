@@ -4298,6 +4298,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Authentication">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#authorized-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authorized key
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#workload-identity-federation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Workload identity federation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#instance-service-account" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instance service account
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -5146,6 +5185,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Authentication">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#authorized-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authorized key
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#workload-identity-federation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Workload identity federation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#instance-service-account" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instance service account
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -5195,7 +5273,14 @@ for secret management.</p>
 <li><a href="https://cloud.yandex.com/docs/cli/quickstart">Yandex.Cloud CLI installed</a></li>
 </ul>
 <h3 id="authentication">Authentication</h3>
-<p>At the moment, <a href="https://cloud.yandex.com/docs/iam/concepts/authorization/key">authorized key</a> authentication is only supported:</p>
+<p>Configure exactly one authentication method in <code>auth</code>:</p>
+<ul>
+<li><a href="#authorized-key">Authorized key</a></li>
+<li><a href="#workload-identity-federation">Workload identity federation</a></li>
+<li><a href="#instance-service-account">Instance service account</a></li>
+</ul>
+<h4 id="authorized-key">Authorized key</h4>
+<p>Authenticate with an <a href="https://cloud.yandex.com/docs/iam/concepts/authorization/key">authorized key</a> of a service account:</p>
 <ul>
 <li>Create a <a href="https://cloud.yandex.com/docs/iam/concepts/users/service-accounts">service account</a> in Yandex.Cloud:
 <div class="highlight"><pre><span></span><code>yc<span class="w"> </span>iam<span class="w"> </span>service-account<span class="w"> </span>create<span class="w"> </span>--name<span class="w"> </span>eso-service-account
@@ -5229,6 +5314,38 @@ for secret management.</p>
 </code></pre></div></li>
 </ul>
 <p><strong>NOTE:</strong> In case of a <code>ClusterSecretStore</code>, Be sure to provide <code>namespace</code> in all <code>authorizedKeySecretRef</code> with the namespace where the secret resides.</p>
+<h4 id="workload-identity-federation">Workload identity federation</h4>
+<p>With <a href="https://yandex.cloud/en/docs/iam/operations/wlif/setup-wlif">workload identity federation</a>, ESO requests a short-lived token
+for a Kubernetes service account and exchanges it for an IAM token of a Yandex Cloud service account, so no keys are stored in the cluster.</p>
+<ol>
+<li>Create a Kubernetes <code>ServiceAccount</code>. No pod needs to run under it.</li>
+<li>Create a Yandex Cloud service account and grant it access to the resources as described below.</li>
+<li>Create a workload identity federation for the cluster's service account issuer, following the guide for
+   <a href="https://yandex.cloud/en/docs/iam/tutorials/wlif-managed-k8s-integration">Managed Service for Kubernetes</a>
+   or <a href="https://yandex.cloud/en/docs/iam/tutorials/wlif-k8s-integration">other clusters</a>.</li>
+<li>Create a federated credential that links the Yandex Cloud service account to the subject
+   <code>system:serviceaccount:&lt;namespace&gt;:&lt;kubernetes-service-account-name&gt;</code>.</li>
+<li>Make sure the ESO controller can create tokens for the Kubernetes service account (<code>create</code> on <code>serviceaccounts/token</code>).
+   The Helm chart grants this by default; to restrict it, see
+   <a href="../../guides/security-best-practices/#scoping-serviceaccount-token-creation">Scoping ServiceAccount Token Creation</a>.</li>
+</ol>
+<p>Reference both service accounts in the store:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">auth</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">workloadIdentity</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">iamServiceAccountID</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">&lt;yandex-cloud-service-account-id&gt;</span>
+<span class="w">    </span><span class="nt">serviceAccountRef</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">&lt;kubernetes-service-account-name&gt;</span>
+<span class="w">      </span><span class="nt">audiences</span><span class="p">:</span>
+<span class="w">        </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">&lt;audience-accepted-by-the-federation&gt;</span>
+</code></pre></div>
+<p>For a <code>SecretStore</code>, the Kubernetes service account must be in the same namespace as the store.
+For a <code>ClusterSecretStore</code>, set <code>serviceAccountRef.namespace</code> explicitly.</p>
+<p>ESO exchanges tokens at <code>auth.yandex.cloud</code>. To use another token exchange service, set <code>workloadIdentity.tokenExchangeEndpoint</code>
+to its <code>host:port</code>. <code>caProvider</code> also applies to this connection. ESO sends the Kubernetes service account token to this
+endpoint, so limit which service accounts ESO can create tokens for, as described in step 5.</p>
+<h4 id="instance-service-account">Instance service account</h4>
+<p>With <code>auth: {}</code>, ESO uses the service account attached to the VM where the controller runs and gets IAM tokens
+from the instance metadata service.</p>
 <h3 id="creating-external-secret">Creating external secret</h3>
 <p>To make External Secrets Operator sync a k8s secret with a Certificate Manager certificate:</p>
 <ul>
