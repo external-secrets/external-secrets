@@ -93,8 +93,12 @@ that token to the real provider middleware with a `RequestContext` it made up,
 for example one that names another namespace. The SDK prevents that: when the
 audience names a namespaced runtime config (`runtimeconfig/<namespace>/<name>`),
 the call is accepted only if every namespace in its `RequestContext` is that
-namespace, the requesting object, the source store or generator and
-`credentialNamespace` alike. Anything else is `PermissionDenied`.
+namespace. The source store or generator and `credentialNamespace` are always
+compared: every call made with a namespaced runtime config has them, and a call
+without them is `InvalidContext`. The requesting object and `CallerNamespace`
+are compared when present; `Validate` and `Capabilities` have no caller, so
+they are absent there and skipped, as in [PROTOCOL.md](./PROTOCOL.md) "Request
+context". A mismatch is `PermissionDenied`.
 
 > **Warning:** only provider middlewares built on the SDK get this check for
 > free. A provider middleware that does not use the SDK must implement it
