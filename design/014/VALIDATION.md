@@ -75,8 +75,8 @@ validates the call: what it may send, and what it gets back.
    `provider.external-secrets.io/`.
 6. The call carries exactly the entries in [PROTOCOL.md](./PROTOCOL.md) "Call
    metadata" (P11: request id, deadline from the runtime config's
-   `spec.timeout`, and the bearer token only with the reserved
-   `serviceAccountToken` auth), and at most 16 MiB.
+   `spec.timeout`, and the bearer token only with `serviceAccountToken`
+   auth), and at most 16 MiB.
 
 **After a call:**
 
@@ -156,7 +156,7 @@ generators do not have today.
 **ESO's request, before anything else:**
 
 1. **Authentication.** The caller is the ESO core: the client certificate in the
-   handshake, the bearer token with `TokenReview` (reserved), or the container
+   handshake, the bearer token's issuer, subject, audience and expiry, or the container
    boundary over IPC (PROTOCOL.md "Authentication"). An unauthenticated call is
    refused with `Unauthenticated` before the configuration is even read.
 2. **Consistency.** The `RequestContext` matches the table in PROTOCOL.md
@@ -177,7 +177,7 @@ generators do not have today.
 | Object | Layer 1 (CRD and CEL) | Layer 2 (ESO core) | Layer 3 (provider middleware) |
 | --- | --- | --- | --- |
 | `SecretStore` / `ClusterSecretStore` with `spec.providerConfig` | "Stores" below | runtime config exists and is `Ready`; kind in `status.serves`; scope rules; `conditions`; flood gate; `Validate` into status; `Capabilities` into status; `Resolved` checks | its configuration, its credentials, the backend; authN and authZ of the request |
-| `RuntimeConfig` / `ClusterRuntimeConfig` | "Runtime configs" below | `Managed`: the address is a Service DNS name, in the same namespace for a `RuntimeConfig`; insecure compositions need `--experimental-allow-insecure-provider-transport`, else `InsecureTransportNotAllowed`; `protocol: http` and `auth.serviceAccountToken` give `ProtocolNotSupported` until implemented; TLS bundle loads; health check; version negotiation or pin into `status.protocolVersion`, else `IncompatibleProtocol`; `Describe` into `status.serves` and `status.maintenance` | answers `Describe` and the health check; authenticates the core |
+| `RuntimeConfig` / `ClusterRuntimeConfig` | "Runtime configs" below | `Managed`: the address is a Service DNS name, in the same namespace for a `RuntimeConfig`; insecure compositions need `--experimental-allow-insecure-provider-transport`, else `InsecureTransportNotAllowed`; issuers and `auth` mechanisms the controller flags do not allow give `AuthMethodNotAllowed`; `protocol: http` gives `ProtocolNotSupported` until implemented; TLS bundle loads; health check; version negotiation or pin into `status.protocolVersion`, else `IncompatibleProtocol`; `Describe` into `status.serves` and `status.maintenance` | answers `Describe` and the health check; authenticates the core |
 | generator kinds with `providerConfig` | "Generators" below | runtime config exists and is `Ready`; kind in `status.serves`; `Generate`/`Cleanup` advertised; `Validate` into `Ready` with the store reasons; flood gate | as for stores |
 | provider configuration (e.g. `SecretsManager`) | the provider middleware's schema and CEL, if any; none when the configuration lives outside Kubernetes | none: ESO never reads it | `Validate`; every call loads and checks the configuration again (cached per uid and generation) |
 | `ExternalSecret` | "ExternalSecret" below | store or generator readiness, capability gating, request building and response checks | not applicable |
@@ -203,7 +203,7 @@ checks each optional parent before its children (for example `spec` on a
 | Set | Rules | Lands | Why |
 | --- | --- | --- | --- |
 | Before v2 | E1–E11, S1, S2 | in the webhook-to-CEL cleanup, before v2 work starts | They copy the webhook's checks onto fields that exist today. v2 does not depend on them; removing the webhook does. |
-| With v2 | S3–S9, R1–R17, G1–G10 | in the v2 PRs that add the fields they check | They validate fields v2 adds: `providerConfig`, `runtimeRef`, the runtime configs, and out-of-process generators. S3 also replaces the schema's `required` on `spec.provider`. |
+| With v2 | S3–S9, R1–R19, G1–G10 | in the v2 PRs that add the fields they check | They validate fields v2 adds: `providerConfig`, `runtimeRef`, the runtime configs, and out-of-process generators. S3 also replaces the schema's `required` on `spec.provider`. |
 
 The two sets touch the same Go types but never the same fields, so they do
 not contradict each other; landing the first set early only avoids merge
@@ -262,7 +262,7 @@ evaluation from being short-circuited away. S1 needs `maxItems` and
 ### Runtime configs
 
 From [API.md](./API.md) "Transport compositions", plus the new fields. The
-first eight sit on the shared spec type, the rest on the root types.
+first eight, and R18, sit on the shared spec type, the rest on the root types.
 
 | # | Where | Rule | Message |
 | --- | --- | --- | --- |
@@ -283,6 +283,8 @@ first eight sit on the shared spec type, the rest on the root types.
 | R15 | `RuntimeConfig` root | `!has(self.spec.endpoint.socket)` | endpoint.socket is only allowed on ClusterRuntimeConfig |
 | R16 | `ClusterRuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| has(self.spec.auth.clientCertificate.secretRef.__namespace__)` | clientCertificate.secretRef.namespace is required on ClusterRuntimeConfig |
 | R17 | `ClusterRuntimeConfig` root | `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.__namespace__)` | caRef.namespace is required on ClusterRuntimeConfig |
+| R18 | `RuntimeConfigSpec` | `!has(self.auth) \|\| !has(self.auth.serviceAccountToken) \|\| !has(self.tls) \|\| !has(self.tls.insecureSkipVerify) \|\| !self.tls.insecureSkipVerify` | a ServiceAccount token is never sent to an unverified server |
+| R19 | `RuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience)` | serviceAccountToken.audience is only allowed on ClusterRuntimeConfig |
 
 ### Generators
 
@@ -359,7 +361,7 @@ them.
 | `ExternalSecret.status`, `PushSecret.status`, generated target `Secret`s and manifests | ESO core | provider middleware |
 | `GeneratorState` (including the provider middleware's opaque state) | ESO core | provider middleware |
 | provider configuration `.status` | the provider middleware's own controller, if it has one | ESO core |
-| Managed TLS Secrets (issuer, server, client) | ESO cert-controller | core controller, provider middleware |
+| `Managed` pod certificates and their keys, and the ESO signer's CA Secret and `ClusterTrustBundle` | the kubelet (certificates, from the ESO signer); the ESO signer (its CA and trust bundle) | core controller, provider middleware |
 | `External`-issuer TLS Secrets (`auth.clientCertificate.secretRef`, `tls.caRef`) | the user or cert-manager | ESO |
 | remote secrets in the backend | the provider middleware, when the core calls `PushSecret` or `DeleteSecret` | ESO core directly |
 
@@ -388,9 +390,10 @@ credentials resolve in each tenant namespace. Candidate groups:
 - workload identity: `get` on `serviceaccounts` and `create` on
   `serviceaccounts/token`;
 - its own CRD's `/status`: `update` and `patch`, if it runs a controller;
-- core authentication with ServiceAccount tokens (reserved): `create` on
-  `tokenreviews`. That resource is cluster-scoped, so this group is the one
-  `ClusterRole` the chart always needs when the flag is on.
+- token review (optional): `create` on `tokenreviews`, only for a provider
+  middleware that checks ServiceAccount tokens with `TokenReview` rather than
+  offline. That resource is cluster-scoped, so this group is the one
+  `ClusterRole` the chart needs when the flag is on.
 
 The groups are separate `Role`s rather than one `ClusterRole` assembled by
 aggregation. Aggregation (`aggregationRule`) exists only on `ClusterRole`s,
@@ -435,7 +438,7 @@ Forbidden, by not being granted:
   the credentials in its configuration. That is backend access, not ESO
   access: those credentials are separate from ESO's own and can be isolated
   from them;
-- the Managed TLS issuer and client Secrets, which live in the ESO namespace.
+- the ESO signer's CA Secret, which lives in the ESO namespace.
   This holds while the provider middleware does not serve that namespace with
   unrestricted credential groups and has no cross-namespace `ClusterRole`
   (the two risks above).
@@ -443,7 +446,8 @@ Forbidden, by not being granted:
 The core's RBAC changes the other way round. It gains `runtimeconfigs`,
 `clusterruntimeconfigs` and their `/status`, and `update` on the `/status` of
 the generator kinds in `generators.external-secrets.io`, which it already
-reads. It gains nothing for provider CRDs. The PoC's grant of
+reads, and `create` on `serviceaccounts/token` for its own ServiceAccount
+only, for `serviceAccountToken` auth. It gains nothing for provider CRDs. The PoC's grant of
 `get/list/watch` on `provider.external-secrets.io/fakes` to the core is
 removed.
 

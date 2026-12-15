@@ -34,7 +34,8 @@ reasons) are unchanged.
 - [API.md](./API.md) - API Design for Out-of-Process Providers
 - [PROTOCOL.md](./PROTOCOL.md) - The transport-neutral ESO ⇄ provider contract (issue #7215), with its bindings [PROTOCOL_GRPC.md](./PROTOCOL_GRPC.md) (gRPC) and [PROTOCOL_HTTP.md](./PROTOCOL_HTTP.md) (JSON over HTTP, Connect-compatible), and the rules for extending it (authentication, bindings, operations, new services)
 - [VALIDATION.md](./VALIDATION.md) - Who validates what (CEL, the ESO core, the provider middleware), every CEL rule ESO adds, the ESO webhook, and who writes which object (issue #7214)
-- [mTLS.md](./mTLS.md) - mTLS & Service Discovery for Out-of-Process Providers
+- [AUTHENTICATION.md](./AUTHENTICATION.md) - How the ESO core and a provider middleware prove who they are: mutual TLS with pod certificates from the ESO signer, ServiceAccount tokens, and how to plug in other tools
+- [AUTHORIZATION.md](./AUTHORIZATION.md) - What an authenticated caller may do: the runtime config by token audience or certificate identity, and each request on its `RequestContext`
 - [ADAPTER.md](./ADAPTER.md) - Out-of-Process Provider Adapter Pattern
 - [PROVIDER_AUTOGEN.md](./PROVIDER_AUTOGEN.md) - Provider Code Generation
 - [TESTING.md](./TESTING.md) - V2 Provider Testing Strategy
@@ -107,7 +108,7 @@ the ESO core and the provider middleware rather than one.
 
 #### No new cluster-level install dependency by default
 
-The default install path must not require cert-manager or any other operator. Certificates are issued by the existing cert-controller deployment; cert-manager remains an option.
+The default install path must not require cert-manager or any other operator. Certificates are pod certificates signed by the ESO signer, a new subcommand of the ESO binary, and mounted and rotated by the kubelet; cert-manager remains an option.
 
 ## Prior work and how the branches relate
 
@@ -253,23 +254,24 @@ What must change before any of it merges:
 - **D8. Transport is composable per `RuntimeConfig`.** A runtime config composes an
   `endpoint` (TCP `address` or Unix `socket` for IPC), a `protocol` (`grpc`;
   `http` reserved), `tls` (on or off; the server certificate from the `Managed`
-  cert-controller issuer or an `External` one verified through
+  issuer, the ESO signer, or an `External` one verified through
   `caBundle`/`caRef`) and `auth`, how the core proves itself (`clientCertificate`,
   which is what makes the TLS mutual, issued by the same `Managed` issuer or
-  referenced through `secretRef`; `serviceAccountToken` reserved). The default
+  referenced through `secretRef`; `serviceAccountToken`, a token whose audience
+  names the runtime config). The default
   for an address is managed mutual TLS; the default for a socket is no TLS and
   no auth. Network compositions without an `auth` mechanism, without TLS or
   without server verification are development-only, require
   `--experimental-allow-insecure-provider-transport` and are reported with an
-  `Insecure` condition. With the `Managed` issuer the client credential lives
-  only in the ESO namespace and the provider middleware namespace receives the CA and the
-  server leaf only; leaf validity 90 days, CA 1 year, rotation with a 35-day
-  lookahead, hot reload required in the SDK. Rationale: many clusters cannot
+  `Insecure` condition. With the `Managed` issuer, keys never leave the node:
+  the kubelet requests pod certificates from the ESO signer, mounts them and
+  rotates them (24 hours by default); hot reload is required in the SDK. Rationale: many clusters cannot
   run an in-cluster PKI, and some bootstrap theirs with secrets ESO delivers.
-  Details in [API.md](./API.md) "Transport compositions" and
-  [mTLS.md](./mTLS.md).
-- **D9. No new install dependency by default.** `Managed` mode reuses the
-  existing cert-controller deployment, so the default path adds one
+  Details in [API.md](./API.md) "Transport compositions",
+  [AUTHENTICATION.md](./AUTHENTICATION.md) and
+  [AUTHORIZATION.md](./AUTHORIZATION.md).
+- **D9. No new install dependency by default.** `Managed` mode uses the
+  ESO signer, shipped in the ESO binary (Kubernetes 1.37 or later), so the default path adds one
   Deployment, one Service, one ServiceAccount and one Role per provider, plus
   the provider middleware's CRDs and a `RuntimeConfig`, all shipped by the provider middleware's
   chart. cert-manager is supported through the `External` issuer, not
@@ -304,7 +306,7 @@ What must change before any of it merges:
   every one leaving `main` releasable, per [ROADMAP.md](./ROADMAP.md) ([STALE]: to be updated on follow up PRs).
   Existing branches are mined, not rebased.
 - **D15. Authentication is the transport's, authorization is the provider middleware's.**
-  mTLS, a ServiceAccount token (reserved) or the container boundary for IPC
+  mTLS, a ServiceAccount token or the container boundary for IPC
   tells a provider middleware the call comes from the core. Whether a given request may
   touch a given secret is decided by the provider middleware on the `RequestContext` it
   receives, with rules it keeps wherever it likes (its own CRDs, a config file,
@@ -315,12 +317,11 @@ What must change before any of it merges:
 
 ### Provider middleware (the out-of-process program and its chart)
 
-- **Authentication.** Serve TLS with the certificate of its runtime config: the server
-  Secret that cert-controller fills (`Managed`) or one the operator issues
-  (`External`), hot-reloaded. Verify the core's client certificate against the
-  runtime config CA when `auth.clientCertificate` is in use; validate the projected
-  ServiceAccount token with `TokenReview` when `auth.serviceAccountToken` is in
-  use (reserved). Over IPC, accept the container boundary as the identity.
+- **Authentication.** Serve TLS with its pod certificate from the ESO signer
+  (`Managed`) or one the operator issues (`External`), hot-reloaded. Verify the
+  core's client certificate when `auth.clientCertificate` is in use; verify the
+  ServiceAccount token's issuer, subject, audience and expiry when
+  `auth.serviceAccountToken` is in use. Over IPC, accept the container boundary as the identity.
   Never offer a plaintext network endpoint unless the runtime config says so.
 - **Authorization.** Decide whether a given request may read or write a given
   secret, on the `RequestContext` it receives (requesting object, source store,
@@ -334,11 +335,10 @@ What must change before any of it merges:
   as one `Role` per permission group behind a chart flag, with the
   cross-namespace `ClusterRole` as an explicit opt-in for referent
   `ClusterSecretStore`s ([VALIDATION.md](./VALIDATION.md) "Provider access to
-  the Kubernetes API"); the empty server-certificate Secret plus the `Role`
-  that lets cert-controller fill it (`Managed`); the `(Cluster)RuntimeConfig`;
+  the Kubernetes API"); the pod-certificate volume (`Managed`); the `(Cluster)RuntimeConfig`;
   optionally a `NetworkPolicy`. Never a rule on `external-secrets.io` or
   `generators.external-secrets.io`, never `list`/`watch` on Secrets
-  cluster-wide, never access to the issuer or client Secrets.
+  cluster-wide, never access to the ESO signer's CA Secret.
 - **Contract.** Load the configuration CR by the coordinates it receives;
   resolve credential references in `credential_namespace`, honour an explicit
   namespace only when `allow_explicit_credential_namespace` is true or when it
@@ -350,17 +350,16 @@ What must change before any of it merges:
   write status only on its own objects; ship its CRDs, its chart and its runtime config.
   [PROTOCOL.md](./PROTOCOL.md) ([STALE]: to be updated on follow up PRs).
 
-### Core (controller, cert-controller, chart)
+### Core (controller, signer, chart)
 
-- **Authentication.** Dial each runtime config with that runtime config's own client identity:
-  the client certificate cert-controller issued (`Managed`) or the referenced
-  one (`External`), or a projected ServiceAccount token (reserved); verify the
-  server against the runtime config CA; refuse unauthenticated, unencrypted or
+- **Authentication.** Dial each runtime config with the core pod's certificate
+  from the ESO signer (`Managed`) or the referenced one (`External`), and a
+  ServiceAccount token whose audience names that runtime config; verify the
+  server against the signer's trust bundle or the runtime config's CA; refuse unauthenticated, unencrypted or
   unverified network compositions unless
   `--experimental-allow-insecure-provider-transport` is set, and report them
-  with `Insecure=True`. cert-controller issues and rotates one CA, one server
-  leaf and one client leaf per `Managed` runtime config; the CA key and the client leaf
-  never leave the ESO namespace.
+  with `Insecure=True`. The ESO signer signs pod certificates and its CA key
+  never leaves the ESO namespace.
 - **Authorization.** Namespace boundaries only, as today:
   `ClusterSecretStore.conditions`; the scope rules of `runtimeRef` and
   `providerConfig` (a `SecretStore` reaches a runtime config and a CR in its own namespace
@@ -383,8 +382,8 @@ What must change before any of it merges:
   `Runtime.Describe` into `status.serves`, `status.maintenance` and
   `status.protocolVersion`, v1's unmaintained and deprecated Warning events on
   the stores and generators that use the provider middleware, the `Ready` and `Insecure` conditions,
-  `ContractViolation`; keep one connection per runtime config generation; issue
-  certificates for `Managed` runtime configs; gate everything behind
+  `ContractViolation`; keep one connection per runtime config generation; keep one
+  token per runtime config fresh; gate everything behind
   `--experimental-enable-provider-runtime`. The core does not install, upgrade
   or scale provider workloads; their charts do.
 - **SecretStore features.** Readiness from the `Validate` RPC into
@@ -447,9 +446,10 @@ What must change before any of it merges:
 - **Q3.** Where the SDK and proto eventually live. In-tree modules first (same
   review gates, same release), a separate `external-secrets/provider-sdk`
   repository once the contract reaches `v1`.
-- **Q4.** Whether cert-controller should be the issuer at all, or whether
-  `Managed` mode should delegate to cert-manager when it is detected. Proposed:
-  cert-controller first (no new dependency), detection later.
+- **Q4.** Whether cert-controller should be the issuer at all. Answered: no.
+  `Managed` uses pod certificates signed by the ESO signer, a stopgap until
+  Kubernetes ships built-in signers; cert-manager stays the `External` path
+  ([AUTHENTICATION.md](./AUTHENTICATION.md)).
 
 ## Relationship to other proposals
 

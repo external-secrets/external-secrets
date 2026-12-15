@@ -240,10 +240,11 @@ capability strings it does not know, so new ones can be added later.
 
 Before a provider middleware runs any operation, both sides know who they are talking to.
 This happens the same way whichever binding carries the call: a binding only
-decides how the bytes, and the reserved bearer token, travel. What is used
+decides how the bytes, and the bearer token, travel. What is used
 comes from the runtime config's composition (`endpoint`, `tls`, `auth`,
 [API.md](./API.md) "Transport compositions"). How certificates are issued and
-rotated is to be detailed on further documents.
+rotated, and how the token is checked, is in [AUTHENTICATION.md](./AUTHENTICATION.md);
+what an authenticated caller may do is in [AUTHORIZATION.md](./AUTHORIZATION.md).
 
 Authentication answers two questions, in this order.
 
@@ -251,7 +252,7 @@ Authentication answers two questions, in this order.
 server.
 
 - With `tls.enabled`, the server certificate must chain to the CA the runtime
-  config names: the runtime config's own managed CA with `issuer: Managed`, or
+  config names: the ESO signer's trust bundle with `issuer: Managed`, or
   `caBundle` / `caRef` with `issuer: External`. It must also match
   `tls.serverName`, which defaults to the host part of `endpoint.address`.
 - Over a socket there is no TLS. The core trusts whatever listens on
@@ -264,8 +265,8 @@ runtime config's `auth` says:
 
 | `auth` | Checked | What the provider middleware verifies |
 | --- | --- | --- |
-| `clientCertificate` | once per connection, in the TLS handshake | the client certificate chains to the client CA it was given for this runtime config: the runtime config's managed CA, or the operator's |
-| `serviceAccountToken` *(reserved)* | on every call, before the operation runs | the bearer token in the call metadata, with a `TokenReview`: authenticated, issued for the runtime config's audience (default: its name), and belonging to the ESO controller's ServiceAccount |
+| `clientCertificate` | once per connection, in the TLS handshake | the client certificate chains to the client CA it trusts (the ESO signer's trust bundle, or the operator's CA) and names the ESO core |
+| `serviceAccountToken` | on every call, before the operation runs | the bearer token in the call metadata: signed by a trusted issuer (checked offline, or with a `TokenReview`), issued for this runtime config's audience, belonging to the ESO controller's ServiceAccount, and not expired |
 | none, over a socket (IPC) | – | nothing: the container boundary is the identity |
 | none, over an address (`HTTP(dev)`, `HTTPS(dev)`) | – | nothing. Only accepted with `--experimental-allow-insecure-provider-transport`, and the runtime config reports `Insecure=True` |
 
@@ -280,19 +281,22 @@ sequenceDiagram
     alt address with TLS
         C->>P: TLS handshake
         P-->>C: server certificate
-        C->>C: chains to the runtime config's CA? matches serverName?
+        C->>C: chains to the trusted CA? matches serverName?
         opt auth.clientCertificate
             C->>P: client certificate
-            P->>P: chains to the client CA for this runtime config?
+            P->>P: chains to the trusted client CA? names the ESO core?
         end
     else socket (IPC)
         C->>P: connect to endpoint.socket (no TLS, no client identity)
     end
     Note over C,P: the connection is reused for every call to this runtime config
     C->>P: operation (+ bearer token if auth.serviceAccountToken)
-    opt auth.serviceAccountToken (reserved)
-        P->>K: TokenReview(token, audience)
-        K-->>P: ESO controller ServiceAccount
+    opt auth.serviceAccountToken
+        P->>P: issuer trusted? audience is this runtime config? subject is the ESO core? not expired?
+        opt TokenReview instead of the offline check
+            P->>K: TokenReview(token, audience)
+            K-->>P: ESO controller ServiceAccount
+        end
     end
     alt caller authenticated
         P->>P: authorize on RequestContext (P8), then run the operation
@@ -345,20 +349,19 @@ sequenceDiagram
     autonumber
     actor Admin as Cluster admin
     participant K as Kubernetes API
-    participant CertC as ESO cert-controller
+    participant S as ESO signer
     participant RCC as ESO runtime config controller
     participant P as Provider middleware (aws)
 
     Admin->>K: helm install provider-aws<br/>(Deployment, Service, CRDs, ClusterRuntimeConfig "aws")
-    K-->>CertC: ClusterRuntimeConfig created (tls.issuer: Managed)
-    CertC->>K: write server certificate into the provider middleware's Secret
+    S->>K: sign the provider middleware pod's certificate (tls.issuer: Managed);<br/>the kubelet mounts it, no Secret is written
     K-->>RCC: ClusterRuntimeConfig created
     RCC->>RCC: build a client from endpoint, protocol, tls, auth
     RCC->>P: TLS handshake (see Authentication)
     P-->>RCC: server certificate
-    RCC->>RCC: chains to the runtime config's CA? matches serverName?
+    RCC->>RCC: chains to the trusted CA? matches serverName?
     RCC->>P: client certificate
-    P->>P: chains to the client CA for this runtime config?
+    P->>P: chains to the trusted client CA? names the ESO core?
     RCC->>P: Health.Check
     P-->>RCC: SERVING
     RCC->>P: Runtime.Describe (spec.protocolVersion if pinned,<br/>else the newest version the core supports)
@@ -990,7 +993,7 @@ anything else.
 | --- | --- | --- |
 | request id | always | Unique per call. The core logs it together with `credentialNamespace`. Providers should log it on every line about the call. |
 | deadline | always | From the runtime config's `spec.timeout` (default 30s). A provider middleware should stop working once it passes, because the core has already given up. |
-| bearer token | only with `auth.serviceAccountToken` *(reserved)* | A projected ServiceAccount token of the ESO controller. The provider middleware validates it with `TokenReview`. It is never logged. |
+| bearer token | only with `auth.serviceAccountToken` | A short-lived ServiceAccount token of the ESO controller. The provider middleware verifies it offline or with `TokenReview` ([AUTHENTICATION.md](./AUTHENTICATION.md)), and authorizes on its audience, which names the runtime config ([AUTHORIZATION.md](./AUTHORIZATION.md)). It is never logged. |
 
 Credentials never travel inside a request or response message.
 
@@ -1093,7 +1096,7 @@ expect on the wire and what to look up:
 | Who is asking | `RequestContext`: the requesting object, the store or generator it came through, the caller namespace, the credential namespace and whether an explicit one is allowed | nothing: the provider middleware never reads `external-secrets.io` objects |
 | Backend credentials | nothing | whatever the configuration points at: a `Secret`, a ServiceAccount token, a workload identity, a database entry |
 | Operation input | the remote reference; for `PushSecret`, the rendered source `Secret` (a subset: name, namespace, labels, annotations, type, data) and the push metadata | nothing: the provider middleware never reads or writes the target or source Kubernetes `Secret` of a sync |
-| Per-call metadata | request id, deadline and, when reserved auth is used, a bearer token (P11); labels and the `provider.external-secrets.io/`-prefixed annotations of the requesting object and of the store or generator it came through (P8) | nothing |
+| Per-call metadata | request id, deadline and, with `serviceAccountToken` auth, a bearer token (P11); labels and the `provider.external-secrets.io/`-prefixed annotations of the requesting object and of the store or generator it came through (P8) | nothing |
 
 Two consequences, both deliberate:
 
@@ -1166,7 +1169,7 @@ contract version (P5).
    bounded lifetime (a lease TTL, an expiring token) so that an orphan expires,
    and say so in your documentation.
 8. Authenticate the core as the runtime config's `auth` says: verify the client
-   certificate, validate the bearer token (reserved), or rely on the container
+   certificate, verify the bearer token, or rely on the container
    boundary over IPC. Hot-reload server certificates.
 9. Authorize if you want to, on `RequestContext` (P8). If you do not, allow
    everything the authenticated core sends. Keep any rules in your own objects
@@ -1289,7 +1292,7 @@ what happens when one side is older.
 
 ### Authentication is extended
 
-Examples: implementing the reserved `auth.serviceAccountToken`; a cloud
+Examples: a SPIFFE JWT-SVID or a token file instead of a ServiceAccount token ([AUTHENTICATION.md](./AUTHENTICATION.md) "Extending"); a cloud
 workload identity token; replacing mutual TLS with SPIFFE through a SPIFFE
 broker (worked example below).
 
@@ -1304,8 +1307,8 @@ broker (worked example below).
   `Describe`, so `Describe` cannot negotiate it. The operator sets the
   mechanism on the runtime config and on the provider middleware's chart.
 - **Rollout.** The field is reserved first: the core accepts it and reports
-  `Ready=False / ProtocolNotSupported` until it implements it, as
-  `serviceAccountToken` does today. A provider middleware that does not support the
+  `Ready=False / ProtocolNotSupported` until it implements it, and the
+  administrator allows it in the controller flags ([AUTHENTICATION.md](./AUTHENTICATION.md)). A provider middleware that does not support the
   mechanism rejects the call with `Unauthenticated`, and the runtime config
   reports `AuthenticationFailed`.
 
@@ -1626,7 +1629,7 @@ transit does not mint a second set of credentials that nobody cleans up.
 ### P8. Authentication is the transport's, authorization is the provider middleware's
 
 The transport composition tells a provider middleware that a call comes from the ESO core:
-mutual TLS, a ServiceAccount token (reserved), or the container boundary for
+mutual TLS, a ServiceAccount token, or the container boundary for
 IPC. Whether *this* request may read or write *this* secret is a separate
 question, and it is the provider middleware's to answer.
 

@@ -56,7 +56,7 @@ construction (P10).
 | error detail | `details[]` entry of type `externalsecrets.provider.v1alpha1.ProviderError` |
 | request id | header `X-Eso-Request-Id` |
 | deadline | header `Connect-Timeout-Ms` |
-| bearer token *(reserved)* | header `Authorization: Bearer <token>` |
+| bearer token | header `Authorization: Bearer <token>` |
 | protocol marker | header `Connect-Protocol-Version: 1` (sent always; providers may ignore it) |
 | message size limit (16 MiB) | request and response bodies; a larger request may be rejected with `413` (maps to `Unknown`) |
 | HTTP version | HTTP/1.1 or HTTP/2, over TLS (ALPN `h2` or `http/1.1`), cleartext in `HTTP(dev)`, or a Unix socket |
@@ -168,9 +168,9 @@ certificate, which the core classifies as `Unauthenticated`
 - `Connect-Timeout-Ms`: always set, from `RuntimeConfig.spec.timeout` (`30000` by
   default). A provider middleware should stop work after it. The core also enforces it on
   its side.
-- `Authorization: Bearer <projected token>`: only with
-  `auth.serviceAccountToken` *(reserved)*. Never sent without TLS (CEL already
-  forbids `auth` without TLS).
+- `Authorization: Bearer <token>`: only with
+  `auth.serviceAccountToken`. Never sent without TLS or to an unverified
+  server (CEL forbids both).
 - `Content-Encoding`: the core does not compress requests. A provider middleware may gzip a
   response when the request's `Accept-Encoding` allows it.
 - No other header is part of the contract (P11). Providers must not depend on
