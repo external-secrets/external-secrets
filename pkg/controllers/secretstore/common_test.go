@@ -18,6 +18,7 @@ package secretstore
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -179,6 +180,10 @@ var _ = Describe("SecretStore Controller", func() {
 					}
 
 					if ss.GetStatus().Capabilities != esapi.SecretStoreReadWrite {
+						return false
+					}
+
+					if !slices.Contains(ss.GetStatus().FineCapabilities, esapi.CapabilityPushSecret) {
 						return false
 					}
 
