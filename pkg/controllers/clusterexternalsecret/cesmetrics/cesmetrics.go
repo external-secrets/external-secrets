@@ -67,36 +67,39 @@ func GetGaugeVec(key string) *prometheus.GaugeVec {
 }
 
 // UpdateClusterExternalSecretCondition updates the metrics for a ClusterExternalSecret based on its condition.
+// The gauge is set to 1 for the condition's current status and to 0 for the opposite status,
+// so that a condition reporting False (or Unknown) is exported just like a True one.
 func UpdateClusterExternalSecretCondition(ces *esv1.ClusterExternalSecret, condition *esv1.ClusterExternalSecretStatusCondition) {
-	if condition.Status != v1.ConditionTrue {
-		// This should not happen
-		return
-	}
-
 	cesInfo := make(map[string]string)
 	cesInfo["name"] = ces.Name
 	maps.Copy(cesInfo, ces.Labels)
 	conditionLabels := ctrlmetrics.RefineConditionMetricLabels(cesInfo)
 	clusterExternalSecretCondition := GetGaugeVec(ClusterExternalSecretStatusConditionKey)
 
-	// This handles cases where labels may have changed
-	baseLabels := prometheus.Labels{
+	// This handles cases where labels may have changed: drop every series of this
+	// condition that was exported for a different status before setting the new values.
+	clusterExternalSecretCondition.DeletePartialMatch(prometheus.Labels{
 		"name":      ces.Name,
 		"condition": string(condition.Type),
-		"status":    string(v1.ConditionFalse),
-	}
-	clusterExternalSecretCondition.DeletePartialMatch(baseLabels)
+	})
 
+	// The status reported by the condition is the active one; the other statuses are
+	// exported as 0 so that alert rules can rely on a single series being 1.
 	clusterExternalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
 		})).Set(1)
-	clusterExternalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
-		map[string]string{
-			"condition": string(condition.Type),
-			"status":    string(v1.ConditionFalse),
-		})).Set(0)
+	for _, status := range []v1.ConditionStatus{v1.ConditionTrue, v1.ConditionFalse} {
+		if status == condition.Status {
+			continue
+		}
+		clusterExternalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			map[string]string{
+				"condition": string(condition.Type),
+				"status":    string(status),
+			})).Set(0)
+	}
 }
 
 // RemoveMetrics deletes all metrics published by the resource.
