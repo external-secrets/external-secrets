@@ -53,9 +53,17 @@ var useMu = sync.Mutex{}
 // It can be overridden in tests to inject a fake client.
 var metadataClientFactory = newMetadataClient
 
-// Capabilities returns the provider's capabilities to read/write secrets.
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityClose,
+	}
 }
 
 // NewClient constructs a GCP Provider.

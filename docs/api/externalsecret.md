@@ -42,7 +42,8 @@ and `refreshTime`), not on whether the target Secret already exists.
     `creationPolicy` does not guard against this: `Owner`, `Orphan`, `Merge` and
     `CreateOrMerge` all rewrite the managed keys on that sync. The only field that prevents an existing
     target Secret's data from being overwritten is `spec.target.immutable: true`,
-    which skips the data update whenever the Secret already exists. Combine
+    which skips the whole template, metadata included, whenever the Secret
+    already exists. Combine
     `refreshPolicy: CreatedOnce` with `spec.target.immutable: true` for credentials
     that must be generated once and never change.
 
@@ -65,7 +66,9 @@ into the application database at bootstrap): regenerating the value later would
 leave the target Secret out of sync with the live credential. `creationPolicy:
 Orphan` keeps the target Secret in place if the `ExternalSecret` is deleted, and
 `immutable: true` stops any later reconcile (including one triggered by recreating
-the `ExternalSecret`) from rewriting the existing data.
+the `ExternalSecret`) from rewriting the existing data. It also stops ESO from
+updating the Secret's labels, annotations and finalizers, see
+[Immutable target](../guides/ownership-deletion-policy.md#immutable-target).
 
 ```yaml
 apiVersion: generators.external-secrets.io/v1alpha1
@@ -88,7 +91,7 @@ spec:
     name: keycloak-admin
     # keep the Secret if this ExternalSecret is ever deleted
     creationPolicy: Orphan
-    # never rewrite the Secret data once it exists, even on recreation
+    # never rewrite the Secret data or metadata once it exists, even on recreation
     immutable: true
   dataFrom:
     - sourceRef:
