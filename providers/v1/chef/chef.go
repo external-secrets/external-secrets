@@ -353,9 +353,13 @@ func (providerchef *Providerchef) SecretExists(_ context.Context, _ esv1.PushSec
 	return false, errors.New(errNotImplemented)
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (providerchef *Providerchef) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (providerchef *Providerchef) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewProvider creates a new Provider instance.

@@ -85,8 +85,9 @@ var _ = Describe("Provider", func() {
 
 	Describe("Capabilities", func() {
 		It("should return write-only capability", func() {
-			caps := provider.Capabilities()
-			Expect(caps).To(Equal(esv1.SecretStoreWriteOnly))
+			caps := provider.Capabilities(nil)
+			Expect(caps).To(ContainElement(esv1.CapabilityPushSecret))
+			Expect(caps).NotTo(ContainElement(esv1.CapabilityGetSecret))
 		})
 	})
 

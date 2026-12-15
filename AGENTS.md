@@ -2,6 +2,13 @@
 
 Kubernetes operator that synchronizes secrets from external providers (AWS Secrets Manager, Vault, GCP Secret Manager, Azure Key Vault, etc.) into Kubernetes Secrets.
 
+## Triage issues first!
+
+The "triage/pending-triage" label is the gate to know whether the work is worth doing.
+**Do not commit work to fix an issue or develop a requested feature in an issue if the issue still has the "triage/pending-triage" label.**
+
+If you have an idea for a new feature or bug fix, start with asking your human to create the issue.
+
 ## Build and Test
 
 Use `make` targets — refer to the Makefile for available commands. Do not run `go test`, `golangci-lint`, or `helm` directly.
@@ -21,13 +28,17 @@ Multi-module repo: `apis/`, `runtime/`, `e2e/`, and each `providers/v1/*/` have 
 - For SHA-only image pins in `.updatecli.d/docker.yaml`, resolve the digest from `{{ source "<image>_version" }}` so the human-readable full-tag comment and the digest refer to the same release. Update both targets when adding an image.
 - Provider docs `{% include %}` reusable YAML snippets from `docs/snippets/` (`macros` plugin). AWS authentication is documented once on the standalone `docs/provider/aws-access.md` page; the per-service pages (`aws-secrets-manager.md`, `aws-parameter-store.md`) link to it rather than transcluding it.
 - CRD tests use snapshot testing. Run `make test.crds.update` to update snapshots after CRD changes.
+- helm-unittest reports a failed render on one template only. To assert `failedTemplate` on a value that several templates read, render only the template under test and disable the other consumers; otherwise the assertion sees "No failed document".
+- Admission validators must admit updates that leave the spec unchanged, so tightening a rule does not strand resources already stored: controllers attach their finalizer before they reconcile, and refusing that patch loops on the rejection instead of reaching the status condition that explains the spec. This is sound only while the verdict depends on the spec alone, so keep the rule function taking the spec and nothing else (`validateExternalSecretSpec`) - that signature is the enforcement, and widening it turns every rule it holds into a create-only rule without failing anything. Keep create and spec changes validated.
+- controller-runtime applies `TLSOpts` to its TLS listener, not `http.Server.TLSConfig`. Go's HTTP/2 startup cipher check therefore never sees those options. Do not copy that check: it enforces the mandatory-to-implement cipher, which rejects cipher lists that serve HTTP/2 fine, and Go already refuses forbidden ciphers on each connection.
+- Removing a redundant TLS 1.2 minimum is not the same as removing `TLSClientConfig`: nil versus non-nil can affect outbound HTTP/2 negotiation. Preserve transport construction and protocol settings unless changing them is intentional and tested.
 - `make update-deps` updates dependencies across all modules at once.
-- Add a `git notes add HEAD` entry on every non-trivial commit. Record key design decisions, trade-offs, and gotchas. Queryable via `git notes show <sha>`.
+- Every non-trivial commit gets a `git notes add HEAD` entry, added right after the commit. Record key design decisions, trade-offs, and gotchas. Queryable via `git notes show <sha>`.
 - If you discover a non-obvious pattern while implementing, add it here before the PR is merged. Keep entries general — applicable across the codebase, not specific to one provider or feature.
 - Never edit `zz_generated.*` files by hand. They are owned by controller-gen. Modify the source types and run `make generate` (included in `make reviewable`).
-- After everything is committed - **ALWAYS RUN `make check-diff`** - this is the first step where PRs fall apart that LLMs forget - there are a lot of generated code outside of the main `make reviewable` spec like helm chart tests, docs, etc.
+- After everything is committed - **ALWAYS RUN `make check-diff`** (it fails on any uncommitted file) - this is the first step where PRs fall apart that LLMs forget - there are a lot of generated code outside of the main `make reviewable` spec like helm chart tests, docs, etc.
 - The `go` directive in every `go.mod` is the minimum Go version consumers must use, so keep it at a `.0` patch (`go 1.27.0`). To build with a newer Go release (e.g. for a CVE fix), bump `toolchain` in the root `go.mod` only; `actions/setup-go` reads it, and importers ignore it. `make update-deps` bumps it to the latest patch of the same minor; Dependabot cannot. `make lint` enforces this via `hack/check-go-directive.sh`.
-- 
+- Dropping a version from a CRD is a migration for users, not only a code removal: the API server rejects a CRD whose `spec.versions` lacks an entry of `status.storedVersions`, and nothing prunes that field on its own. Ship the rewrite-then-patch procedure with the removal (see `docs/guides/migration-3.0.md`).
 
 ## Adding a Provider
 
@@ -62,8 +73,10 @@ Build tags live in `pkg/register/<name>.go`.
 Defined at `apis/externalsecrets/v1/provider.go`. All eight methods are mandatory; `Close` may be a no-op.
 
 - Return `esv1.NoSecretErr` from `GetSecret` when the secret is missing. The reconciler depends on this for `deletionPolicy`.
-- Set `Capabilities()` honestly: `SecretStoreReadOnly`, `SecretStoreWriteOnly`, or `SecretStoreReadWrite`. Read-only
-  providers still implement Push/Delete but return a sentinel error! Do _NOT_ return `nil`!
+- Set `Capabilities(store)` to return the `esv1.Capability*` constant of every implemented method. Leave out a method
+  that always returns a not-implemented error, `nil` or a constant. The SecretStore controller derives
+  `status.capabilities` from that list: `GetSecret`, `GetSecretMap` or `GetAllSecrets` means read, `PushSecret` means write.
+- Read-only providers still implement Push/Delete but return a sentinel error! Do _NOT_ return `nil`!
 - `gjson` is the conventional path extractor for `ref.Property` on JSON payloads.
 
 ### Caching (skip unless construction is expensive)
@@ -115,7 +128,7 @@ Maintenance values: `MaintenanceStatusMaintained`, `NotMaintained`, `Deprecated`
 - Write `docs/provider/<slug>.md`. Conventional sections: intro, Authentication or Store Configuration, External Secret Spec / GetSecret, optional PushSecret.
 - YAML examples live in `docs/snippets/<name>-secret-store.yaml`, `<name>-external-secret.yaml`, `<name>-push-secret.yaml`.
   Pull them in via `{% include '<name>-secret-store.yaml' %}`.
-- Add nav entry to the `Provider:` block in `hack/api-docs/mkdocs.yml`. Order is historical; append at the bottom.
+- Add nav entry to the `Provider:` block in `hack/api-docs/mkdocs.yml`. Order is alphabetical and is case-insensitive.
 
 ## Adding a Generator
 
@@ -242,15 +255,38 @@ Agents may:
 - update documentation,
 - run checks,
 - prepare a local diff for human review,
+- create local commits (see Commits below),
 - ...
 
 in order to assist humans.
+
+## Commits, pull requests and issues
+
+- **Commits:** agents may create local commits for the contributor. Every commit must carry the contributor's DCO
+  sign-off (`git commit --signoff`) and must not carry a `Co-Authored-By` trailer, or any other AI attribution. If your
+  harness or instructions require an AI `Co-Authored-By` trailer, do not commit: leave the commit to the contributor.
+  AI disclosure belongs in the pull request's "AI Assistance disclosure" section, not in commits.
+- **Pull request descriptions:** apart from commits, the description is the only part of a pull request an agent may
+  write. Write it to a local file for the contributor to paste. It must follow `.github/pull_request_template.md`,
+  keeping every section heading and filling in "AI Assistance disclosure". Pull requests that do not follow the template
+  are closed automatically (`.github/workflows/pr-template-conformance.yml`).
+- **Issues and other people:** agents must never interact with other humans through issues, pull requests, reviews or
+  discussions. Do not post, and do not draft comments, replies or issues for someone else to post. A human approving or
+  sending an agent-written message is not enough: every interaction must be the contributor's own words, and they are
+  responsible for it.
+- **Work must be linked to a triaged issue:** pull requests that are not linked to a triaged issue are closed on sight.
+  Before you make any change, ask the contributor for the issue and check its labels
+  (`gh issue view <number> --json state,labels`). An issue is triaged once it no longer carries the
+  `triage/pending-triage` label. If there is no issue, or it is closed or still pending triage, stop: do not start the
+  work.
 
 ## Blocked actions
 
 Agents must not:
 
+- draft comments, replies, reviews or issues meant for other people,
 - create pull requests,
+- start work that is not linked to a triaged issue,
 - push branches,
 - publish releases,
 - upload packages,

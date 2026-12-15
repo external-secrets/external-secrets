@@ -499,7 +499,7 @@ Backup secrets from AWS to GCP while maintaining structure.
 
 **Step 1: Pull from AWS using ExternalSecret:**
 ```yaml
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: pull-from-aws
