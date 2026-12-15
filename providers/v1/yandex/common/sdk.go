@@ -25,7 +25,6 @@ import (
 
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/endpoint"
 	ycsdk "github.com/yandex-cloud/go-sdk"
-	"github.com/yandex-cloud/go-sdk/iamkey"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
@@ -36,7 +35,7 @@ func NewGrpcConnection(
 	ctx context.Context,
 	apiEndpoint string,
 	apiEndpointID string, // an ID from https://api.cloud.yandex.net/endpoints
-	authorizedKey *iamkey.Key,
+	iamToken string,
 	caCertificate []byte,
 ) (*grpc.ClientConn, error) {
 	tlsConf, err := tlsConfig(caCertificate)
@@ -44,7 +43,11 @@ func NewGrpcConnection(
 		return nil, err
 	}
 
-	sdk, err := buildSDK(ctx, apiEndpoint, authorizedKey, tlsConf)
+	sdk, err := ycsdk.Build(ctx, ycsdk.Config{
+		Credentials: ycsdk.NewIAMTokenCredentials(iamToken),
+		Endpoint:    apiEndpoint,
+		TLSConfig:   tlsConf,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -79,29 +82,6 @@ func NewGrpcConnection(
 	)
 }
 
-// NewIamToken exchanges the given authorized key to an IAM token.
-func NewIamToken(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, caCertificate []byte) (*IamToken, error) {
-	config, err := tlsConfig(caCertificate)
-	if err != nil {
-		return nil, err
-	}
-
-	sdk, err := buildSDK(ctx, apiEndpoint, authorizedKey, config)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = closeSDK(ctx, sdk)
-	}()
-
-	iamToken, err := sdk.CreateIAMToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	return &IamToken{Token: iamToken.IamToken, ExpiresAt: iamToken.ExpiresAt.AsTime()}, nil
-}
-
 func tlsConfig(caCertificate []byte) (*tls.Config, error) {
 	config := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caCertificate != nil {
@@ -113,30 +93,6 @@ func tlsConfig(caCertificate []byte) (*tls.Config, error) {
 		config.RootCAs = caCertPool
 	}
 	return config, nil
-}
-
-func buildSDK(ctx context.Context, apiEndpoint string, authorizedKey *iamkey.Key, tlsConfig *tls.Config) (*ycsdk.SDK, error) {
-	var creds ycsdk.Credentials
-	if authorizedKey != nil {
-		var err error
-		creds, err = ycsdk.ServiceAccountKey(authorizedKey)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		creds = ycsdk.InstanceServiceAccount()
-	}
-
-	sdk, err := ycsdk.Build(ctx, ycsdk.Config{
-		Credentials: creds,
-		Endpoint:    apiEndpoint,
-		TLSConfig:   tlsConfig,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return sdk, nil
 }
 
 func closeSDK(ctx context.Context, sdk *ycsdk.SDK) error {
