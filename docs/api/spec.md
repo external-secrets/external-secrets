@@ -15356,13 +15356,13 @@ FetchingPolicy
 <tbody>
 <tr>
 <td>
-<code>yandexCloudServiceAccountID</code></br>
+<code>iamServiceAccountID</code></br>
 <em>
 string
 </em>
 </td>
 <td>
-<p>YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.</p>
+<p>IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.</p>
 </td>
 </tr>
 <tr>

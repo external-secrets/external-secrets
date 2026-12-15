@@ -9678,6 +9678,10 @@ spec:
                             workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
+                                iamServiceAccountID:
+                                  description: IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
                                 serviceAccountRef:
                                   description: |-
                                     ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
@@ -9716,13 +9720,9 @@ spec:
                                     TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
                                     Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
                                   type: string
-                                yandexCloudServiceAccountID:
-                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
-                                  minLength: 1
-                                  type: string
                               required:
+                                - iamServiceAccountID
                                 - serviceAccountRef
-                                - yandexCloudServiceAccountID
                               type: object
                           type: object
                         caProvider:
@@ -9816,6 +9816,10 @@ spec:
                             workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
+                                iamServiceAccountID:
+                                  description: IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
                                 serviceAccountRef:
                                   description: |-
                                     ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
@@ -9854,13 +9858,9 @@ spec:
                                     TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
                                     Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
                                   type: string
-                                yandexCloudServiceAccountID:
-                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
-                                  minLength: 1
-                                  type: string
                               required:
+                                - iamServiceAccountID
                                 - serviceAccountRef
-                                - yandexCloudServiceAccountID
                               type: object
                           type: object
                         caProvider:
@@ -23580,6 +23580,10 @@ spec:
                             workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
+                                iamServiceAccountID:
+                                  description: IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
                                 serviceAccountRef:
                                   description: |-
                                     ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
@@ -23618,13 +23622,9 @@ spec:
                                     TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
                                     Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
                                   type: string
-                                yandexCloudServiceAccountID:
-                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
-                                  minLength: 1
-                                  type: string
                               required:
+                                - iamServiceAccountID
                                 - serviceAccountRef
-                                - yandexCloudServiceAccountID
                               type: object
                           type: object
                         caProvider:
@@ -23718,6 +23718,10 @@ spec:
                             workloadIdentity:
                               description: WorkloadIdentity configures workload identity federation with Yandex Cloud.
                               properties:
+                                iamServiceAccountID:
+                                  description: IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+                                  minLength: 1
+                                  type: string
                                 serviceAccountRef:
                                   description: |-
                                     ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
@@ -23756,13 +23760,9 @@ spec:
                                     TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
                                     Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
                                   type: string
-                                yandexCloudServiceAccountID:
-                                  description: YandexCloudServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
-                                  minLength: 1
-                                  type: string
                               required:
+                                - iamServiceAccountID
                                 - serviceAccountRef
-                                - yandexCloudServiceAccountID
                               type: object
                           type: object
                         caProvider:

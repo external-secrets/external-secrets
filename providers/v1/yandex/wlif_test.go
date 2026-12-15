@@ -111,9 +111,9 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 
 	auth := esv1.YandexAuth{
 		WorkloadIdentity: &esv1.YandexWorkloadIdentity{
-			YandexCloudServiceAccountID: "cloud-sa",
-			ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
-			TokenExchangeEndpoint:       exchange.Listener.Addr().String(),
+			IAMServiceAccountID:   "cloud-sa",
+			ServiceAccountRef:     esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
+			TokenExchangeEndpoint: exchange.Listener.Addr().String(),
 		},
 	}
 	caProvider := &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "api-ca", Key: "ca.crt"}}
@@ -169,8 +169,8 @@ func TestWorkloadIdentityRejectsInvalidCAProvider(t *testing.T) {
 			store.Spec.Provider = &esv1.SecretStoreProvider{YandexLockbox: &esv1.YandexLockboxProvider{
 				CAProvider: &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "api-ca", Key: "ca.crt"}},
 				Auth: esv1.YandexAuth{WorkloadIdentity: &esv1.YandexWorkloadIdentity{
-					YandexCloudServiceAccountID: "cloud-sa",
-					ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
+					IAMServiceAccountID: "cloud-sa",
+					ServiceAccountRef:   esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 				}},
 			}}
 			tokenRequested := false

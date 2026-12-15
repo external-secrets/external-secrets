@@ -82,7 +82,7 @@ func NewWorkloadIdentity(
 	}
 	key := workloadIdentityKey{
 		kubernetesSA: serviceAccount,
-		cloudSA:      auth.YandexCloudServiceAccountID,
+		cloudSA:      auth.IAMServiceAccountID,
 		audiences:    fmt.Sprintf("%q", auth.ServiceAccountRef.Audiences),
 		endpoint:     endpoint,
 	}
@@ -92,8 +92,8 @@ func NewWorkloadIdentity(
 // ValidateWorkloadIdentity checks the identity fields and the service account namespace for the store kind.
 func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkloadIdentity) error {
 	ref := auth.ServiceAccountRef
-	if auth.YandexCloudServiceAccountID == "" || ref.Name == "" {
-		return errors.New("Yandex auth.workloadIdentity requires yandexCloudServiceAccountID and serviceAccountRef.name")
+	if auth.IAMServiceAccountID == "" || ref.Name == "" {
+		return errors.New("Yandex auth.workloadIdentity requires iamServiceAccountID and serviceAccountRef.name")
 	}
 	if len(ref.Audiences) == 0 || slices.Contains(ref.Audiences, "") {
 		return errors.New("Yandex auth.workloadIdentity requires non-empty serviceAccountRef.audiences")

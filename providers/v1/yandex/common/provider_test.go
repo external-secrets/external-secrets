@@ -47,8 +47,8 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	wantEndpoint := "https://auth.yandex.cloud/oauth/token"
 	store := &esv1.SecretStore{Name: "store", Namespace: "app"}
 	auth := &esv1.YandexWorkloadIdentity{
-		YandexCloudServiceAccountID: "cloud-sa",
-		ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
+		IAMServiceAccountID: "cloud-sa",
+		ServiceAccountRef:   esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 	}
 	allowed := true
 	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
@@ -75,7 +75,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 		require.Equal(t, "application/x-www-form-urlencoded", req.Header.Get("Content-Type"))
 		require.NoError(t, req.ParseForm())
 		require.Equal(t, "jwt+test", req.PostForm.Get("subject_token"))
-		require.Equal(t, auth.YandexCloudServiceAccountID, req.PostForm.Get("audience"))
+		require.Equal(t, auth.IAMServiceAccountID, req.PostForm.Get("audience"))
 		require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", req.PostForm.Get("grant_type"))
 		require.Equal(t, "urn:ietf:params:oauth:token-type:id_token", req.PostForm.Get("subject_token_type"))
 		require.Equal(t, "urn:ietf:params:oauth:token-type:access_token", req.PostForm.Get("requested_token_type"))
@@ -110,7 +110,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	get("iam-3")
 	auth.ServiceAccountRef.Name = "writer"
 	get("iam-4")
-	auth.YandexCloudServiceAccountID = "other-cloud-sa"
+	auth.IAMServiceAccountID = "other-cloud-sa"
 	get("iam-5")
 	wantEndpoint = "https://kz.auth.yandex.cloud:443/oauth/token"
 	auth.TokenExchangeEndpoint = "kz.auth.yandex.cloud:443"
@@ -120,8 +120,8 @@ func TestWorkloadIdentityToken(t *testing.T) {
 
 func TestWorkloadIdentityValidation(t *testing.T) {
 	workloadIdentity := &esv1.YandexWorkloadIdentity{
-		YandexCloudServiceAccountID: "cloud-sa",
-		ServiceAccountRef:           esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
+		IAMServiceAccountID: "cloud-sa",
+		ServiceAccountRef:   esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 	}
 	namespaced := &esv1.SecretStore{Name: "store", Namespace: "app"}
 	cluster := &esv1.ClusterSecretStore{}

@@ -19,7 +19,7 @@ Reference both service accounts in the store:
 ```yaml
 auth:
   workloadIdentity:
-    yandexCloudServiceAccountID: <yandex-cloud-service-account-id>
+    iamServiceAccountID: <yandex-cloud-service-account-id>
     serviceAccountRef:
       name: <kubernetes-service-account-name>
       audiences:
