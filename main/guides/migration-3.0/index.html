@@ -2754,6 +2754,117 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#tls-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TLS changes
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="TLS changes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-connections-are-affected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which connections are affected?
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#minimum-tls-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Minimum TLS version
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Minimum TLS version">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#helm-installations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Helm installations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#manifests-and-cli-installations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manifests and CLI installations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cipher-suites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cipher suites
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#curve-preferences-and-go-integrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Curve preferences and Go integrations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#provider-client-tls-defaults" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider client TLS defaults
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upgrade-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade checklist
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5292,6 +5403,117 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#tls-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TLS changes
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="TLS changes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-connections-are-affected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which connections are affected?
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#minimum-tls-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Minimum TLS version
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Minimum TLS version">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#helm-installations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Helm installations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#manifests-and-cli-installations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manifests and CLI installations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cipher-suites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cipher suites
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#curve-preferences-and-go-integrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Curve preferences and Go integrations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#provider-client-tls-defaults" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Provider client TLS defaults
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upgrade-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrade checklist
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5322,6 +5544,7 @@
 <li>Upgrade to 3.0.</li>
 </ol>
 <p>Steps 2 and 3 are done on your current 2.x release.</p>
+<p>Release 3.0 also changes TLS settings. Check the <a href="#tls-changes">TLS changes</a> before you upgrade.</p>
 <h2 id="history-of-v1beta1">History of v1beta1</h2>
 <table>
 <thead>
@@ -5488,6 +5711,83 @@ ensure CRDs are installed first
 <span class="k">done</span>
 </code></pre></div>
 <p>Run the command of <a href="#which-case-applies-to-you">Which case applies to you</a> again. Every CRD must now show <code>storedVersions=["v1"]</code>. You can upgrade to 3.0.</p>
+<h2 id="tls-changes">TLS changes</h2>
+<p>This section covers the TLS changes in ESO 3.0. The controller, webhook, and certcontroller now share TLS configuration and validation. Unset TLS settings use the defaults of the Go toolchain used to build ESO rather than an ESO-maintained security profile.</p>
+<p><strong>Using Go's default minimum is not itself a new behavior.</strong> The breaking change is rejecting explicit TLS 1.0/1.1 minimums.</p>
+<h3 id="which-connections-are-affected">Which connections are affected?</h3>
+<ul>
+<li>The webhook HTTPS listener, which always uses TLS.</li>
+<li>The controller, webhook, and certcontroller metrics listeners when <code>--metrics-secure=true</code>.</li>
+</ul>
+<p>These changes do <strong>not</strong> enable HTTPS for metrics automatically. There are no CRD or stored Secret migrations associated with this TLS cleanup, only a deployer configuration change.</p>
+<h3 id="minimum-tls-version">Minimum TLS version</h3>
+<table>
+<thead>
+<tr>
+<th>Configuration</th>
+<th>ESO 3.0 behavior</th>
+<th>Required action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Minimum omitted or empty</td>
+<td>Uses Go's default minimum, currently TLS 1.2.</td>
+<td>None.</td>
+</tr>
+<tr>
+<td>Explicit <code>1.2</code> or <code>1.3</code></td>
+<td>Remains supported as a user override.</td>
+<td>Keep it if your security policy requires an explicit minimum; otherwise remove it to follow Go defaults.</td>
+</tr>
+<tr>
+<td>Explicit <code>1.0</code> or <code>1.1</code></td>
+<td>Every component fails startup, including those serving metrics over plain HTTP.</td>
+<td>Remove the override or replace it with <code>1.2</code> or <code>1.3</code>. Upgrade clients that cannot use TLS 1.2 or newer.</td>
+</tr>
+</tbody>
+</table>
+<p>An unset minimum does not force TLS 1.3: Go can negotiate TLS 1.2 or TLS 1.3 with a compatible client. Future ESO builds can inherit changes to Go's defaults. There is no legacy TLS compatibility flag.</p>
+<h4 id="helm-installations">Helm installations</h4>
+<p>Check all three minimum-version settings:</p>
+<ul>
+<li><code>tls.minVersion</code>: the global setting.</li>
+<li><code>webhook.tls.minVersion</code>: the webhook override.</li>
+<li><code>certController.tls.minVersion</code>: the certcontroller override.</li>
+</ul>
+<p>To follow Go's default minimum for every component:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">tls</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">minVersion</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;&quot;</span>
+<span class="nt">webhook</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">tls</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">minVersion</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;&quot;</span>
+<span class="nt">certController</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">tls</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">minVersion</span><span class="p">:</span><span class="w"> </span><span class="s">&quot;&quot;</span>
+</code></pre></div>
+<p>An empty component override inherits the global value; it does not bypass a nonempty global minimum. Check <code>extraArgs</code>, <code>webhook.extraArgs</code>, and <code>certController.extraArgs</code> too, and remove any legacy <code>tls-min-version</code> arguments. Updating only the global value does not fix a legacy component override.</p>
+<p>The chart refuses <code>1.0</code> and <code>1.1</code> in these three values when it renders the component that uses them, so <code>helm upgrade</code> stops before anything is applied. A disabled webhook or certificate controller does not check its value, so enabling it later can make <code>helm upgrade</code> fail.
+It does not inspect <code>extraArgs</code>: a legacy value passed there stops the component at startup instead.</p>
+<h4 id="manifests-and-cli-installations">Manifests and CLI installations</h4>
+<p>Remove <code>--tls-min-version=1.0</code> and <code>--tls-min-version=1.1</code> from container arguments. Either omit the flag to use Go defaults or explicitly select <code>--tls-min-version=1.2</code> or <code>--tls-min-version=1.3</code>.</p>
+<p>Before selecting TLS 1.3 only, verify that every connecting client supports it, including the Kubernetes API server for webhook requests and monitoring clients for HTTPS metrics.</p>
+<h3 id="cipher-suites">Cipher suites</h3>
+<p>Custom cipher lists need no change. Go's insecure cipher suites remain unsupported. If a cipher name is rejected, choose from <a href="https://pkg.go.dev/crypto/tls#CipherSuites"><code>tls.CipherSuites()</code></a> or use Go defaults.</p>
+<h3 id="curve-preferences-and-go-integrations">Curve preferences and Go integrations</h3>
+<p>Existing curve names, P-curve aliases, and supported decimal CurveIDs remain accepted. Blank entries are ignored. You do not need to rewrite these settings for the centralization. An unset <code>--tls-curve-preferences</code> uses Go's default key exchanges; Go determines preference order even when a list is supplied.</p>
+<p>For Go integrations, the exported <code>runtime/esutils.ParseCurvePreferences</code> helper has been removed. Command-line TLS parsing now lives inside the controller command. Integrations that imported that helper must configure their own <code>tls.Config.CurvePreferences</code>, using <code>crypto/tls</code> constants where possible.</p>
+<h3 id="provider-client-tls-defaults">Provider client TLS defaults</h3>
+<p>Provider clients no longer explicitly set <code>MinVersion: tls.VersionTLS12</code> where it duplicates Go's or the SDK's default. With the current Go toolchain, the default minimum remains TLS 1.2, so this cleanup requires no provider configuration changes. Future builds can inherit stricter defaults rather than retaining a hardcoded TLS 1.2 minimum.</p>
+<p>Custom CA bundles, client certificates, certificate-verification options, proxies, and HTTP/2 settings are preserved. Empty TLS configuration objects are retained where removing them could change HTTP/2 negotiation. Explicit stricter requirements, such as Cloud.ru's TLS 1.3 minimum, are unchanged.</p>
+<p>The serving TLS flags described above do not configure outbound provider clients. OIDC token-exchange code and the shared HTTP transport helper are unchanged by this provider cleanup.</p>
+<h3 id="upgrade-checklist">Upgrade checklist</h3>
+<ol>
+<li>Inspect rendered arguments for all three deployments, not just the global Helm values.</li>
+<li>Remove or replace TLS 1.0/1.1 minimums before upgrading.</li>
+<li>Confirm that webhook and HTTPS metrics clients support the resulting TLS settings.</li>
+<li>After rollout, check startup logs, webhook admission requests, and HTTPS metrics scrapes. Invalid TLS settings can prevent an affected component from starting.</li>
+</ol>
+<p>See the <a href="../../api/controller-options/#serving-tls-policy">serving TLS policy</a> for the supported configuration.</p>
 
 
 

@@ -1858,6 +1858,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#serving-tls-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Serving TLS Policy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#webhook-flags" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5164,6 +5175,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#serving-tls-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Serving TLS Policy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#webhook-flags" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5384,6 +5406,30 @@
 <td>false</td>
 <td>If set, HTTP/2 will be enabled for the metrics server</td>
 </tr>
+<tr>
+<td><code>--metrics-secure</code></td>
+<td>boolean</td>
+<td>false</td>
+<td>Enable HTTPS for the metrics endpoint.</td>
+</tr>
+<tr>
+<td><code>--tls-ciphers</code></td>
+<td>string</td>
+<td></td>
+<td>comma separated list of tls ciphers allowed for the metrics server. This does not apply to TLS 1.3 as the ciphers are selected automatically. Insecure suites are rejected. Available suites: https://pkg.go.dev/crypto/tls#CipherSuites</td>
+</tr>
+<tr>
+<td><code>--tls-min-version</code></td>
+<td>string</td>
+<td>Go default</td>
+<td>minimum version of TLS supported for the metrics server (<code>1.2</code> or <code>1.3</code>).</td>
+</tr>
+<tr>
+<td><code>--tls-curve-preferences</code></td>
+<td>strings</td>
+<td></td>
+<td>comma separated list of TLS key exchange curves allowed for the metrics server. Use names like X25519, CurveP256, CurveP384, CurveP521, or a decimal CurveID. If omitted, Go defaults are used.</td>
+</tr>
 </tbody>
 </table>
 <h3 id="debug-level-logging">Debug-level logging</h3>
@@ -5479,8 +5525,49 @@
 <td>false</td>
 <td>If set, HTTP/2 will be enabled for the metrics server</td>
 </tr>
+<tr>
+<td><code>--metrics-secure</code></td>
+<td>boolean</td>
+<td>false</td>
+<td>Enable HTTPS for the metrics endpoint.</td>
+</tr>
+<tr>
+<td><code>--tls-ciphers</code></td>
+<td>string</td>
+<td></td>
+<td>comma separated list of tls ciphers allowed for the metrics server. This does not apply to TLS 1.3 as the ciphers are selected automatically. Insecure suites are rejected. Available suites: https://pkg.go.dev/crypto/tls#CipherSuites</td>
+</tr>
+<tr>
+<td><code>--tls-min-version</code></td>
+<td>string</td>
+<td>Go default</td>
+<td>minimum version of TLS supported for the metrics server (<code>1.2</code> or <code>1.3</code>).</td>
+</tr>
+<tr>
+<td><code>--tls-curve-preferences</code></td>
+<td>strings</td>
+<td></td>
+<td>comma separated list of TLS key exchange curves allowed for the metrics server. Use names like X25519, CurveP256, CurveP384, CurveP521, or a decimal CurveID. If omitted, Go defaults are used.</td>
+</tr>
 </tbody>
 </table>
+<h2 id="serving-tls-policy">Serving TLS Policy</h2>
+<p>The controller, certcontroller, and webhook use the same TLS settings. The webhook always serves TLS; metrics TLS settings apply only when <code>--metrics-secure=true</code>. All three validate these flags at startup, even when metrics are served over plain HTTP, so an invalid value stops every component. These settings do not affect outbound provider connections.</p>
+<ul>
+<li>Unset TLS flags leave Go's defaults unchanged, including its current minimum of TLS 1.2 and automatic cipher-suite and key-exchange selection. Prefer these defaults unless you need a specific security profile.</li>
+<li><code>--tls-min-version</code> accepts only <code>1.2</code> or <code>1.3</code>. <strong>Breaking change:</strong> TLS 1.0 and 1.1 are rejected. Remove those overrides to use Go defaults, or set <code>1.2</code> or <code>1.3</code> explicitly.</li>
+<li><code>--tls-ciphers</code> accepts only suites returned by <a href="https://pkg.go.dev/crypto/tls#CipherSuites"><code>tls.CipherSuites()</code></a>, excluding suites Go marks insecure. It configures TLS 1.2 only; Go selects TLS 1.3 suites automatically.</li>
+<li>With <code>--enable-http2=true</code>, Go refuses any HTTP/2 connection negotiated with a cipher that HTTP/2 forbids (the <code>_CBC_SHA</code> suites), so a custom list made only of those refuses TLS 1.2 clients that negotiate HTTP/2.</li>
+<li><code>--tls-curve-preferences</code> restricts key exchange to the listed curves. An entry is a curve name as Go prints it (<code>X25519</code>, <code>CurveP256</code>, <code>X25519MLKEM768</code>), its decimal ID (<code>29</code>, <code>23</code>, <code>4588</code>), or one of the aliases <code>P-256</code>, <code>P256</code>, <code>P-384</code>, <code>P384</code>, <code>P-521</code>, <code>P521</code>.<ul>
+<li>ESO keeps no list of curves. Any curve known to the Go toolchain that built ESO is accepted, so a curve added by a newer Go becomes selectable without an ESO change.</li>
+<li>An entry Go does not know stops startup. Go itself ignores such an entry silently, and a list without any known curve would start a listener that fails every handshake.</li>
+<li>A valid list can still lock clients out, and ESO cannot detect that. Post-quantum curves work with TLS 1.3 only, so a list holding only those refuses TLS 1.2 clients. Go clients such as the Kubernetes API server do not offer <code>MLKEM1024</code> by default, so a list holding only <code>MLKEM1024</code> refuses them.</li>
+<li>Go already negotiates the hybrid post-quantum curves <code>X25519MLKEM768</code>, <code>SecP256r1MLKEM768</code> and <code>SecP384r1MLKEM1024</code> by default. Set this flag to restrict the set, or to enable <code>MLKEM1024</code>, which Go implements but leaves off by default.</li>
+<li>Blank entries are ignored. The order does not matter: Go applies its own preference order.</li>
+</ul>
+</li>
+</ul>
+<p>The Helm values <code>tls.*</code> apply globally; <code>webhook.tls.*</code> and <code>certController.tls.*</code> provide component overrides. No separate legacy TLS compatibility mode is provided.</p>
 <h2 id="webhook-flags">Webhook Flags</h2>
 <table>
 <thead>
@@ -5556,13 +5643,25 @@
 <td><code>--tls-ciphers</code></td>
 <td>string</td>
 <td></td>
-<td>comma separated list of tls ciphers allowed. This does not apply to TLS 1.3 as the ciphers are selected automatically. The order of this list does not give preference to the ciphers, the ordering is done automatically. Full lists of available ciphers can be found at https://pkg.go.dev/crypto/tls#pkg-constants. E.g. 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256'</td>
+<td>comma separated list of tls ciphers allowed. This does not apply to TLS 1.3 as the ciphers are selected automatically. The order of this list does not give preference to the ciphers, the ordering is done automatically. Insecure suites are rejected. Available suites: https://pkg.go.dev/crypto/tls#CipherSuites. E.g. 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256'</td>
 </tr>
 <tr>
 <td><code>--tls-min-version</code></td>
 <td>string</td>
-<td>1.2</td>
-<td>minimum version of TLS supported.</td>
+<td>Go default</td>
+<td>minimum version of TLS supported (<code>1.2</code> or <code>1.3</code>).</td>
+</tr>
+<tr>
+<td><code>--tls-curve-preferences</code></td>
+<td>strings</td>
+<td></td>
+<td>comma separated list of TLS key exchange curves allowed for the webhook and metrics servers. Use names like X25519, CurveP256, CurveP384, CurveP521, or a decimal CurveID. If omitted, Go defaults are used.</td>
+</tr>
+<tr>
+<td><code>--metrics-secure</code></td>
+<td>boolean</td>
+<td>false</td>
+<td>Enable HTTPS for the metrics endpoint.</td>
 </tr>
 <tr>
 <td><code>--enable-http2</code></td>
