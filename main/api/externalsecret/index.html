@@ -5434,7 +5434,8 @@ value diverge with no way to recover the original.</p>
 <p><code>creationPolicy</code> does not guard against this: <code>Owner</code>, <code>Orphan</code>, <code>Merge</code> and
 <code>CreateOrMerge</code> all rewrite the managed keys on that sync. The only field that prevents an existing
 target Secret's data from being overwritten is <code>spec.target.immutable: true</code>,
-which skips the data update whenever the Secret already exists. Combine
+which skips the whole template, metadata included, whenever the Secret
+already exists. Combine
 <code>refreshPolicy: CreatedOnce</code> with <code>spec.target.immutable: true</code> for credentials
 that must be generated once and never change.</p>
 </div>
@@ -5455,7 +5456,9 @@ into the application database at bootstrap): regenerating the value later would
 leave the target Secret out of sync with the live credential. <code>creationPolicy:
 Orphan</code> keeps the target Secret in place if the <code>ExternalSecret</code> is deleted, and
 <code>immutable: true</code> stops any later reconcile (including one triggered by recreating
-the <code>ExternalSecret</code>) from rewriting the existing data.</p>
+the <code>ExternalSecret</code>) from rewriting the existing data. It also stops ESO from
+updating the Secret's labels, annotations and finalizers, see
+<a href="../../guides/ownership-deletion-policy/#immutable-target">Immutable target</a>.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">generators.external-secrets.io/v1alpha1</span>
 <span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Password</span>
 <span class="nt">metadata</span><span class="p">:</span>
@@ -5476,7 +5479,7 @@ the <code>ExternalSecret</code>) from rewriting the existing data.</p>
 <span class="w">    </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">keycloak-admin</span>
 <span class="w">    </span><span class="c1"># keep the Secret if this ExternalSecret is ever deleted</span>
 <span class="w">    </span><span class="nt">creationPolicy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Orphan</span>
-<span class="w">    </span><span class="c1"># never rewrite the Secret data once it exists, even on recreation</span>
+<span class="w">    </span><span class="c1"># never rewrite the Secret data or metadata once it exists, even on recreation</span>
 <span class="w">    </span><span class="nt">immutable</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
 <span class="w">  </span><span class="nt">dataFrom</span><span class="p">:</span>
 <span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">sourceRef</span><span class="p">:</span>

@@ -5622,7 +5622,7 @@ The sync state lives on the <code>ExternalSecret</code>'s status, so deleting an
 <code>ExternalSecret</code> resets it and triggers another one-time sync. Depending on the
 creation policy that sync may overwrite the operator-managed keys of an existing
 target Secret; <code>creationPolicy=None</code> does not update it, and <code>spec.target.immutable:
-true</code> prevents data rewrites.</p>
+true</code> prevents rewrites of its data and metadata.</p>
 <div class="admonition note">
 <p class="admonition-title">State is not persisted across ExternalSecret objects</p>
 <p>ESO is stateless across <code>ExternalSecret</code> objects: it does not persist sync claims
@@ -5684,6 +5684,15 @@ so its data is never rewritten once the Secret exists (Kubernetes itself also bl
 edits to an immutable Secret's data). It does not affect whether a missing Secret is
 created or recreated, that is governed by <code>creationPolicy</code> and <code>refreshPolicy</code>. See the
 <a href="#behavior-matrix">behavior matrix</a> for the full interaction.</p>
+<p>Once the Secret exists, ESO skips the whole template, not only the data. It does not
+apply the labels, annotations and finalizers from <code>spec.target.template.metadata</code> (or
+the <code>ExternalSecret</code>'s own labels and annotations when no template is set) to the
+existing Secret, even though Kubernetes would allow changing them. Changing them on the
+<code>ExternalSecret</code> afterwards does not reach the Secret, and the skipped update is not
+reported as an error: the <code>ExternalSecret</code> still reports <code>SecretSynced</code>. ESO still
+rewrites its own bookkeeping labels, annotations and owner reference (see
+<a href="#normalizations">Normalizations</a>), and leaves other labels and annotations on the
+Secret as they are, including ones added to it directly.</p>
 <h2 id="deletion-policy">Deletion Policy</h2>
 <p>DeletionPolicy defines what should happen if a given secret gets deleted <strong>from the provider</strong>.</p>
 <p>DeletionPolicy is only supported on the specific providers, please refer to our <a href="../../introduction/stability-support/">stability/support table</a>.</p>
@@ -5879,9 +5888,9 @@ the provider returns no data.</p>
 </ul>
 <p>Modifiers that cut across every row:</p>
 <ul>
-<li><strong><code>spec.target.immutable: true</code></strong>: once the target Secret exists, its data is never
-  rewritten, so "Reflect source change" and "Overwrite on ES re-create" become No. It
-  does not affect "Create if missing" or "Recreate if Secret deleted", a Secret that
+<li><strong><code>spec.target.immutable: true</code></strong>: once the target Secret exists, its data and
+  metadata are never rewritten (see <a href="#immutable-target">Immutable target</a>), so
+  "Reflect source change" and "Overwrite on ES re-create" become No. It does not affect "Create if missing" or "Recreate if Secret deleted", a Secret that
   does not exist has no data to protect, so it is created or recreated fresh.</li>
 <li><strong><code>refreshInterval: 0</code> with <code>Periodic</code></strong> behaves like <code>CreatedOnce</code>.</li>
 <li><strong><code>deletionPolicy</code></strong> (Retain, Delete, Merge) only acts when the provider returns no
@@ -5903,7 +5912,7 @@ A <code>kind: Secret</code> in a custom API group is a different resource and st
 <ul>
 <li>Remove <code>b64enc</code> (or any manual base64) from <code>template.data</code>.</li>
 <li>If <code>template.type</code> is set and differs from the live Secret's type, delete the Secret first. A Secret's type cannot change, so the update would be refused.</li>
-<li>Expect <code>target.immutable</code>, <code>template.metadata.finalizers</code> and <code>mergePolicy</code> to take effect.</li>
+<li>Expect <code>target.immutable</code>, <code>template.metadata.finalizers</code> and <code>mergePolicy</code> to take effect. With <code>target.immutable</code> set, the existing Secret is not templated again, so the other two only apply to a Secret created after the switch (see <a href="#immutable-target">Immutable target</a>).</li>
 <li><code>templateFrom</code> may only target <code>Data</code>, <code>Labels</code> and <code>Annotations</code>; a nested <code>templateFrom</code> target <code>metadata.x</code> that a manifest accepted is not valid for a Secret.</li>
 </ul>
 </div>
