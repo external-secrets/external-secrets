@@ -216,12 +216,9 @@ func newHTTPClientWithMTLS(ctx context.Context, p *Provider, cl *ovhClient, clie
 		return nil, fmt.Errorf("failed to build x509 certificate: %w", err)
 	}
 
-	// Create an HTTP transport for mTLS, enforcing TLS 1.2+ and using the client certificate.
+	// Create an HTTP transport for mTLS using the client certificate.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{cert},
-	}
+	transport.TLSClientConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
 	// Configure custom CA for the TLS client if provided via CAProvider or CABundle.
 	if clientMTLS.CAProvider != nil || len(clientMTLS.CABundle) != 0 {
 		caCertPool := x509.NewCertPool()
@@ -330,9 +327,17 @@ func (p *Provider) validateAuth(provider *esv1.SecretStoreProvider) (admission.W
 	return nil, nil
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewProvider creates a new Provider instance.

@@ -5,6 +5,13 @@ tests:
   - it: should match snapshot of default values
     asserts:
       - matchSnapshot: {}
+  - it: should fail when the removed crds.unsafeServeV1Beta1 is still enabled, even without the operator
+    set:
+      crds.unsafeServeV1Beta1: true
+      createOperator: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "crds.unsafeServeV1Beta1 was removed in 3.0"
   - it: should set imagePullPolicy to Always
     set:
       image.pullPolicy: Always

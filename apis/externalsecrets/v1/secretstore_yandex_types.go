@@ -21,10 +21,32 @@ import (
 )
 
 // YandexAuth defines the authentication method for the Yandex provider.
+// An empty object selects the instance service account.
 type YandexAuth struct {
 	// The authorized key used for authentication
 	// +optional
 	AuthorizedKey esmeta.SecretKeySelector `json:"authorizedKeySecretRef,omitempty"`
+
+	// WorkloadIdentity configures workload identity federation with Yandex Cloud.
+	// +optional
+	WorkloadIdentity *YandexWorkloadIdentity `json:"workloadIdentity,omitempty"`
+}
+
+// YandexWorkloadIdentity configures authentication with a federated workload identity.
+type YandexWorkloadIdentity struct {
+	// IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.
+	// +kubebuilder:validation:MinLength=1
+	IAMServiceAccountID string `json:"iamServiceAccountID"`
+
+	// ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+	// A ClusterSecretStore must set the namespace. A SecretStore may only reference its own namespace.
+	// +kubebuilder:validation:XValidation:rule="has(self.audiences) && size(self.audiences) > 0",message="at least one federation audience is required"
+	ServiceAccountRef esmeta.ServiceAccountSelector `json:"serviceAccountRef"`
+
+	// TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+	// Defaults to auth.yandex.cloud. The provider's caProvider also applies to this connection.
+	// +optional
+	TokenExchangeEndpoint string `json:"tokenExchangeEndpoint,omitempty"`
 }
 
 // YandexCAProvider defines the configuration for Yandex custom certificate authority.
