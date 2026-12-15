@@ -10,9 +10,9 @@ for secret management.
 ### Authentication
 Configure exactly one authentication method in `auth`:
 
-* [Authorized key](#authorized-key): `authorizedKeySecretRef`
-* [Workload identity federation](#workload-identity-federation): `workloadIdentity`
-* [Instance service account](#instance-service-account): `auth: {}`
+* [Authorized key](#authorized-key)
+* [Workload identity federation](#workload-identity-federation)
+* [Instance service account](#instance-service-account)
 
 #### Authorized key
 

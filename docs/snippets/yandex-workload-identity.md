@@ -9,7 +9,7 @@ for a Kubernetes service account and exchanges it for an IAM token of a Yandex C
    [Managed Service for Kubernetes](https://yandex.cloud/en/docs/iam/tutorials/wlif-managed-k8s-integration)
    or [other clusters](https://yandex.cloud/en/docs/iam/tutorials/wlif-k8s-integration).
 4. Create a federated credential that links the Yandex Cloud service account to the subject
-   `system:serviceaccount:<namespace>:<service-account-name>`.
+   `system:serviceaccount:<namespace>:<kubernetes-service-account-name>`.
 5. Make sure the ESO controller can create tokens for the Kubernetes service account (`create` on `serviceaccounts/token`).
    The Helm chart grants this by default; to restrict it, see
    [Scoping ServiceAccount Token Creation](../guides/security-best-practices.md#scoping-serviceaccount-token-creation).
