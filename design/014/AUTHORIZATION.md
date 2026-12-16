@@ -98,7 +98,9 @@ compared: every call made with a namespaced runtime config has them, and a call
 without them is `InvalidContext`. The requesting object and `CallerNamespace`
 are compared when present; `Validate` and `Capabilities` have no caller, so
 they are absent there and skipped, as in [PROTOCOL.md](./PROTOCOL.md) "Request
-context". A mismatch is `PermissionDenied`.
+context". The SDK first checks the context against [PROTOCOL.md](./PROTOCOL.md)
+"Request context" (`InvalidContext`, `InvalidArgument`); only a consistent
+context reaches this rule, and a mismatch here is `PermissionDenied`.
 
 > **Warning:** only provider middlewares built on the SDK get this check for
 > free. A provider middleware that does not use the SDK must implement it
@@ -205,7 +207,7 @@ the chart creates, and the ESO core's SPIFFE ID.
 
 | I want to | Then |
 | --- | --- |
-| Share one provider middleware between tenants | List each tenant's runtime config audience in `Audiences`. A tenant whose runtime config is not listed is refused. |
+| Share one provider middleware between tenants | List each tenant's runtime config audience in `Audiences`, and don't accept calls without a token: the certificate alone names no runtime config. A tenant whose runtime config is not listed is then refused. That is the provider middleware's configuration; ESO doesn't enforce it. |
 | Make a runtime config read-only | Key a request-level rule on its audience in the provider middleware's own policy. |
 | Authorize with a policy engine (OPA, Kyverno, Cedar) | Feed it the audience, the certificate identity and `RequestContext` at the request level. |
 | Authorize with a gateway or a mesh policy instead | Set `Authorization.Mode: Disabled` in the SDK and keep the token for the gateway, or rely on the mesh policy once the mesh composition exists. |
