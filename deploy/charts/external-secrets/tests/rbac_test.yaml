@@ -223,6 +223,57 @@ tests:
             - "update"
             - "delete"
 
+  - it: should include namespaces patch when processClusterExternalSecret is true
+    set:
+      processClusterExternalSecret: true
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+            - ""
+            resources:
+            - "namespaces"
+            verbs:
+            - "patch"
+
+  - it: should not include namespaces patch when processClusterExternalSecret is false
+    set:
+      processClusterExternalSecret: false
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+            - ""
+            resources:
+            - "namespaces"
+            verbs:
+            - "patch"
+
+  - it: should not include namespaces patch when scopedRBAC is true
+    set:
+      scopedRBAC: true
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: Role
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+            - ""
+            resources:
+            - "namespaces"
+            verbs:
+            - "patch"
+
   - it: should render controller Role with explicit scopedNamespace when scopedRBAC is true
     set:
       scopedRBAC: true
