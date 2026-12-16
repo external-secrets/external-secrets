@@ -65,7 +65,7 @@ func (c *client) requestTokenWithGcpAuth(ctx context.Context, gcpAuth *esv1.Vaul
 
 	// Determine which GCP auth method to use based on available authentication
 	var gcpAuthClient *authgcp.GCPAuth
-	if gcpAuth.ServiceAccountRef == nil {
+	if gcpAuth.SecretRef != nil || gcpAuth.WorkloadIdentity != nil || gcpAuth.ServiceAccountRef == nil {
 		// Use IAM auth method for explicit credentials (service account key or workload identity)
 		// and for default ADC, which does not require a GCE metadata identity token.
 		gcpAuthClient, err = authgcp.NewGCPAuth(role,
