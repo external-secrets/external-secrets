@@ -4,6 +4,7 @@ Big items are:
 - Removal of v1beta1
 - Removal of finalizers on namespaces
 - Changes in TLS settings. Check the [TLS changes](#tls-changes) before you upgrade.
+- The Kubernetes `edit` and `admin` roles lose write access to stores and generators. Check the [RBAC changes](#rbac-changes-for-your-users) before you upgrade.
 
 ## tl;dr: for v1beta1
 
@@ -19,6 +20,11 @@ Steps 2 and 3 are done on your current 2.x release.
 
 If your ESO controller processes `ClusterExternalSecret`s (`processClusterExternalSecret` to true and `scopedRBAC` to false, which are the defaults), you have nothing to do: We automatically clean up the finalizers.
 Otherwise nothing is cleaned up, you have to cleanup manually. See also [cleanup-finalizers-explained](#cleanup-finalizers-explained).
+
+## tl;dr: for the RBAC of your users
+
+The Kubernetes `edit` and `admin` roles keep write access to `ExternalSecret` and `PushSecret` only.
+If a user or a tool with one of these roles also writes `SecretStore`s or generators, it is denied after the upgrade: [grant it access again](#grant-access-again) before you upgrade.
 
 ## v1beta1 removal
 
@@ -365,3 +371,98 @@ kubectl get clusterexternalsecret <name> -o jsonpath='{.metadata.finalizers}'
 kubectl patch clusterexternalsecret <name> --type=json \
   -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/clusterexternalsecret-cleanup"},{"op":"remove","path":"/metadata/finalizers/0"}]'
 ```
+
+## RBAC changes for your users
+
+`SecretStore` or a generator can make the controller connect to an endpoint and authenticate with a credential, both chosen by its author.
+With some providers that credential is the identity of the controller itself. Writing them is (and always has been) an administrative permission, see the [threat model](threat-model.md#c02-least-privilege-rbac).
+
+The chart creates roles for the users of External Secrets Operator, and aggregates them to the Kubernetes `view`, `edit` and `admin` ClusterRoles. Release 3.0 splits the role for writes in two.
+The role names below start with the full name of your release, `external-secrets` by default.
+
+| Role | Write access in 2.x | Write access in 3.0 |
+|------|---------------------|---------------------|
+| `external-secrets-edit`, aggregated to `edit` and `admin` | `ExternalSecret`, `PushSecret`, `SecretStore`, `ClusterSecretStore`, `ClusterPushSecret`, the generators, `ClusterGenerator`, `GeneratorState` | `ExternalSecret`, `PushSecret` |
+| `external-secrets-platform-admin`, new, not aggregated, bound to nobody | | `SecretStore`, `ClusterSecretStore`, `ClusterExternalSecret`, `ClusterPushSecret`, the generators, `ClusterGenerator`, and `patch` and `delete` on `GeneratorState` |
+
+Read access does not change: `external-secrets-view` is still aggregated to `view`, `edit` and `admin`.
+
+### What happens when you upgrade
+
+* Existing objects are not deleted or changed. The controller has its own role and keeps reconciling them.
+* `cluster-admin` is not affected.
+* Every other user, pipeline or controller that got its access through `edit`, `admin` or a binding to `external-secrets-edit` is denied when it creates, changes or deletes one of the resources that moved:
+
+    ```
+    Error from server (Forbidden): error when creating "store.yaml": secretstores.external-secrets.io is forbidden: User "jane" cannot create resource "secretstores" in API group "external-secrets.io" in the namespace "team-a"
+    ```
+
+* Deletes are denied too. A user can no longer uninstall a Helm release that contains a `SecretStore` or a generator, nor let a GitOps tool prune one. Depending on the tool, one denied object fails the whole sync.
+* A namespace admin can no longer delete a `GeneratorState` or remove its finalizer. No role of the chart lets a user create one anymore. See [GeneratorState is an admin resource](security-best-practices.md#generatorstate-is-an-admin-resource).
+* The access is only removed once every release in the cluster runs 3.0. Kubernetes adds up the rules of all the ClusterRoles aggregated to `edit`: a second release that still runs 2.x keeps granting everything.
+* Whoever installs the chart must hold the permissions of the roles it creates. `external-secrets-platform-admin` adds `create`, `delete` and `deletecollection` on `clusterexternalsecrets` to them. An installer that is not `cluster-admin` and lacks them fails with:
+
+    ```
+    clusterroles.rbac.authorization.k8s.io "external-secrets-platform-admin" is forbidden: user "deployer" (groups=["system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+    {APIGroups:["external-secrets.io"], Resources:["clusterexternalsecrets"], Verbs:["create" "delete" "deletecollection"]}
+    ```
+
+### Find out who is affected
+
+Do this on your current 2.x release. List the bindings to the roles that lose access:
+
+```bash
+# The full name of your release. A release named "eso" gives "eso-external-secrets".
+FULLNAME=external-secrets
+kubectl get rolebindings,clusterrolebindings --all-namespaces -o json \
+  | jq -r --arg edit "$FULLNAME-edit" '.items[] | select(.roleRef.name | IN("edit", "admin", $edit))
+      | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) -> \(.roleRef.name): \([.subjects[]? | "\(.kind)/\(.name)"] | join(", "))"'
+```
+
+A subject listed there is only affected if it writes one of the resources that moved. Your GitOps repositories and your audit logs tell you which ones do. To list what a subject is allowed to do on the resources of External Secrets Operator:
+
+```bash
+kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep external-secrets.io
+kubectl auth can-i --list -n <namespace> --as=system:serviceaccount:<namespace>:<name> | grep external-secrets.io
+```
+
+`--as` does not carry the groups of a user: add one `--as-group` for each of their groups.
+
+### Grant access again
+
+Create your own roles and bindings before the upgrade: they work on 2.x and on 3.0. `external-secrets-platform-admin` only exists once 3.0 is installed.
+
+* **Subjects that only write `ExternalSecret` and `PushSecret`**: nothing to do.
+* **Platform administrators that are not `cluster-admin`**: bind them to `external-secrets-platform-admin` after the upgrade.
+* **Users that wrote their own `SecretStore`**: create it for them, with a credential that only reaches their own secrets. Do not replace it with a shared `ClusterSecretStore` without `conditions`! If misconfigured, multiple namespaces could read what its credential can read!
+* **Users that wrote their own generators**: create the generators for them. One [`ClusterGenerator`](../api/generator/cluster.md) serves every namespace, and cannot be limited to some of them. Use it for the kinds that hold no credential, like `Password`, `UUID` and `SSHKey`.
+  If only one namespace may use a generator, create the namespaced kind in that namespace. The users reference either one from their `ExternalSecret`.
+
+!!! danger "Do not bind `external-secrets-platform-admin` to low privileged users"
+    It includes `SecretStore`, the `Webhook` generator and `GeneratorState`. Each of them makes the controller connect to an endpoint that its author chooses, and some providers authenticate with the identity of the controller.
+    Make sure to read the [threat model](threat-model.md#controls) if you do.
+
+    A label can also grant this role, without any binding. The chart sets `commonLabels` on every role it creates, this one included.
+    Do not put a label there that aggregates roles to another ClusterRole, like `rbac.authorization.k8s.io/aggregate-to-edit`: every subject bound to that ClusterRole would get the rules of `external-secrets-platform-admin`.
+
+### Scoped installs
+
+With `scopedRBAC: true` the chart creates Roles in the scoped namespace instead of ClusterRoles. Kubernetes only aggregates ClusterRoles, so these Roles were never part of `edit` and `admin`, in 2.x as in 3.0.
+
+### Check after you upgrade
+
+List again what a user of a namespace is allowed to do:
+
+```bash
+kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep external-secrets.io
+```
+
+Only `externalsecrets` and `pushsecrets` may show more than `get`, `list` and `watch`. If another resource does, look for the ClusterRole that still grants it through aggregation. For `secretstores`:
+
+```bash
+kubectl get clusterroles -l rbac.authorization.k8s.io/aggregate-to-edit=true -o json \
+  | jq -r '.items[] | select(any(.rules[]?; (.resources // [] | index("secretstores")) and (.verbs | index("create")))) | .metadata.name'
+```
+
+It is either another release of the chart that still runs 2.x, or a role that does not come from the chart.
+If the command lists nothing, the access does not come from aggregation: a binding gives this user another role that allows it.

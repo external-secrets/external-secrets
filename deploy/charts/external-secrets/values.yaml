@@ -263,7 +263,7 @@ rbac:
 
 generatorStatePolicy:
   # -- If true, create a ValidatingAdmissionPolicy that lets only the controller's ServiceAccount
-  # create a GeneratorState or change its `spec.resource` and `spec.state`.
+  # create a GeneratorState or change its `spec`.
   # Read the security best practices before enabling it with more than one controller.
   create: false
   # -- Usernames of the other controllers that create GeneratorStates in the namespaces

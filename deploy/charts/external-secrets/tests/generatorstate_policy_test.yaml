@@ -21,6 +21,10 @@ tests:
           value: request.userInfo.username in ["system:serviceaccount:eso:eso-sa"]
         documentIndex: 0
       - equal:
+          path: spec.validations[0].expression
+          value: variables.isController || (request.operation == "UPDATE" && object.spec == oldObject.spec)
+        documentIndex: 0
+      - equal:
           path: spec.policyName
           value: RELEASE-NAME-external-secrets-generatorstate
         documentIndex: 1
