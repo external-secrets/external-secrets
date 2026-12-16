@@ -5290,7 +5290,7 @@
 <td><code>--enable-cluster-external-secret-reconciler</code></td>
 <td>boolean</td>
 <td>true</td>
-<td>Enables the cluster external secret reconciler.</td>
+<td>Enables the cluster external secret reconciler. Until 4.0, it also removes the finalizers that releases before 3.0 set on namespaces and ClusterExternalSecrets, see the <a href="../../guides/migration-3.0/">migration guide for 3.0</a>.</td>
 </tr>
 <tr>
 <td><code>--enable-cluster-store-reconciler</code></td>
