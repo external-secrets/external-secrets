@@ -118,6 +118,21 @@ tests:
               - patch
               - delete
 
+  - it: should include stssessiontokens in the view and platform-admin ClusterRoles
+    asserts:
+      - contains:
+          path: rules[1].resources
+          content: stssessiontokens
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-view
+      - contains:
+          path: rules[1].resources
+          content: stssessiontokens
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-platform-admin
+
   - it: should not create auth delegator ClusterRoleBinding by default
     documentSelector:
       path: kind

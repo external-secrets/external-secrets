@@ -193,6 +193,7 @@ should configure custom lease name when leaderElectionID is set:
           - quayaccesstokens
           - passwords
           - sshkeys
+          - stssessiontokens
           - vaultdynamicsecrets
           - webhooks
           - grafanas
@@ -270,6 +271,7 @@ should configure custom lease name when leaderElectionID is set:
           - quayaccesstokens
           - passwords
           - sshkeys
+          - stssessiontokens
           - vaultdynamicsecrets
           - webhooks
           - grafanas
