@@ -1178,3 +1178,43 @@ func TestLegacyNamespaceFinalizerKeepsConcurrentFinalizer(t *testing.T) {
 	g.Expect(c.Get(ctx, key, &got)).To(Succeed())
 	g.Expect(got.Finalizers).To(Equal([]string{"example.com/added-meanwhile"}))
 }
+
+// Same guarantee for the ClusterExternalSecret's own finalizer: the stale write conflicts, the retry keeps the addition.
+func TestLegacyFinalizerKeepsConcurrentFinalizer(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	ces := &esv1.ClusterExternalSecret{Name: "ces", Finalizers: []string{ClusterExternalSecretFinalizer}}
+	key := types.NamespacedName{Name: ces.Name}
+	raced := false
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ces).
+		WithStatusSubresource(&esv1.ClusterExternalSecret{}).
+		WithIndex(&esv1.ExternalSecret{}, indexESOwnerField, func(obj crclient.Object) []string {
+			return []string{ownerClusterExternalSecret(obj)}
+		}).WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, patch crclient.Patch, opts ...crclient.PatchOption) error {
+			if !raced {
+				raced = true
+				var current esv1.ClusterExternalSecret
+				if err := c.Get(ctx, key, &current); err != nil {
+					return err
+				}
+				current.Finalizers = append(current.Finalizers, "example.com/added-meanwhile")
+				if err := c.Update(ctx, &current); err != nil {
+					return err
+				}
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	}).Build()
+
+	r := &Reconciler{Client: c, Scheme: scheme.Scheme, Log: logr.Discard(), RequeueInterval: time.Hour}
+	req := ctrl.Request{NamespacedName: key}
+	_, err := r.Reconcile(ctx, req)
+	g.Expect(apierrors.IsConflict(err)).To(BeTrue())
+
+	_, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	var got esv1.ClusterExternalSecret
+	g.Expect(c.Get(ctx, key, &got)).To(Succeed())
+	g.Expect(got.Finalizers).To(Equal([]string{"example.com/added-meanwhile"}))
+}

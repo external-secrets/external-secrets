@@ -99,7 +99,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	// Remove this block in 4.0: every 3.x release removes the finalizer set before 3.0, so none is left.
 	if controllerutil.ContainsFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer) {
-		patch := client.MergeFrom(clusterExternalSecret.DeepCopy())
+		// A merge patch replaces the whole finalizer list: the lock turns a concurrent change into a conflict and a retry.
+		patch := client.MergeFromWithOptions(clusterExternalSecret.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		controllerutil.RemoveFinalizer(&clusterExternalSecret, ClusterExternalSecretFinalizer)
 		if err := r.Patch(ctx, &clusterExternalSecret, patch); err != nil {
 			return ctrl.Result{}, err
