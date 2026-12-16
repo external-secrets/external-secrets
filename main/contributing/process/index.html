@@ -5540,12 +5540,14 @@ This is necessary to test the authentication integration
 <a href="https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html">EKS IRSA</a>...).</p>
 <p>These tests are time intensive (~20-45min) and must be triggered manually by
 a maintainer when a particular provider or authentication mechanism was changed:</p>
-<div class="highlight"><pre><span></span><code>/ok-to-test-managed sha=xxxxxx provider=aws
+<div class="highlight"><pre><span></span><code>/ok-to-test-managed sha=&lt;full_commit_hash&gt; provider=aws
 # or
-/ok-to-test-managed sha=xxxxxx provider=gcp
+/ok-to-test-managed sha=&lt;full_commit_hash&gt; provider=gcp
 # or
-/ok-to-test-managed sha=xxxxxx provider=azure
+/ok-to-test-managed sha=&lt;full_commit_hash&gt; provider=azure
 </code></pre></div>
+<p><code>sha</code> must be the full commit hash of the current head of the PR. That exact commit
+is the one checked out and tested; a command without it, or with any other commit, is rejected.</p>
 <p>Both tests can run in parallel. Once started they add a dynamic GitHub check <code>integration-managed-(gcp|aws|azure)</code> to the PR that triggered the test.</p>
 <h3 id="executing-managed-kubernetes-e2e-tests-locally">Executing Managed Kubernetes e2e tests locally</h3>
 <p>You have to prepare your shell environment with the necessary variables so the e2e

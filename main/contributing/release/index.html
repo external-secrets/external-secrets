@@ -5223,7 +5223,7 @@ Otherwise the <code>latest</code> documentation will point to the older version.
 <ol>
 <li>Update <code>version</code> and/or <code>appVersion</code> in <code>Chart.yaml</code> and run <code>make helm.docs helm.update.appversion helm.test.update docs.update test.crds.update</code></li>
 <li>push to branch and open pr</li>
-<li>run <code>/ok-to-test-managed</code> commands for all cloud providers</li>
+<li>run <code>/ok-to-test-managed sha=&lt;full_commit_hash&gt; provider=&lt;aws|gcp|azure&gt;</code> for each cloud provider</li>
 <li>merge PR if everything is green</li>
 <li>CI picks up the new chart version and creates a new GitHub Release for it</li>
 </ol>
