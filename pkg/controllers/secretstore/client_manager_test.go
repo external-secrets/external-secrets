@@ -454,8 +454,10 @@ func (f *WrapProvider) NewClient(
 	return f.newClientFunc(ctx, store, kube, namespace)
 }
 
-func (f *WrapProvider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+func (f *WrapProvider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+	}
 }
 
 // ValidateStore checks if the provided store is valid.
@@ -501,4 +503,15 @@ func (c *MockFakeClient) GetAllSecrets(_ context.Context, _ esv1.ExternalSecretF
 func (c *MockFakeClient) Close(_ context.Context) error {
 	c.closeCalled = true
 	return nil
+}
+
+func TestCoarseCapabilities(t *testing.T) {
+	for want, fine := range map[esv1.SecretStoreCoarseCapabilities]esv1.SecretStoreFineCapabilities{
+		esv1.SecretStoreReadOnly:  {esv1.CapabilityGetSecretMap, esv1.CapabilitySecretExists, esv1.CapabilityValidate},
+		esv1.SecretStoreWriteOnly: {esv1.CapabilityPushSecret, esv1.CapabilityDeleteSecret},
+		esv1.SecretStoreReadWrite: {esv1.CapabilityGetAllSecrets, esv1.CapabilityPushSecret},
+		"":                        {esv1.CapabilityDeleteSecret, esv1.CapabilityValidate, esv1.CapabilityClose},
+	} {
+		assert.Equal(t, want, coarseCapabilities(fine), "fine capabilities %v", fine)
+	}
 }

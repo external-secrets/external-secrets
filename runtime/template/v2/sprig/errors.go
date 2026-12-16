@@ -12,4 +12,5 @@ var (
 	errInvalidConstraint = errors.New("invalid version constraint")
 	errInvalidIP         = errors.New("invalid IP address")
 	errInvalidDNS        = errors.New("invalid DNS input")
+	errInvalidCiphertext = errors.New("invalid ciphertext")
 )
