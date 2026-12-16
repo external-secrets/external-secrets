@@ -1401,6 +1401,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#generatorstate-create-failure-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GeneratorState create failure behavior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#example-manifests" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5189,6 +5200,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#generatorstate-create-failure-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GeneratorState create failure behavior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#example-manifests" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5263,6 +5285,10 @@
 <p>The Grafana generator creates short-lived <a href="https://grafana.com/docs/grafana/latest/administration/service-accounts/">Grafana Service Account Tokens</a>.
 It creates or reuses a Grafana service account (not a Kubernetes ServiceAccount) and generates a new API token for it.
 When the ExternalSecret is deleted, the generated token is cleaned up automatically. Note that the Grafana service account itself is not deleted.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The controller should have <code>--enable-generator-state</code> set to <code>true</code> (the default) for this provider. Running it without state is not supported and can lead to token persisting in grafana. See also the section <code>GeneratorState create failure behavior</code>.</p>
+</div>
 <h2 id="authentication">Authentication</h2>
 <p>You can authenticate against the Grafana instance using either a service account token or basic auth credentials.
 The credentials must have sufficient permissions to create service accounts and tokens.
@@ -5287,6 +5313,17 @@ See the <a href="https://grafana.com/docs/grafana/latest/administration/roles-an
 </tr>
 </tbody>
 </table>
+<h2 id="generatorstate-create-failure-behavior">GeneratorState create failure behavior</h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Read more details about RBAC of <code>GeneratorState</code> in <a href="../../../guides/security-best-practices/#generatorstate-is-an-admin-resource">GeneratorState is an admin resource</a></p>
+</div>
+<p>The controller needs full access to <code>generatorstates</code> , which the Helm chart grants. If it is not allowed to create them, the token is created in Grafana but not recorded in state:</p>
+<ul>
+<li>The token is never deleted, and every retry or refresh creates another one. They only expire if <code>spec.serviceAccount.secondsToLive</code> is set.</li>
+<li>An <code>ExternalSecret</code> reports the error in its status and does not update its target Secret.</li>
+<li>A <code>PushSecret</code> only logs the error and still pushes the token.</li>
+</ul>
 <h2 id="example-manifests">Example Manifests</h2>
 <p>Regardless of the authentication method, the credentials (token or user) must have permissions to manage service accounts and tokens in Grafana.
 The simplest approach is to use the <code>Admin</code> role.

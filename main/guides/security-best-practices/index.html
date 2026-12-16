@@ -2692,6 +2692,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Role-Based Access Control (RBAC)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#generatorstate-is-an-admin-resource" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GeneratorState is an admin resource
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#restrict-generatorstate-writes-with-an-admission-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Restrict GeneratorState writes with an admission policy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5525,6 +5553,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Role-Based Access Control (RBAC)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#generatorstate-is-an-admin-resource" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GeneratorState is an admin resource
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#restrict-generatorstate-writes-with-an-admission-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Restrict GeneratorState writes with an admission policy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5856,8 +5912,39 @@ The core controller will issue error logs if the CRD is not installed but the re
 <li>Restrict access to (Cluster)ExternalSecret and (Cluster)SecretStore resources.</li>
 <li>Limit access to aggregated ClusterRoles (view/edit/admin) as needed.</li>
 <li>If necessary, deploy ESO with scoped RBAC or within a specific namespace.</li>
+<li>Do not grant write access to <code>GeneratorState</code> resources (see below).</li>
 </ul>
 <p>By carefully managing RBAC permissions and scoping the External Secrets Operator appropriately, you can enhance the security of your Kubernetes cluster.</p>
+<h3 id="generatorstate-is-an-admin-resource">GeneratorState is an admin resource</h3>
+<p>Some generators, such as <a href="../../api/generator/gitlab/">GitLab Deploy Token</a> and <a href="../../api/generator/grafana/">Grafana</a>, create a credential that must be revoked later. The controller records each of them in a <code>GeneratorState</code> object: a copy of the generator manifest and the state the generator returned. When a <code>GeneratorState</code> is deleted, the controller runs the generator's cleanup from that copy, with its own privileges.</p>
+<p>Only the controller writes <code>GeneratorState</code> objects. Every write verb on <code>generatorstates</code> is an administrative permission:</p>
+<ul>
+<li><code>create</code> and <code>update</code> let their holder choose the manifest the cleanup runs from. The controller then reads the Secret that this manifest names in the namespace, and sends it as a credential to the endpoint that this manifest names. This amounts to read access to the Secrets of the namespace.</li>
+<li><code>update</code> and <code>delete</code> let their holder revoke credentials that workloads still use.</li>
+</ul>
+<p>Do not grant these verbs to users or workloads. The Helm chart grants them through its <code>generatorstate</code> role only, which is aggregated to the Kubernetes <code>admin</code> ClusterRole unless <code>rbac.aggregateToAdmin</code> is disabled. The <code>edit</code> role of the chart does not grant them. It still grants write access to <code>ExternalSecret</code>, <code>SecretStore</code> and the generators, which must be restricted for the same reason.</p>
+<h3 id="restrict-generatorstate-writes-with-an-admission-policy">Restrict GeneratorState writes with an admission policy</h3>
+<p>The Helm chart can install a <a href="https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/">ValidatingAdmissionPolicy</a> that enforces this at admission, whatever RBAC grants. It is disabled by default:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">generatorStatePolicy</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">create</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</code></pre></div>
+<p>With the policy, only the controller's ServiceAccount can create a <code>GeneratorState</code> or change its <code>spec.resource</code> and <code>spec.state</code>. Deletes, and updates that leave these two fields unchanged, stay open, so that garbage collection and removing a stuck finalizer keep working. A holder of <code>delete</code> can therefore still revoke a credential early.</p>
+<p><strong>Enable it if you run a single controller.</strong></p>
+<p>If you run several controllers, the API server only admits a write that passes every policy covering its namespace. Each release that enables the policy must therefore admit every controller that creates <code>GeneratorState</code> objects in the namespaces its policy covers:</p>
+<ul>
+<li>A cluster-wide controller installs a policy that covers all namespaces. List the ServiceAccounts of the other controllers in <code>generatorStatePolicy.additionalUsernames</code>.</li>
+<li>A controller scoped with <code>scopedNamespace</code> or <code>scopedRBAC</code> installs a policy that covers its own namespace only. Scoped controllers in different namespaces need no extra configuration.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="nt">generatorStatePolicy</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">create</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">  </span><span class="nt">additionalUsernames</span><span class="p">:</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">system:serviceaccount:&lt;namespace&gt;:&lt;name&gt;</span>
+</code></pre></div>
+<p>Listing a ServiceAccount grants it nothing: RBAC still decides what it can do.</p>
+<div class="admonition warning">
+<p class="admonition-title">A denied controller leaves credentials behind</p>
+<p>A controller that a policy does not admit is denied when it records a credential it has just created at the provider. That credential is then never revoked, and every retry or refresh creates another one. An <code>ExternalSecret</code> reports the error in its status and does not update its target Secret. A <code>PushSecret</code> only logs the error and still pushes the value. Check <code>additionalUsernames</code> in every release before enabling the policy, and whenever you add a controller.</p>
+</div>
 <h2 id="remove-other-access-to-your-secrets">Remove other access to your Secrets</h2>
 <p>If you use External-Secrets operator to sync your secrets, your workloads might not need to write/delete secrets anymore! Think about restricting that right to other service accounts. Especially since someone with ES access can write/delete the Secrets.
 For deletion, remember that granting an access to the metadata of the Secrets is the equivalent of granting the deletion of the secrets (setting an ownerReference to delete).</p>

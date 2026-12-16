@@ -1659,6 +1659,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#generatorstate-create-failure-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GeneratorState create failure behavior
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#example-manifest" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5234,6 +5245,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#generatorstate-create-failure-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GeneratorState create failure behavior
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#example-manifest" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5289,6 +5311,10 @@
 <li><code>username</code>: the deploy token username (the value of <code>spec.username</code>, or the <code>gitlab+deploy-token-{n}</code> value GitLab assigns when <code>username</code> is omitted).</li>
 <li><code>token</code>: the deploy token value.</li>
 </ul>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The controller should have <code>--enable-generator-state</code> set to <code>true</code> (the default) for this provider. Running it without state is not supported and can lead to deploy token persisting in gitlab. See also the section <code>GeneratorState create failure behavior</code>.</p>
+</div>
 <h3 id="authentication">Authentication</h3>
 <p>The generator authenticates against the GitLab API with an access token (personal, group, or project) that has the <code>api</code> scope and at least the <strong>Maintainer</strong> role on the target project (or <strong>Owner</strong> on the target group). Store that token in a Kubernetes secret and reference it from <code>spec.auth.token.secretRef</code>.</p>
 <div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>create<span class="w"> </span>secret<span class="w"> </span>generic<span class="w"> </span>gitlab-api-token<span class="w"> </span>--from-literal<span class="o">=</span><span class="nv">token</span><span class="o">=</span>glpat-xxxxxxxxxxxx
@@ -5299,6 +5325,17 @@
 <p><code>spec.scopes</code> requires at least one of: <code>read_repository</code>, <code>read_registry</code>, <code>write_registry</code>, <code>read_package_registry</code>, <code>write_package_registry</code>. Projects additionally support <code>read_virtual_registry</code> and <code>write_virtual_registry</code>.</p>
 <h3 id="token-lifecycle">Token lifecycle</h3>
 <p>GitLab deploy tokens are persistent: unlike short-lived tokens they are not garbage-collected by GitLab on their own. This generator therefore records the created token ID in its generator state and <strong>revokes the previous token</strong> whenever the value is regenerated (on refresh) and when the consuming <code>ExternalSecret</code> is deleted. Set <code>spec.expiresAt</code> if you also want GitLab to expire the token server-side as a backstop.</p>
+<h3 id="generatorstate-create-failure-behavior">GeneratorState create failure behavior</h3>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Read more details about RBAC of <code>GeneratorState</code> in <a href="../../../guides/security-best-practices/#generatorstate-is-an-admin-resource">GeneratorState is an admin resource</a></p>
+</div>
+<p>The controller needs full access to <code>generatorstates</code>, which the Helm chart grants. If it is not allowed to create them, the deploy token is created in GitLab but not recorded in state:</p>
+<ul>
+<li>The token is never revoked, and every retry or refresh creates another one. They only go away if <code>spec.expiresAt</code> is set.</li>
+<li>An <code>ExternalSecret</code> reports the error in its status and does not update its target Secret.</li>
+<li>A <code>PushSecret</code> only logs the error and still pushes the token.</li>
+</ul>
 <h3 id="example-manifest">Example Manifest</h3>
 <div class="highlight"><pre><span></span><code><span class="c1"># 1. Create a GitLab access token (personal, group, or project) with the `api`</span>
 <span class="c1">#    scope and at least the Maintainer role on the target project / group.</span>
