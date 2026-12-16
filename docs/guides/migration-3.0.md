@@ -399,7 +399,7 @@ Read access does not change: `external-secrets-view` is still aggregated to `vie
 
 * Deletes are denied too. A user can no longer uninstall a Helm release that contains a `SecretStore` or a generator, nor let a GitOps tool prune one. Depending on the tool, one denied object fails the whole sync.
 * A namespace admin can no longer delete a `GeneratorState` or remove its finalizer. No role of the chart lets a user create one anymore. See [GeneratorState is an admin resource](security-best-practices.md#generatorstate-is-an-admin-resource).
-* The access is only removed once every release in the cluster runs 3.0. Kubernetes adds up the rules of all the ClusterRoles aggregated to `edit`: a second release that still runs 2.x keeps granting everything.
+* The access through `edit` and `admin` is only removed once every release in the cluster runs 3.0. Kubernetes adds up the rules of all the ClusterRoles aggregated to them: a second release that still runs 2.x keeps granting everything.
 * Whoever installs the chart must hold the permissions of the roles it creates. `external-secrets-platform-admin` adds `create`, `delete` and `deletecollection` on `clusterexternalsecrets` to them. An installer that is not `cluster-admin` and lacks them fails with:
 
     ```
@@ -419,14 +419,17 @@ kubectl get rolebindings,clusterrolebindings --all-namespaces -o json \
       | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) -> \(.roleRef.name): \([.subjects[]? | "\(.kind)/\(.name)"] | join(", "))"'
 ```
 
+The command does not know the ClusterRoles that you created yourself. If one of them aggregates the same roles as `edit` or `admin`, add its name to the list: its subjects are affected too.
+
 A subject listed there is only affected if it writes one of the resources that moved. Your GitOps repositories and your audit logs tell you which ones do. To list what a subject is allowed to do on the resources of External Secrets Operator:
 
 ```bash
-kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep external-secrets.io
-kubectl auth can-i --list -n <namespace> --as=system:serviceaccount:<namespace>:<name> | grep external-secrets.io
+kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep -E 'external-secrets\.io|^[^ ]*\*'
+kubectl auth can-i --list -n <namespace> --as=system:serviceaccount:<namespace>:<name> | grep -E 'external-secrets\.io|^[^ ]*\*'
 ```
 
 `--as` does not carry the groups of a user: add one `--as-group` for each of their groups.
+A line with a `*` in its resource, like `*.*`, does not come from the chart: that subject has a role with wildcards, and keeps the access it gives.
 
 ### Grant access again
 
@@ -454,15 +457,16 @@ With `scopedRBAC: true` the chart creates Roles in the scoped namespace instead 
 List again what a user of a namespace is allowed to do:
 
 ```bash
-kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep external-secrets.io
+kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep -E 'external-secrets\.io|^[^ ]*\*'
 ```
 
-Only `externalsecrets` and `pushsecrets` may show more than `get`, `list` and `watch`. If another resource does, look for the ClusterRole that still grants it through aggregation. For `secretstores`:
+Apart from the lines with a `*`, only `externalsecrets` and `pushsecrets` may show more than `get`, `list` and `watch`. If another resource does, list the ClusterRoles that grant it. For `secretstores`:
 
 ```bash
-kubectl get clusterroles -l rbac.authorization.k8s.io/aggregate-to-edit=true -o json \
+kubectl get clusterroles -o json \
   | jq -r '.items[] | select(any(.rules[]?; (.resources // [] | index("secretstores")) and (.verbs | index("create")))) | .metadata.name'
 ```
 
+`external-secrets-platform-admin` is expected in that list. `edit` or `admin` is listed when another ClusterRole is still aggregated to it, and that ClusterRole is listed too.
 It is either another release of the chart that still runs 2.x, or a role that does not come from the chart.
-If the command lists nothing, the access does not come from aggregation: a binding gives this user another role that allows it.
+If only `external-secrets-platform-admin` is listed, a binding gives it to this user, or a Role of the namespace grants the access.
