@@ -572,6 +572,7 @@ CEL rules on the runtime config (content-only; the flag check is runtime):
 | `ClusterRuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.__namespace__)` | `caRef.namespace` is required on `ClusterRuntimeConfig` |
 | `!has(self.auth) \|\| !has(self.auth.serviceAccountToken) \|\| !has(self.tls) \|\| !has(self.tls.insecureSkipVerify) \|\| !self.tls.insecureSkipVerify` | a ServiceAccount token is never sent to an unverified server |
 | `RuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience)` | `serviceAccountToken.audience` is only allowed on `ClusterRuntimeConfig` |
+| `ClusterRuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience) \|\| !self.spec.auth.serviceAccountToken.audience.startsWith('runtimeconfig/')` | `serviceAccountToken.audience` must not take the `runtimeconfig/` form of a namespaced runtime config |
 
 #### Examples
 

@@ -71,6 +71,9 @@ apart.
   R19 in [VALIDATION.md](./VALIDATION.md)). A tenant therefore cannot make the
   core mint a token for someone else's runtime config and send it to an
   endpoint the tenant controls.
+- The override cannot take the `runtimeconfig/` form (CEL, R20), so a
+  `ClusterRuntimeConfig` never shares a namespaced runtime config's audience,
+  and the namespace rule below never applies to it.
 - A provider middleware that serves several clusters does not need audiences
   that differ per cluster. It accepts audiences per trusted issuer, and each
   cluster is a different issuer with different keys: a token from cluster B
@@ -172,7 +175,7 @@ document gives its audience its meaning.
 ```go
 type ServiceAccountTokenAuth struct {
 	// Default: <kind>/<namespace>/<name> of the runtime config.
-	// ClusterRuntimeConfig only (CEL, R19).
+	// ClusterRuntimeConfig only (CEL, R19), never runtimeconfig/... (R20).
 	Audience string
 }
 ```

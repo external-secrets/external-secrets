@@ -203,7 +203,7 @@ checks each optional parent before its children (for example `spec` on a
 | Set | Rules | Lands | Why |
 | --- | --- | --- | --- |
 | Before v2 | E1–E11, S1, S2 | in the webhook-to-CEL cleanup, before v2 work starts | They copy the webhook's checks onto fields that exist today. v2 does not depend on them; removing the webhook does. |
-| With v2 | S3–S9, R1–R19, G1–G10 | in the v2 PRs that add the fields they check | They validate fields v2 adds: `providerConfig`, `runtimeRef`, the runtime configs, and out-of-process generators. S3 also replaces the schema's `required` on `spec.provider`. |
+| With v2 | S3–S9, R1–R20, G1–G10 | in the v2 PRs that add the fields they check | They validate fields v2 adds: `providerConfig`, `runtimeRef`, the runtime configs, and out-of-process generators. S3 also replaces the schema's `required` on `spec.provider`. |
 
 The two sets touch the same Go types but never the same fields, so they do
 not contradict each other; landing the first set early only avoids merge
@@ -285,6 +285,7 @@ first eight, and R18, sit on the shared spec type, the rest on the root types.
 | R17 | `ClusterRuntimeConfig` root | `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.__namespace__)` | caRef.namespace is required on ClusterRuntimeConfig |
 | R18 | `RuntimeConfigSpec` | `!has(self.auth) \|\| !has(self.auth.serviceAccountToken) \|\| !has(self.tls) \|\| !has(self.tls.insecureSkipVerify) \|\| !self.tls.insecureSkipVerify` | a ServiceAccount token is never sent to an unverified server |
 | R19 | `RuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience)` | serviceAccountToken.audience is only allowed on ClusterRuntimeConfig |
+| R20 | `ClusterRuntimeConfig` root | `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience) \|\| !self.spec.auth.serviceAccountToken.audience.startsWith('runtimeconfig/')` | serviceAccountToken.audience must not take the runtimeconfig/ form of a namespaced runtime config |
 
 ### Generators
 

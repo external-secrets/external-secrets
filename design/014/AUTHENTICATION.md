@@ -688,7 +688,7 @@ signer denial, a hot-reload failure, and token rejections from a known caller.
 The runtime config fields stay as [API.md](./API.md) defines them. This
 design changes who issues `Managed` certificates and implements the reserved
 `auth.serviceAccountToken`. Together with [AUTHORIZATION.md](./AUTHORIZATION.md),
-it adds two CEL rules (R18, R19) and one condition reason
+it adds three CEL rules (R18–R20) and one condition reason
 (`AuthMethodNotAllowed`). Anything else new, such as a service mesh or other
 token sources, waits for an API change of its own.
 
