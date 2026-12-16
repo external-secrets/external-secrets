@@ -925,9 +925,9 @@ func TestDeleteSecret(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	// The provider implements PushSecret, DeleteSecret, and SecretExists, so it
-	// must advertise ReadWrite; otherwise ESO skips push operations entirely.
+	// must advertise them; otherwise ESO skips push operations entirely.
 	p := &Provider{}
-	require.Equal(t, esv1.SecretStoreReadWrite, p.Capabilities())
+	require.Subset(t, p.Capabilities(nil), []string{esv1.CapabilityPushSecret, esv1.CapabilityDeleteSecret, esv1.CapabilitySecretExists})
 }
 
 // newDescribeItemServer serves a single canned response for /describe-item and
