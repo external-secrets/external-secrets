@@ -122,8 +122,51 @@ To ensure a secure RBAC configuration, consider the following checklist:
 * Restrict access to (Cluster)ExternalSecret and (Cluster)SecretStore resources.
 * Limit access to aggregated ClusterRoles (view/edit/admin) as needed.
 * If necessary, deploy ESO with scoped RBAC or within a specific namespace.
+* Do not grant write access to `GeneratorState` resources (see below).
 
 By carefully managing RBAC permissions and scoping the External Secrets Operator appropriately, you can enhance the security of your Kubernetes cluster.
+
+### GeneratorState is an admin resource
+
+Some generators, such as [GitLab Deploy Token](../api/generator/gitlab.md) and [Grafana](../api/generator/grafana.md), create a credential that must be revoked later. The controller records each of them in a `GeneratorState` object: a copy of the generator manifest and the state the generator returned. When a `GeneratorState` is deleted, the controller runs the generator's cleanup from that copy, with its own privileges.
+
+Only the controller writes `GeneratorState` objects. Every write verb on `generatorstates` is an administrative permission:
+
+* `create` and `update` let their holder choose the manifest the cleanup runs from. The controller then reads the Secret that this manifest names in the namespace, and sends it as a credential to the endpoint that this manifest names. This amounts to read access to the Secrets of the namespace.
+* `update` and `delete` let their holder revoke credentials that workloads still use.
+
+Do not grant these verbs to users or workloads. The Helm chart grants them through its `generatorstate` role only, which is aggregated to the Kubernetes `admin` ClusterRole unless `rbac.aggregateToAdmin` is disabled. The `edit` role of the chart does not grant them. It still grants write access to `ExternalSecret`, `SecretStore` and the generators, which must be restricted for the same reason.
+
+### Restrict GeneratorState writes with an admission policy
+
+The Helm chart can install a [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) that enforces this at admission, whatever RBAC grants. It is disabled by default:
+
+```yaml
+generatorStatePolicy:
+  create: true
+```
+
+With the policy, only the controller's ServiceAccount can create a `GeneratorState` or change its `spec.resource` and `spec.state`. Deletes, and updates that leave these two fields unchanged, stay open, so that garbage collection and removing a stuck finalizer keep working. A holder of `delete` can therefore still revoke a credential early.
+
+**Enable it if you run a single controller.**
+
+If you run several controllers, the API server only admits a write that passes every policy covering its namespace. Each release that enables the policy must therefore admit every controller that creates `GeneratorState` objects in the namespaces its policy covers:
+
+* A cluster-wide controller installs a policy that covers all namespaces. List the ServiceAccounts of the other controllers in `generatorStatePolicy.additionalUsernames`.
+* A controller scoped with `scopedNamespace` or `scopedRBAC` installs a policy that covers its own namespace only. Scoped controllers in different namespaces need no extra configuration.
+
+```yaml
+generatorStatePolicy:
+  create: true
+  additionalUsernames:
+    - system:serviceaccount:<namespace>:<name>
+```
+
+Listing a ServiceAccount grants it nothing: RBAC still decides what it can do.
+
+!!! warning "A denied controller leaves credentials behind"
+
+    A controller that a policy does not admit is denied when it records a credential it has just created at the provider. That credential is then never revoked, and every retry or refresh creates another one. An `ExternalSecret` reports the error in its status and does not update its target Secret. A `PushSecret` only logs the error and still pushes the value. Check `additionalUsernames` in every release before enabling the policy, and whenever you add a controller.
 
 ## Remove other access to your Secrets
 

@@ -442,9 +442,6 @@
                 },
                 "createSecretStore": {
                     "type": "boolean"
-                },
-                "unsafeServeV1Beta1": {
-                    "type": "boolean"
                 }
             }
         },
@@ -489,6 +486,17 @@
         },
         "fullnameOverride": {
             "type": "string"
+        },
+        "generatorStatePolicy": {
+            "type": "object",
+            "properties": {
+                "additionalUsernames": {
+                    "type": "array"
+                },
+                "create": {
+                    "type": "boolean"
+                }
+            }
         },
         "genericTargets": {
             "type": "object",

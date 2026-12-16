@@ -397,7 +397,7 @@ func TestValidate(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	pc := Providerchef{}
-	capabilities := pc.Capabilities()
+	capabilities := pc.Capabilities(nil)
 	t.Log(capabilities)
 }
 

@@ -1,5 +1,8 @@
 # Upgrading CRD versions
 
+!!! warning "Historical guide"
+    The `external-secrets.io/v1beta1` version of ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore is removed in release 3.0. Read the [migration guide for 3.0 release](migration-3.0.md) before upgrading.
+
 From version v0.5.0, `v1alpha1` version is deprecated, and `v1beta1` is in place. This guide will cover the main differences between the two versions, and a procedure on how to safely upgrade it.
 
 ## Differences between versions
