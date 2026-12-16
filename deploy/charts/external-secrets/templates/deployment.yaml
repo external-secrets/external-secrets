@@ -123,7 +123,7 @@ spec:
           - --enable-http2=true
           {{- end }}
           {{- if .Values.tls.minVersion }}
-          - --tls-min-version={{ .Values.tls.minVersion }}
+          - --tls-min-version={{ include "external-secrets.tlsMinVersion" .Values.tls.minVersion }}
           {{- end }}
           {{- if .Values.tls.ciphers }}
           - --tls-ciphers={{ .Values.tls.ciphers }}

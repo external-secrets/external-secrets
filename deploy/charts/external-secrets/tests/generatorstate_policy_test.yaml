@@ -1,0 +1,57 @@
+suite: test generatorstate admission policy
+templates:
+  - generatorstate-policy.yaml
+release:
+  namespace: eso
+set:
+  serviceAccount.name: eso-sa
+tests:
+  - it: should not create the policy by default
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should admit only the controller service account in all namespaces
+    set:
+      generatorStatePolicy.create: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.variables[0].expression
+          value: request.userInfo.username in ["system:serviceaccount:eso:eso-sa"]
+        documentIndex: 0
+      - equal:
+          path: spec.policyName
+          value: RELEASE-NAME-external-secrets-generatorstate
+        documentIndex: 1
+      - notExists:
+          path: spec.matchResources
+        documentIndex: 1
+  - it: should admit the additional usernames
+    set:
+      generatorStatePolicy.create: true
+      generatorStatePolicy.additionalUsernames:
+        - system:serviceaccount:eso-b:external-secrets
+    asserts:
+      - equal:
+          path: spec.variables[0].expression
+          value: request.userInfo.username in ["system:serviceaccount:eso:eso-sa","system:serviceaccount:eso-b:external-secrets"]
+        documentIndex: 0
+  - it: should cover only its namespace and carry it in its name when scoped
+    set:
+      generatorStatePolicy.create: true
+      scopedRBAC: true
+      scopedNamespace: team-a
+    asserts:
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-generatorstate-team-a
+        documentIndex: 0
+      - equal:
+          path: spec.policyName
+          value: RELEASE-NAME-external-secrets-generatorstate-team-a
+        documentIndex: 1
+      - equal:
+          path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: team-a
+        documentIndex: 1
