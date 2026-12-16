@@ -19,8 +19,10 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +38,7 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
+	"github.com/external-secrets/external-secrets/runtime/conditional"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
 	"github.com/external-secrets/external-secrets/runtime/template/v2"
@@ -44,10 +47,12 @@ import (
 // Webhook implements functionality to interact with webhook endpoints
 // to retrieve and push secrets.
 type Webhook struct {
-	Kube          client.Client
-	Namespace     string
-	StoreKind     string
-	HTTP          *http.Client
+	Kube      client.Client
+	Namespace string
+	StoreKind string
+	HTTP      *http.Client
+	// StoreIdentity names the store generation requests are made for, e.g. UID and generation.
+	StoreIdentity string
 	EnforceLabels bool
 	ClusterScoped bool
 }
@@ -296,7 +301,21 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 		}
 	}
 
-	resp, err := w.HTTP.Do(req)
+	client := w.HTTP
+	state := conditional.From(ctx)
+	eligible := state != nil && method == http.MethodGet
+	sent := false
+	redirected := false
+	if eligible {
+		var storeKey string
+		if storeKey, err = w.conditionalStoreKey(provider, data); err != nil {
+			return nil, err
+		}
+		sent = state.Prepare(req, storeKey)
+		client = noValidatorRedirects(w.HTTP, &redirected)
+	}
+
+	resp, err := client.Do(req)
 	metrics.ObserveAPICall(ProviderWebhook, CallWebhookHTTPReq, err)
 	if err != nil {
 		return nil, fmt.Errorf("failed to call endpoint: %w", err)
@@ -309,6 +328,9 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	}
 
 	if resp.StatusCode == http.StatusNotModified {
+		if sent && !redirected {
+			state.NotModified()
+		}
 		return nil, esv1.NotModifiedError{}
 	}
 
@@ -325,7 +347,52 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	if int64(len(body)) > responseBodySize {
 		return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
 	}
+	// A validator that came through a redirect describes the redirect target,
+	// not the configured URL, so it must never be replayed against that URL.
+	if eligible && !redirected {
+		state.Record(resp.Header.Get("ETag"))
+	}
 	return body, nil
+}
+
+// conditionalStoreKey identifies everything besides the rendered request that
+// can change a response: the store (UID and generation), the namespace, the
+// webhook spec including the rendered result jsonPath, and the request body.
+// Only a digest is handed over, so no credential material is persisted.
+func (w *Webhook) conditionalStoreKey(provider *Spec, body []byte) (string, error) {
+	spec, err := json.Marshal(provider)
+	if err != nil {
+		return "", fmt.Errorf("failed to encode webhook spec: %w", err)
+	}
+	h := sha256.New()
+	for _, part := range [][]byte{[]byte(w.Namespace), spec, body} {
+		_, _ = fmt.Fprintf(h, "%d:", len(part))
+		_, _ = h.Write(part)
+	}
+	return w.StoreIdentity + "/" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// maxRedirects mirrors the net/http default redirect policy.
+const maxRedirects = 10
+
+// noValidatorRedirects returns a client that follows redirects like base does,
+// but drops conditional headers from redirected requests and reports through
+// redirected that one happened.
+func noValidatorRedirects(base *http.Client, redirected *bool) *http.Client {
+	c := *base
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		*redirected = true
+		r.Header.Del("If-None-Match")
+		r.Header.Del("If-Modified-Since")
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(r, via)
+		}
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		return nil
+	}
+	return &c
 }
 
 // ReqAddHeaders adds headers to an HTTP request based on provider configuration.

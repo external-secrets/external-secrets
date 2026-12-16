@@ -70,9 +70,10 @@ func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabil
 // NewClient creates a new WebHook client for accessing secrets.
 func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube client.Client, namespace string) (esv1.SecretsClient, error) {
 	wh := webhook.Webhook{
-		Kube:      kube,
-		Namespace: namespace,
-		StoreKind: store.GetObjectKind().GroupVersionKind().Kind,
+		Kube:          kube,
+		Namespace:     namespace,
+		StoreKind:     store.GetObjectKind().GroupVersionKind().Kind,
+		StoreIdentity: fmt.Sprintf("%s/%d", store.GetUID(), store.GetGeneration()),
 	}
 	whClient := &WebHook{
 		store:     store,
@@ -235,16 +236,17 @@ func (w *WebHook) GetSecret(ctx context.Context, ref esv1.ExternalSecretDataRemo
 	if err != nil {
 		return nil, fmt.Errorf(errFailedToGetStore, err)
 	}
-	result, err := w.wh.GetWebhookData(ctx, provider, &ref)
-	if err != nil {
-		return nil, err
-	}
-	// Only parse as json if we have a jsonpath set
 	data, err := w.wh.GetTemplateData(ctx, &ref, provider.Secrets, false)
 	if err != nil {
 		return nil, err
 	}
+	// Render the jsonPath before the request so the conditional store identity covers it.
 	resultJSONPath, err := webhook.ExecuteTemplateString(provider.Result.JSONPath, data)
+	if err != nil {
+		return nil, err
+	}
+	provider.Result.JSONPath = resultJSONPath
+	result, err := w.wh.GetWebhookData(ctx, provider, &ref)
 	if err != nil {
 		return nil, err
 	}
