@@ -437,8 +437,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	}()
 
 	// retrieve the provider secret data.
-	dataMap, err := r.GetProviderSecretData(ctx, externalSecret)
+	// NOTE: when opted in, the provider may answer "not modified" to a conditional request.
+	fetchCtx, fetchState := beginConditionalFetch(ctx, externalSecret, secretName, existingSecret)
+	dataMap, err := r.GetProviderSecretData(fetchCtx, externalSecret)
 	if err != nil {
+		if isConditionalHit(fetchState, err) {
+			r.markAsDone(externalSecret, start, log, esv1.ConditionReasonSecretSynced, msgSynced)
+			return r.getRequeueResult(externalSecret), nil
+		}
 		r.markAsFailed(msgErrorGetSecretData, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
 		return ctrl.Result{}, err
 	}
@@ -490,6 +496,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		}
 	}
 
+	// appliedHash is what the last mutation applied; it is committed once the secret was written.
+	var appliedHash string
+
 	// mutationFunc is a function which can be applied to a secret to make it match the desired state.
 	mutationFunc := func(secret *v1.Secret) error {
 		// initialize maps within the secret so it's safe to set values
@@ -538,6 +547,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 
 		secret.Labels[esv1.LabelManaged] = esv1.LabelManagedValue
 		secret.Annotations[esv1.AnnotationDataHash] = esutils.ObjectHash(secret.Data)
+		appliedHash = appliedConditionalHash(externalSecret, secret)
 
 		return validateSecretCandidate(secret)
 	}
@@ -623,6 +633,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		r.markAsFailed(msgErrorUpdateSecret, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
 		return ctrl.Result{}, err
 	}
+
+	fetchState.Commit(appliedHash)
 
 	r.markAsDone(externalSecret, start, log, esv1.ConditionReasonSecretSynced, msgSynced)
 	return r.getRequeueResult(externalSecret), nil
