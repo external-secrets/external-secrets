@@ -101,7 +101,6 @@ should configure custom lease name when leaderElectionID is set:
         resources:
           - namespaces
         verbs:
-          - update
           - patch
       - apiGroups:
           - ""

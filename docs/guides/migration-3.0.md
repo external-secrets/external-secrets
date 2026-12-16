@@ -1,9 +1,13 @@
 # Migration guide for 3.0 release
 
-Release 3.0 removes the `external-secrets.io/v1beta1` API version from the `ExternalSecret`, `ClusterExternalSecret`, `SecretStore` and `ClusterSecretStore` CRDs. `v1` is the only version left for these kinds. The Go package `apis/externalsecrets/v1beta1` is removed with it. So is the Helm value `crds.unsafeServeV1Beta1`: the 3.0 chart fails to install while that value is still `true`.
+Big items are:
+- Removal of v1beta1
+- Removal of finalizers on namespaces
+- Changes in TLS settings. Check the [TLS changes](#tls-changes) before you upgrade.
 
-Up to 2.x the CRDs still listed `v1beta1`, so the Kubernetes API server could read objects that etcd holds in that version. With the 3.0 CRDs it cannot. Check every cluster **before** you upgrade:
+## tl;dr: for v1beta1
 
+Check every cluster **before** you upgrade:
 1. [Find out which case applies to you](#which-case-applies-to-you).
 2. If `v1beta1` is still served, [move every client to `v1`](#if-you-were-still-serving-v1beta1) and remove `crds.unsafeServeV1Beta1` from your values.
 3. If `v1beta1` is still listed in `status.storedVersions`, [migrate the stored objects](#if-you-were-not-serving-v1beta1-but-etcd-still-holds-v1beta1-objects).
@@ -11,16 +15,25 @@ Up to 2.x the CRDs still listed `v1beta1`, so the Kubernetes API server could re
 
 Steps 2 and 3 are done on your current 2.x release.
 
-Release 3.0 also changes TLS settings. Check the [TLS changes](#tls-changes) before you upgrade.
+## tl;dr: for finalizers on namespaces
 
-## History of v1beta1
+If your ESO controller processes `ClusterExternalSecret`s (`processClusterExternalSecret` to true and `scopedRBAC` to false, which are the defaults), you have nothing to do: We automatically clean up the finalizers.
+Otherwise nothing is cleaned up, you have to cleanup manually. See also [cleanup-finalizers-explained](#cleanup-finalizers-explained).
+
+## v1beta1 removal
+
+### History of v1beta1
+
+Release 3.0 finally removes the `external-secrets.io/v1beta1` API version from the `ExternalSecret`, `ClusterExternalSecret`, `SecretStore` and `ClusterSecretStore` CRDs.
+`v1` is the only version left for these kinds. The Go package `apis/externalsecrets/v1beta1` is removed with it.
+So is the Helm value `crds.unsafeServeV1Beta1`: the 3.0 chart fails to install while that value is still `true`.
 
 | Release | Change |
 |---------|--------|
 | v0.16.0 | `v1` is introduced. New and updated objects are persisted in etcd as `v1`. |
 | v0.17.0 | `v1beta1` is deprecated and no longer served. |
 | v1.3.0  | The Helm value `crds.unsafeServeV1Beta1` is added to serve `v1beta1` again for a limited time. |
-| 3.0     | `v1beta1` and `crds.unsafeServeV1Beta1` are removed. The chart fails to install while the value is still `true`. |
+| 3.0     | `v1beta1` and `crds.unsafeServeV1Beta1` are removed. |
 
 ## Which case applies to you
 
@@ -50,11 +63,11 @@ externalsecrets.external-secrets.io
 
 Both cases can apply to the same cluster. `v1` must have `storage=true`: if it does not, you run a release older than v0.16.0 and must upgrade to 2.x first.
 
-## If you were still serving v1beta1
+### If you were still serving v1beta1
 
 This is your case if you installed the chart with `crds.unsafeServeV1Beta1: true`.
 
-### What happens when you upgrade to 3.0
+#### What happens when you upgrade to 3.0 on this v1beta1 case
 
 The chart refuses to install while `crds.unsafeServeV1Beta1` is `true`. Helm stops before anything is applied:
 
@@ -79,7 +92,7 @@ Nothing brings `v1beta1` back: the value has to be removed. Once it is, and the 
     ensure CRDs are installed first
     ```
 
-### What to do before you upgrade
+#### What to do before you upgrade in this case
 
 1. Find what still uses `v1beta1`.
 
@@ -116,13 +129,13 @@ If a Helm release is already stuck after the upgrade, follow the Helm documentat
 
 Then continue with the next section: a cluster that served `v1beta1` usually lists it in `status.storedVersions` too.
 
-## If you were not serving v1beta1, but etcd still holds v1beta1 objects
+### If you were not serving v1beta1, but etcd still holds v1beta1 objects
 
 Kubernetes persists an object in the version that was the storage version at the time of its last write. Before v0.16.0 that was `v1beta1`. An object that was not written since is still held in etcd as `v1beta1`, although the API returns it as `v1`.
 
 For each CRD, the API server records the versions that etcd may hold in `status.storedVersions`. It never removes an entry on its own. A cluster first installed before v0.16.0 therefore lists `v1beta1` until someone removes it, whether such objects are left or not.
 
-### What happens when you upgrade to 3.0
+#### What happens when you upgrade to 3.0 in this case
 
 The API server refuses a CRD that drops a version listed in `status.storedVersions`:
 
@@ -148,7 +161,7 @@ To repair, migrate the stored objects as described below and run the upgrade aga
 
     One such object is enough to fail every list of that kind, which the controller depends on. Such objects can not be deleted either. If this happened to you, apply the 2.x CRDs again: the objects become readable again. Then migrate the stored objects.
 
-### Check for remnants
+#### Check for remnants
 
 `status.storedVersions` tells you that `v1beta1` objects **may** be left, not which ones: the Kubernetes API returns every object as `v1`. Only etcd shows the persisted version.
 
@@ -170,7 +183,7 @@ Every line with `v1beta1` is a remnant. `v1alpha1` lines for `PushSecret` and `C
 
 If you can not reach etcd, as on most managed clusters, skip this check and migrate. The migration is safe to run when there is nothing left to migrate.
 
-### Migrate the stored objects
+#### Migrate the stored objects
 
 Every write through the API persists the object in the current storage version, `v1`. Write each object back unchanged:
 
@@ -220,7 +233,7 @@ These changes do **not** enable HTTPS for metrics automatically. There are no CR
 
 An unset minimum does not force TLS 1.3: Go can negotiate TLS 1.2 or TLS 1.3 with a compatible client. Future ESO builds can inherit changes to Go's defaults. There is no legacy TLS compatibility flag.
 
-#### Helm installations
+### Helm installations
 
 Check all three minimum-version settings:
 
@@ -246,7 +259,7 @@ An empty component override inherits the global value; it does not bypass a none
 The chart refuses `1.0` and `1.1` in these three values when it renders the component that uses them, so `helm upgrade` stops before anything is applied. A disabled webhook or certificate controller does not check its value, so enabling it later can make `helm upgrade` fail.
 It does not inspect `extraArgs`: a legacy value passed there stops the component at startup instead.
 
-#### Manifests and CLI installations
+### Manifests and CLI installations
 
 Remove `--tls-min-version=1.0` and `--tls-min-version=1.1` from container arguments. Either omit the flag to use Go defaults or explicitly select `--tls-min-version=1.2` or `--tls-min-version=1.3`.
 
@@ -278,3 +291,77 @@ The serving TLS flags described above do not configure outbound provider clients
 4. After rollout, check startup logs, webhook admission requests, and HTTPS metrics scrapes. Invalid TLS settings can prevent an affected component from starting.
 
 See the [serving TLS policy](../api/controller-options.md#serving-tls-policy) for the supported configuration.
+
+## ClusterExternalSecret finalizers changes
+
+Since v0.20.0 the controller set two finalizers:
+
+| Finalizer | Set on |
+|-----------|--------|
+| `externalsecrets.external-secrets.io/ces-<name>` | Every namespace selected by the `ClusterExternalSecret` called `<name>`. A long name is shortened. |
+| `externalsecrets.external-secrets.io/clusterexternalsecret-cleanup` | Every `ClusterExternalSecret`. |
+
+Release 3.0 no longer sets them. The namespace finalizer did not prevent the error it was added for, and a namespace that carried it stayed in `Terminating` whenever the controller was not there to remove it. See [#7368](https://github.com/external-secrets/external-secrets/issues/7368).
+
+### What changes
+
+* Deleting a `ClusterExternalSecret` no longer waits for the controller. Kubernetes garbage collection deletes its `ExternalSecret`s through their owner reference. A delete that fails is retried and logged by `kube-controller-manager`, not by External Secrets Operator.
+* `kubectl delete clusterexternalsecret <name> --cascade=orphan` keeps every `ExternalSecret`. Before 3.0 the controller deleted some of them.
+* Deleting a namespace only waits for the ExternalSecret finalizers, not the ClusterExternalSecret's finalizers. Other finalizers from other sources still apply.
+* The controller finds the `ExternalSecret`s to delete by their owner reference, no longer by `status.provisionedNamespaces`. When a namespace is not selected anymore, or when `externalSecretName` changes, every `ExternalSecret` that the `ClusterExternalSecret` owns and no longer wants is deleted, including the ones its status did not list.
+* A failed deletion of an outdated `ExternalSecret` is reported in `status.failedNamespaces` and retried with error backoff, independently of `refreshTime` (including `0`). Creation and updates for that CES are skipped in affected namespaces until deletion is accepted or the obsolete child is already absent; other namespaces and CES objects still reconcile. This does not wait for finalizers or garbage collection to finish.
+* A namespace deleted while the controller creates an `ExternalSecret` or its target in it is no longer reported as a failure: no error is logged, the namespace is not added to `status.failedNamespaces`, and the `ExternalSecret` is not set to `Ready=False`.
+
+### Cleanup finalizers explained
+
+Since v0.20.0 the controller set two finalizers:
+
+| Finalizer | Set on |
+|-----------|--------|
+| `externalsecrets.external-secrets.io/ces-<name>` | Every namespace selected by the `ClusterExternalSecret` called `<name>`. A long name is shortened. |
+| `externalsecrets.external-secrets.io/clusterexternalsecret-cleanup` | Every `ClusterExternalSecret`. |
+
+The namespace finalizer did not prevent the error it was added for, and a namespace that carried it stayed in `Terminating` whenever the controller was not there to remove it. See [#7368](https://github.com/external-secrets/external-secrets/issues/7368).
+
+Releases 3.X no longer set these finalizers.
+
+!!! warning "If you write the RBAC of the controller yourself"
+    Grant `patch` on namespaces until 4.0 if you also run `ClusterExternalSecrets` to allow the removal of such finalizers.
+    Without `patch`, the removal of a finalizer from a namespace fails, and is logged and retried.
+
+For the 3.X releases, if `processClusterExternalSecret` is `true` (the default):
+
+* the chart grants `patch` on namespaces.
+* ESO removes the finalizers on namespaces (whether the `ClusterExternalSecret` that set them still exists or not) that were set before 3.0 release. When doing so, it logs the removal with the name of the namespace processed.
+* ESO removes the finalizer on `ClusterExternalSecrets` that were set before 3.0 release. When doing so, it logs the removal with the name of `ClusterExternalSecret` processed.
+* ESO processes `ClusterExternalSecrets`.
+
+With `processClusterExternalSecret: false` or `scopedRBAC: true`, the processing of `ClusterExternalSecret` is off. No finalizer is removed (that includes namespace finalizers) automatically.
+In this case, check if there are remnants on any of your `ClusterExternalSecrets` or `namespaces`.
+
+```bash
+kubectl get namespaces -o custom-columns=NAME:.metadata.name,FINALIZERS:.metadata.finalizers \
+  | grep 'externalsecrets.external-secrets.io/ces-'
+kubectl get clusterexternalsecrets -o custom-columns=NAME:.metadata.name,FINALIZERS:.metadata.finalizers \
+  | grep 'externalsecrets.external-secrets.io/clusterexternalsecret-cleanup'
+```
+
+No output means that nothing is left, work is done.
+
+If there are some, remove them by hand:
+
+!!! note
+    This shows the finalizers, then use the zero-based index of the one to remove in both `path` values below (the examples assume index `0`).
+    The `test` operation makes the patch fail when that index holds another finalizer.
+    Replace 0 with the index for the ESO finalizer if ESO does not have its finalizer in index 0 in the following commands.
+
+```bash
+# Removing ESO's finalizer on a namespace
+kubectl get namespace <namespace> -o jsonpath='{.metadata.finalizers}'
+kubectl patch namespace <namespace> --type=json \
+  -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/ces-<name>"},{"op":"remove","path":"/metadata/finalizers/0"}]'
+# Removing ESO's finalizer on a ClusterExternalSecret
+kubectl get clusterexternalsecret <name> -o jsonpath='{.metadata.finalizers}'
+kubectl patch clusterexternalsecret <name> --type=json \
+  -p='[{"op":"test","path":"/metadata/finalizers/0","value":"externalsecrets.external-secrets.io/clusterexternalsecret-cleanup"},{"op":"remove","path":"/metadata/finalizers/0"}]'
+```
