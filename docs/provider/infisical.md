@@ -161,7 +161,7 @@ spec:
             key: identityId
           serviceAccountRef:
             name: my-app
-            # Optional: audiences to request for the token
+            # Optional: omitting audiences requests a token valid for the Kubernetes API.
             # audiences:
             #   - infisical
       secretsScope:
@@ -406,7 +406,11 @@ spec:
 
 Set `serviceAccountRef` to request a short-lived JWT from Kubernetes at login. Infisical verifies the signature without calling the cluster's TokenReview API.
 
-For this example, configure the machine identity with the cluster's issuer and public keys or JWKS URL, audience `infisical`, and subject `system:serviceaccount:apps:my-app`. Update static public keys when the cluster rotates signing keys.
+Configure the machine identity with the cluster's issuer and public keys or JWKS URL, audience `infisical`, and subject `system:serviceaccount:apps:my-app`. Update static public keys when the cluster rotates signing keys.
+
+Set `serviceAccountRef.audiences` to a dedicated audience such as `infisical`. If omitted, Kubernetes defaults to the API server's audiences, so the token sent to Infisical can also authenticate to the Kubernetes API.
+
+[Infisical v0.158.0](https://github.com/Infisical/infisical/issues/7462) rejects Kubernetes' array-valued `aud` claim when a bound audience is configured. Removing that constraint leaves the audience unchecked. If you require audience enforcement on this version, use Kubernetes Auth with an allowed audience and TokenReview instead.
 
 In `apps`, create the `my-app` ServiceAccount and a Secret named `jwt-auth-credentials` containing only `identityId`. Grant the operator permission to create `serviceaccounts/token` for `my-app`.
 
