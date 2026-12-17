@@ -95,8 +95,9 @@ middleware.
 **Sharing a provider middleware.** By design, a provider middleware is shared
 in one of two ways:
 
-- **In the cluster**, through one `ClusterRuntimeConfig`, used by
-  `ClusterGenerator`s and by `ClusterSecretStore`s whose `conditions` name the
+- **In the cluster**, through one `ClusterRuntimeConfig`. Any `SecretStore` or
+  namespaced generator may use it, with its own namespace's configuration and
+  credentials, and so may `ClusterSecretStore`s, whose `conditions` name the
   namespaces that may use them. The provider middleware accepts that one
   audience and tells tenants apart on `RequestContext`.
 - **Outside the cluster**, a provider middleware run by someone else and reached
@@ -156,9 +157,9 @@ the request.
 
 The rule never refuses a legitimate call, because the API already guarantees
 it: a namespaced `RuntimeConfig` is resolved only in the referencing object's
-own namespace, a `ClusterSecretStore` or `ClusterGenerator` cannot reference
-one, and a `SecretStore`'s credentials resolve in its own namespace. A replayed
-token therefore reaches only what its owner can already reach with an ordinary
+own namespace, a `ClusterSecretStore` cannot reference one, and a
+`SecretStore`'s credentials resolve in its own namespace. A replayed token
+therefore reaches only what its owner can already reach with an ordinary
 `SecretStore` in that namespace. It cannot be used to collect another runtime
 config's token either: R19 keeps a namespaced `RuntimeConfig` on its own
 audience, and only cluster administrators can change a `ClusterRuntimeConfig`.
@@ -255,7 +256,7 @@ the chart creates, and the ESO core's SPIFFE ID.
 
 | I want to | Then |
 | --- | --- |
-| Share one provider middleware between tenants in the cluster | Point one `ClusterRuntimeConfig` at it, limit the `ClusterSecretStore` to the tenants' namespaces with `conditions`, and authorize each tenant at the request level. |
+| Share one provider middleware between tenants in the cluster | Point one `ClusterRuntimeConfig` at it. Tenants reference it from their own `SecretStore`s, or use a `ClusterSecretStore` limited with `conditions`. Limit which namespaces it serves, if needed, at the request level. |
 | Share one provider middleware outside the cluster | List each tenant's runtime config audience in `Audiences`, and don't accept calls without a token: the certificate alone names no runtime config. A tenant whose runtime config is not listed is then refused. That is the provider middleware's configuration; ESO doesn't enforce it. |
 | Make a runtime config read-only | Key a request-level rule on its audience in the provider middleware's own policy. |
 | Authorize with a policy engine (OPA, Kyverno, Cedar) | Feed it the audience, the certificate identity and `RequestContext` at the request level. |
