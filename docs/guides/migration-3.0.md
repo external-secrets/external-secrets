@@ -416,8 +416,10 @@ Do this on your current 2.x release. List the bindings to the roles that lose ac
 FULLNAME=external-secrets
 kubectl get rolebindings,clusterrolebindings --all-namespaces -o json \
   | jq -r --arg edit "$FULLNAME-edit" '.items[] | select(.roleRef.name | IN("edit", "admin", $edit))
-      | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) -> \(.roleRef.name): \([.subjects[]? | "\(.kind)/\(.name)"] | join(", "))"'
+      | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) -> \(.roleRef.name): \([.subjects[]? | [.kind, .namespace, .name | values] | join("/")] | join(", "))"'
 ```
+
+A ServiceAccount is printed with its own namespace, like `ServiceAccount/ci-system/ci`. It can differ from the namespace of the binding.
 
 The command does not know the ClusterRoles that you created yourself. If one of them aggregates the same roles as `edit` or `admin`, add its name to the list: its subjects are affected too.
 
@@ -425,7 +427,7 @@ A subject listed there is only affected if it writes one of the resources that m
 
 ```bash
 kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep -E 'external-secrets\.io|^[^ ]*\*'
-kubectl auth can-i --list -n <namespace> --as=system:serviceaccount:<namespace>:<name> | grep -E 'external-secrets\.io|^[^ ]*\*'
+kubectl auth can-i --list -n <namespace> --as=system:serviceaccount:<sa-namespace>:<sa-name> | grep -E 'external-secrets\.io|^[^ ]*\*'
 ```
 
 `--as` does not carry the groups of a user: add one `--as-group` for each of their groups.
@@ -460,13 +462,19 @@ List again what a user of a namespace is allowed to do:
 kubectl auth can-i --list -n <namespace> --as=<user> --as-group=<group> | grep -E 'external-secrets\.io|^[^ ]*\*'
 ```
 
-Apart from the lines with a `*`, only `externalsecrets` and `pushsecrets` may show more than `get`, `list` and `watch`. If another resource does, list the ClusterRoles that grant it. For `secretstores`:
+Apart from the lines with a `*`, only `externalsecrets` and `pushsecrets` may show more than `get`, `list` and `watch`.
+If another resource does, you will need to find the role and the bindings.
+
+Analyse the combination for your environment (based on previous helm chart value configurations).
+
+For example, if you want to audit the access to `SecretStores`, you might want to start by listing the `ClusterRoles` that grant it:
 
 ```bash
 kubectl get clusterroles -o json \
-  | jq -r '.items[] | select(any(.rules[]?; (.resources // [] | index("secretstores")) and (.verbs | index("create")))) | .metadata.name'
+  | jq -r '.items[] | select(any(.rules[]?; (.resources // [] | index("secretstores")) and (.verbs - ["get", "list", "watch"] | length > 0))) | .metadata.name'
 ```
 
-`external-secrets-platform-admin` is expected in that list. `edit` or `admin` is listed when another ClusterRole is still aggregated to it, and that ClusterRole is listed too.
-It is either another release of the chart that still runs 2.x, or a role that does not come from the chart.
-If only `external-secrets-platform-admin` is listed, a binding gives it to this user, or a Role of the namespace grants the access.
+`external-secrets-controller` and `external-secrets-platform-admin` are expected in that list. `edit` or `admin` is listed when another ClusterRole is still aggregated to it. Such ClusterRole will be listed too.
+
+These might come from another release of the chart that still runs 2.x, or a role that does not come from the chart.
+If only these two are listed, a binding gives one of them to this user, or a Role of the namespace grants the access.
