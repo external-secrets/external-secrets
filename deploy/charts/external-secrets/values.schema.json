@@ -491,7 +491,10 @@
             "type": "object",
             "properties": {
                 "additionalUsernames": {
-                    "type": "array"
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "create": {
                     "type": "boolean"
