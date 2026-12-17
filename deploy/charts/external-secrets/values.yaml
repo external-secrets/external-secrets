@@ -33,6 +33,8 @@ global:
       # disabled - No modification applied.
       adaptSecurityContext: auto
 
+# -- Number of replicas of the external-secrets controller.
+# When deploying multiple replicas, `leaderElect` should be set to `true`.
 replicaCount: 1
 
 bitwarden-sdk-server:
@@ -69,14 +71,12 @@ crds:
   createClusterPushSecret: true
   # -- If true, create CRDs for Push Secret. If set to false you must also set processPushSecret: false.
   createPushSecret: true
+  # -- Annotations to add to the CRDs. Set `helm.sh/resource-policy: keep` to preserve the CRDs
+  # (and the custom resources they hold) when the release is uninstalled — see the [Preserving CRDs on Helm Uninstall](https://external-secrets.io/latest/guides/preserve-crds-on-helm-uninstall/) guide.
   annotations: {}
   conversion:
     # -- Conversion is disabled by default as we stopped supporting v1alpha1.
     enabled: false
-  # -- If true, enable v1beta1 API version serving for ExternalSecret, ClusterExternalSecret, SecretStore, and ClusterSecretStore CRDs.
-  # v1beta1 is deprecated. Only enable this for backward compatibility if you have existing v1beta1 resources.
-  # Warning: This flag will be removed on 2026.05.01.
-  unsafeServeV1Beta1: false
 
 imagePullSecrets: []
 nameOverride: ""
@@ -138,8 +138,9 @@ openshiftFinalizers: true
 systemAuthDelegator: false
 
 # -- if true, the operator will process cluster external secret. Else, it will ignore them.
-# When enabled, this adds update/patch permissions on namespaces to handle finalizers for proper
-# cleanup during namespace deletion, preventing race conditions with ExternalSecrets.
+# Until 4.0, it then also removes the finalizers that releases before 3.0 set on namespaces and on
+# ClusterExternalSecrets, and gets the patch permission on namespaces to do so (not when scopedRBAC is true).
+# See https://external-secrets.io/latest/guides/migration-3.0/
 processClusterExternalSecret: true
 
 # -- if true, the operator will process cluster push secret. Else, it will ignore them.
@@ -185,17 +186,17 @@ enableHTTP2: false
 # -- TLS security profile settings applied to all controller, webhook, and certController deployments.
 # These can be overridden per-component via webhook.tls and certController.tls.
 tls:
-  # -- Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the Go CLI default applies.
+  # -- Minimum TLS version supported ("1.2" or "1.3"). If empty, Go defaults apply.
   # +docs:property
   minVersion: ""
 
-  # -- Comma-separated list of TLS cipher suites (TLS_CIPHER_SUITE names).
-  # Does not apply to TLS 1.3. If empty, Go defaults apply.
+  # -- Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites().
+  # Insecure suites are rejected. Does not apply to TLS 1.3. If empty, Go defaults apply.
   # +docs:property
   ciphers: ""
 
-  # -- Ordered list of TLS key exchange curves (e.g. X25519, CurveP256, or decimal CurveID).
-  # If empty, Go defaults apply.
+  # -- List of TLS key exchange curves (e.g. X25519, CurveP256, or decimal CurveID).
+  # Go chooses the preference order. If empty, Go defaults apply.
   # +docs:property
   curvePreferences: []
 
@@ -259,6 +260,15 @@ rbac:
 
   # -- Specifies whether permissions are aggregated to the admin ClusterRole
   aggregateToAdmin: true
+
+generatorStatePolicy:
+  # -- If true, create a ValidatingAdmissionPolicy that lets only the controller's ServiceAccount
+  # create a GeneratorState or change its `spec`.
+  # Read the security best practices before enabling it with more than one controller.
+  create: false
+  # -- Usernames of the other controllers that create GeneratorStates in the namespaces
+  # this policy covers, in the form `system:serviceaccount:<namespace>:<name>`.
+  additionalUsernames: []  # @schema item: string
 
 ## -- Extra environment variables to add to container.
 extraEnv: []
@@ -539,15 +549,15 @@ webhook:
   # -- Webhook-specific TLS security profile overrides.
   # When set, these override the global tls.* values for the webhook deployment.
   tls:
-    # -- Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used.
+    # -- Minimum TLS version supported ("1.2" or "1.3"). If empty, the global tls.minVersion is used.
     # +docs:property
     minVersion: ""
 
-    # -- Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used.
+    # -- Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). If empty, the global tls.ciphers is used.
     # +docs:property
     ciphers: ""
 
-    # -- Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used.
+    # -- List of TLS key exchange curves; Go chooses the preference order. If empty, the global tls.curvePreferences is used.
     # +docs:property
     curvePreferences: []
 
@@ -824,6 +834,8 @@ certController:
   # -- Specifies whether a certificate controller deployment be created.
   create: true
   requeueInterval: "5m"
+  # -- Number of replicas of the certificate controller.
+  # When deploying multiple replicas, the top-level `leaderElect` should be set to `true`.
   replicaCount: 1
   # -- Restrict the cert controller's informer cache to CustomResourceDefinitions and
   # ValidatingWebhookConfigurations carrying the `external-secrets.io/component` label.
@@ -839,15 +851,15 @@ certController:
   # -- CertController-specific TLS security profile overrides.
   # When set, these override the global tls.* values for the cert-controller deployment.
   tls:
-    # -- Minimum TLS version supported (e.g. "1.2" or "1.3"). If empty, the global tls.minVersion is used.
+    # -- Minimum TLS version supported ("1.2" or "1.3"). If empty, the global tls.minVersion is used.
     # +docs:property
     minVersion: ""
 
-    # -- Comma-separated list of TLS cipher suites. If empty, the global tls.ciphers is used.
+    # -- Comma-separated list of TLS cipher suites accepted by Go's tls.CipherSuites(). If empty, the global tls.ciphers is used.
     # +docs:property
     ciphers: ""
 
-    # -- Ordered list of TLS key exchange curves. If empty, the global tls.curvePreferences is used.
+    # -- List of TLS key exchange curves; Go chooses the preference order. If empty, the global tls.curvePreferences is used.
     # +docs:property
     curvePreferences: []
 

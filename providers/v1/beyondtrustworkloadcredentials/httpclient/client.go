@@ -104,10 +104,7 @@ func NewClientWithCustomCA(serverURL string, tokens btwcutil.TokenSource, servic
 		}
 		// Clone the default transport to preserve default settings like ProxyFromEnvironment
 		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSClientConfig = &tls.Config{
-			RootCAs:    roots,
-			MinVersion: tls.VersionTLS12,
-		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots}
 		httpClient.Transport = transport
 	}
 

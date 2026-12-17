@@ -271,6 +271,15 @@ Fail the install if a cluster scoped reconciler is enabled while its namespace s
 {{- end -}}
 
 {{/*
+Fail the install if the removed crds.unsafeServeV1Beta1 is still enabled, instead of ignoring it
+*/}}
+{{- define "external-secrets.removed-values-test" -}}
+{{- if .Values.crds.unsafeServeV1Beta1 -}}
+  {{- fail "crds.unsafeServeV1Beta1 was removed in 3.0: v1beta1 can no longer be served. Remove this value and read https://external-secrets.io/latest/guides/migration-3.0/ before upgrading." -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Decide whether to render the ServiceMonitor resource.
 */}}
 {{- define "external-secrets.shouldRenderServiceMonitor" -}}
@@ -291,4 +300,14 @@ Decide whether to render the ServiceMonitor resource.
   {{- else -}}
     {{- fail (printf "Invalid renderMode '%s'. Must be one of: skipIfMissing, failIfMissing, alwaysRender." $mode) -}}
   {{- end -}}
+{{- end -}}
+
+{{/*
+Return a TLS minimum version, refusing the ones removed in 3.0 before anything is applied.
+*/}}
+{{- define "external-secrets.tlsMinVersion" -}}
+  {{- if has . (list "1.0" "1.1") -}}
+    {{- fail (printf "TLS minimum version %q is no longer supported. Use \"1.2\" or \"1.3\", or leave tls.minVersion, webhook.tls.minVersion and certController.tls.minVersion empty." .) -}}
+  {{- end -}}
+  {{- . -}}
 {{- end -}}

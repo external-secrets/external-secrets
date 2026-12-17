@@ -82,7 +82,7 @@ func ownershipCases() []ownershipCase {
 			authorized: true,
 		},
 		{
-			name:       "this ExternalSecret through another served API version",
+			name:       "this ExternalSecret through a legacy API version",
 			owners:     []metav1.OwnerReference{esControllerRef(deletionESName, "external-secrets.io/v1beta1", "current-uid")},
 			authorized: true,
 		},
