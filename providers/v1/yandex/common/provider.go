@@ -51,7 +51,7 @@ type YandexCloudProvider struct {
 	adaptInputFunc      AdaptInputFunc
 	newSecretGetterFunc NewSecretGetterFunc
 
-	secretGetterCache *cache.Cache[SecretGetter]
+	secretGetterCache *cache.Cache[*sharedGetter]
 	secretGetterMutex sync.Mutex
 }
 
@@ -65,9 +65,7 @@ func InitYandexCloudProvider(
 		logger:              logger,
 		adaptInputFunc:      adaptInputFunc,
 		newSecretGetterFunc: newSecretGetterFunc,
-		secretGetterCache: cache.Must[SecretGetter](secretGetterCacheSize, func(getter SecretGetter) {
-			_ = getter.Close(context.Background())
-		}),
+		secretGetterCache:   cache.Must(secretGetterCacheSize, (*sharedGetter).release),
 	}
 }
 
@@ -177,7 +175,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
 
-	return &yandexCloudSecretsClient{secretGetter, nil, input.ResourceKeyType, input.FolderID}, nil
+	return &yandexCloudSecretsClient{secretGetter: secretGetter, resourceKeyType: input.ResourceKeyType, folderID: input.FolderID}, nil
 }
 
 func (p *YandexCloudProvider) getOrCreateSecretGetter(
@@ -186,7 +184,7 @@ func (p *YandexCloudProvider) getOrCreateSecretGetter(
 	namespace, apiEndpoint string,
 	creds Credentials,
 	authorizedKeyData, caCertificate []byte,
-) (SecretGetter, error) {
+) (*sharedGetter, error) {
 	cacheKey := cache.Key{
 		Name:      store.GetObjectMeta().Name,
 		Namespace: namespace,
@@ -194,20 +192,39 @@ func (p *YandexCloudProvider) getOrCreateSecretGetter(
 	}
 	version := cacheVersion(store.GetObjectMeta(), authorizedKeyData, caCertificate)
 
-	p.secretGetterMutex.Lock()
-	defer p.secretGetterMutex.Unlock()
-
-	if getter, ok := p.secretGetterCache.Get(version, cacheKey); ok {
+	if getter, ok := p.acquireCachedGetter(version, cacheKey); ok {
 		return getter, nil
 	}
 
+	// Build without the lock: endpoint discovery and the first IAM token take seconds,
+	// and other stores must keep reaching the cache meanwhile.
 	p.logger.Info("creating SecretGetter", "name", cacheKey.Name, "namespace", cacheKey.Namespace, "kind", cacheKey.Kind)
-	getter, err := p.newSecretGetterFunc(ctx, apiEndpoint, creds, caCertificate)
+	created, err := p.newSecretGetterFunc(ctx, apiEndpoint, creds, caCertificate)
 	if err != nil {
 		return nil, err
 	}
+
+	p.secretGetterMutex.Lock()
+	defer p.secretGetterMutex.Unlock()
+	if getter, ok := p.secretGetterCache.Get(version, cacheKey); ok {
+		// A concurrent call cached a getter for this store first.
+		_ = created.Close(ctx)
+		return getter.acquire(), nil
+	}
+	getter := (&sharedGetter{SecretGetter: created}).acquire() // the cache's reference
 	p.secretGetterCache.Add(version, cacheKey, getter)
-	return getter, nil
+	return getter.acquire(), nil
+}
+
+// acquireCachedGetter takes a reference under the lock, so eviction cannot close the getter first.
+func (p *YandexCloudProvider) acquireCachedGetter(version string, key cache.Key) (*sharedGetter, bool) {
+	p.secretGetterMutex.Lock()
+	defer p.secretGetterMutex.Unlock()
+	getter, ok := p.secretGetterCache.Get(version, key)
+	if !ok {
+		return nil, false
+	}
+	return getter.acquire(), true
 }
 
 func isReferentSpec(input *SecretsClientInput) bool {

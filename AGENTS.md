@@ -84,6 +84,9 @@ Defined at `apis/externalsecrets/v1/provider.go`. All eight methods are mandator
 
 - Per-Provider client cache: `runtime/cache.Must[T](size, cleanup)`. Keyed by `cache.Key{Name, Namespace, Kind}`,
   versioned by `store.GetObjectMeta().ResourceVersion`. Use this for OIDC, vault leases, token exchange, etc. Default to no cache.
+  Eviction runs `cleanup` at once, even while a `SecretsClient` built from that entry is still reading. If cleanup closes
+  connections, count references and release them in `SecretsClient.Close`; the client manager closes every client when
+  its reconcile ends.
 - Per-secret cache (in the SecretsClient): `expirable.LRU[string, []byte]` with a user-facing `CacheConfig{TTL, MaxSize}`
   field on the spec.
 

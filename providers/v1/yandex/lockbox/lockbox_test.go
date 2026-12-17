@@ -20,7 +20,9 @@ import (
 	"context"
 	b64 "encoding/base64"
 	"encoding/json"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	tassert "github.com/stretchr/testify/assert"
@@ -328,7 +330,7 @@ func TestSecretGetterCacheFollowsCredentialRotation(t *testing.T) {
 	tassert.Nil(t, err)
 	// A status write bumps only the ResourceVersion: the SDK in use must survive it.
 	store.GetObjectMeta().ResourceVersion = "2"
-	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
+	statusClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	tassert.Equal(t, 1, created)
 	tassert.Equal(t, 0, closed)
@@ -343,20 +345,94 @@ func TestSecretGetterCacheFollowsCredentialRotation(t *testing.T) {
 	k8sSecret.Data[authorizedKeySecretKey] = toJSON(t, authorizedKey2)
 	tassert.Nil(t, k8sClient.Update(ctx, k8sSecret))
 
-	secretsClient, err = provider.NewClient(ctx, store, k8sClient, namespace)
+	rotatedClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	tassert.Equal(t, 2, created)
-	tassert.Equal(t, 1, closed)
-	data, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretB, Property: "k"})
+	data, err = rotatedClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: secretB, Property: "k"})
 	tassert.Nil(t, err)
 	tassert.Equal(t, "b", string(data))
+
+	// The replaced SDK stays open until the last client built on it closes.
+	tassert.Equal(t, 0, closed)
+	tassert.Nil(t, secretsClient.Close(ctx))
+	tassert.Nil(t, secretsClient.Close(ctx))
+	tassert.Equal(t, 0, closed)
+	tassert.Nil(t, statusClient.Close(ctx))
+	tassert.Equal(t, 1, closed)
 
 	// A spec change bumps the Generation and rebuilds the SDK.
 	store.GetObjectMeta().Generation++
 	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	tassert.Equal(t, 3, created)
+	tassert.Equal(t, 1, closed)
+	tassert.Nil(t, rotatedClient.Close(ctx))
 	tassert.Equal(t, 2, closed)
+}
+
+func TestSecretGetterCreationDoesNotBlockOtherStores(t *testing.T) {
+	ctx := context.Background()
+	fakeLockboxServer := client.NewFakeLockboxServer()
+	fastKey, slowKey := newFakeAuthorizedKey(), newFakeAuthorizedKey()
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var closed int
+	provider := ydxcommon.InitYandexCloudProvider(
+		ctrl.Log.WithName("provider").WithName("yandex").WithName("lockbox"),
+		adaptInput,
+		func(_ context.Context, _ string, creds ydxcommon.Credentials, _ []byte) (ydxcommon.SecretGetter, error) {
+			if creds.AuthorizedKey.Id == slowKey.Id {
+				entered <- struct{}{}
+				<-release
+			}
+			getter, err := newLockboxSecretGetter(client.NewFakeLockboxClient(fakeLockboxServer, creds.AuthorizedKey))
+			return &closeTrackingGetter{getter, &closed}, err
+		},
+	)
+
+	k8sClient := clientfake.NewClientBuilder().Build()
+	const authorizedKeySecretName = "authorizedKeySecretName"
+	const authorizedKeySecretKey = "authorizedKeySecretKey"
+	fastNamespace, slowNamespace := uuid.NewString(), uuid.NewString()
+	tassert.Nil(t, createK8sSecret(ctx, t, k8sClient, fastNamespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, fastKey)))
+	tassert.Nil(t, createK8sSecret(ctx, t, k8sClient, slowNamespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, slowKey)))
+	fastStore := newYandexLockboxSecretStore("", fastNamespace, authorizedKeySecretName, authorizedKeySecretKey)
+	slowStore := newYandexLockboxSecretStore("", slowNamespace, authorizedKeySecretName, authorizedKeySecretKey)
+
+	_, err := provider.NewClient(ctx, fastStore, k8sClient, fastNamespace)
+	tassert.Nil(t, err)
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			_, err := provider.NewClient(ctx, slowStore, k8sClient, slowNamespace)
+			tassert.Nil(t, err)
+		})
+	}
+	waitOrFail := func(ch <-chan struct{}, msg string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal(msg)
+		}
+	}
+	waitOrFail(entered, "the first slow store did not start creating its getter")
+
+	cacheHit := make(chan struct{})
+	go func() {
+		_, err := provider.NewClient(ctx, fastStore, k8sClient, fastNamespace)
+		tassert.Nil(t, err)
+		close(cacheHit)
+	}()
+	waitOrFail(cacheHit, "a cache hit waited for another store's getter creation")
+	waitOrFail(entered, "concurrent creations for one store were serialized")
+
+	// Both creations finish: one getter is cached, the other is closed.
+	close(release)
+	wg.Wait()
+	tassert.Equal(t, 1, closed)
 }
 
 func TestGetSecretWithTwoNamespaces(t *testing.T) {

@@ -19,6 +19,7 @@ package ydxcommon
 import (
 	"context"
 	"errors"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -34,10 +35,10 @@ var _ esv1.SecretsClient = &yandexCloudSecretsClient{}
 
 // Implementation of v1.SecretsClient.
 type yandexCloudSecretsClient struct {
-	secretGetter    SecretGetter
-	secretSetter    SecretSetter
+	secretGetter    *sharedGetter
 	resourceKeyType ResourceKeyType
 	folderID        string
+	closeOnce       sync.Once
 }
 
 func (c *yandexCloudSecretsClient) GetSecret(ctx context.Context, ref esv1.ExternalSecretDataRemoteRef) ([]byte, error) {
@@ -70,5 +71,6 @@ func (c *yandexCloudSecretsClient) GetAllSecrets(_ context.Context, _ esv1.Exter
 }
 
 func (c *yandexCloudSecretsClient) Close(_ context.Context) error {
+	c.closeOnce.Do(c.secretGetter.release)
 	return nil
 }
