@@ -18,6 +18,7 @@ package lockbox
 
 import (
 	"context"
+	"crypto/tls"
 	b64 "encoding/base64"
 	"encoding/json"
 	"testing"
@@ -28,7 +29,6 @@ import (
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/lockbox/v1"
 	"github.com/yandex-cloud/go-sdk/iamkey"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -37,6 +37,7 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/lockbox/client"
 )
 
@@ -54,9 +55,7 @@ func TestNewClient(t *testing.T) {
 	const authorizedKeySecretKey = "authorizedKeySecretKey"
 
 	store := &esv1.SecretStore{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-		},
+		Namespace: namespace,
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
 				YandexLockbox: &esv1.YandexLockboxProvider{
@@ -918,7 +917,7 @@ func TestGetSecretWithInvalidFetchingPolicy(t *testing.T) {
 	)
 	tassert.Nil(t, err)
 	store := &esv1.SecretStore{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace},
+		Namespace: namespace,
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
 				YandexLockbox: &esv1.YandexLockboxProvider{
@@ -952,21 +951,40 @@ func newLockboxProvider(clock clock.Clock, fakeLockboxServer *client.FakeLockbox
 		ctrl.Log.WithName("provider").WithName("yandex").WithName("lockbox"),
 		clock,
 		adaptInput,
-		func(context.Context, string, *iamkey.Key, []byte) (ydxcommon.SecretGetter, error) {
+		func(context.Context, string, string, []byte) (ydxcommon.SecretGetter, error) {
 			return newLockboxSecretGetter(client.NewFakeLockboxClient(fakeLockboxServer))
 		},
-		func(_ context.Context, _ string, authorizedKey *iamkey.Key, _ []byte) (*ydxcommon.IamToken, error) {
-			return fakeLockboxServer.NewIamToken(authorizedKey), nil
-		},
+		fakeIAMTokenCreators(fakeLockboxServer),
 		0,
 	)
 }
 
+func fakeIAMTokenCreators(server *client.FakeLockboxServer) ydxcommon.NewIAMTokenCreatorFunc {
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
+		if err != nil {
+			return nil, err
+		}
+		var authorizedKey *iamkey.Key
+		if c, ok := creator.(*iamtokencreator.AuthorizedKey); ok {
+			authorizedKey = c.Key
+		}
+		return fakeIAMTokenCreator{creator, func() *ydxcommon.IamToken { return server.NewIamToken(authorizedKey) }}, nil
+	}
+}
+
+type fakeIAMTokenCreator struct {
+	iamtokencreator.Creator
+	newToken func() *ydxcommon.IamToken
+}
+
+func (c fakeIAMTokenCreator) Create(context.Context) (*ydxcommon.IamToken, error) {
+	return c.newToken(), nil
+}
+
 func newYandexLockboxSecretStore(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {
 	return &esv1.SecretStore{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-		},
+		Namespace: namespace,
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
 				YandexLockbox: &esv1.YandexLockboxProvider{
@@ -985,9 +1003,7 @@ func newYandexLockboxSecretStore(apiEndpoint, namespace, authorizedKeySecretName
 
 func newYandexLockboxSecretStoreWithFetchByName(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID string) esv1.GenericStore {
 	return &esv1.SecretStore{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-		},
+		Namespace: namespace,
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
 				YandexLockbox: &esv1.YandexLockboxProvider{
@@ -1011,9 +1027,7 @@ func newYandexLockboxSecretStoreWithFetchByName(apiEndpoint, namespace, authoriz
 
 func newYandexLockboxSecretStoreWithFetchByID(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {
 	return &esv1.SecretStore{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-		},
+		Namespace: namespace,
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
 				YandexLockbox: &esv1.YandexLockboxProvider{
@@ -1041,11 +1055,9 @@ func toJSON(t *testing.T, v any) []byte {
 
 func createK8sSecret(ctx context.Context, t *testing.T, k8sClient k8sclient.Client, namespace, secretName, secretKey string, secretValue []byte) error {
 	err := k8sClient.Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      secretName,
-		},
-		Data: map[string][]byte{secretKey: secretValue},
+		Namespace: namespace,
+		Name:      secretName,
+		Data:      map[string][]byte{secretKey: secretValue},
 	})
 	tassert.Nil(t, err)
 	return nil

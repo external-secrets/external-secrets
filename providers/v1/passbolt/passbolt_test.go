@@ -21,7 +21,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -34,7 +33,6 @@ import (
 	g "github.com/onsi/gomega"
 	"github.com/passbolt/go-passbolt/helper"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -250,7 +248,7 @@ func TestSecretJSONOmitsEmptyCustomFields(t *testing.T) {
 func TestCapabilities(t *testing.T) {
 	g.RegisterTestingT(t)
 	p := &ProviderPassbolt{}
-	g.Expect(p.Capabilities()).To(g.Equal(esv1.SecretStoreReadOnly))
+	g.Expect(p.Capabilities(nil)).NotTo(g.ContainElement(esv1.CapabilityPushSecret))
 }
 
 func TestSecretExists(t *testing.T) {
@@ -314,8 +312,8 @@ func TestBuildHTTPClient(t *testing.T) {
 
 	kubeObjs := []runtime.Object{
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "passbolt-ca", Namespace: "ns"},
-			Data:       map[string][]byte{"ca.crt": caPEM},
+			Name: "passbolt-ca", Namespace: "ns",
+			Data: map[string][]byte{"ca.crt": caPEM},
 		},
 	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(kubeObjs...).Build()
@@ -361,7 +359,7 @@ func TestBuildHTTPClient(t *testing.T) {
 			transport, ok := client.Transport.(*http.Transport)
 			g.Expect(ok).To(g.BeTrue())
 			g.Expect(transport.TLSClientConfig).ToNot(g.BeNil())
-			g.Expect(transport.TLSClientConfig.MinVersion).To(g.Equal(uint16(tls.VersionTLS12)))
+			g.Expect(transport.TLSClientConfig.MinVersion).To(g.BeZero())
 
 			// Verify the configured pool actually contains *our* CA, not just any
 			// non-nil pool — guards against silently loading a different bundle.

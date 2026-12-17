@@ -193,9 +193,14 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	return nil, nil
 }
 
-// Capabilities returns the BeyondtrustWorkloadCredentials provider Capabilities (Read, Write, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityValidate,
+	}
 }
 
 func loadAPIKeyFromSpec(ctx context.Context, spec *esv1.BeyondtrustWorkloadCredentialsProvider, kube kclient.Client, namespace, storeKind string) (string, error) {
@@ -261,11 +266,13 @@ func fetchServerValuesFromSpec(ctx context.Context, spec *esv1.BeyondtrustWorklo
 		return "", "", fmt.Errorf("failed to load server URL configuration: %w", err)
 	}
 
-	// Normalize baseURL by removing trailing slash to prevent double slashes
-	baseURL = strings.TrimRight(baseURL, "/")
-	serverURL := fmt.Sprintf("%s/%s/secrets", baseURL, siteID)
+	return siteServerURL(baseURL, siteID), apiKey, nil
+}
 
-	return serverURL, apiKey, nil
+// siteServerURL is the root of the site's Workload Credentials API: {apiUrl}/{siteId}/wlc.
+func siteServerURL(baseURL, siteID string) string {
+	// Normalize baseURL by removing trailing slash to prevent double slashes
+	return fmt.Sprintf("%s/%s/wlc", strings.TrimRight(baseURL, "/"), siteID)
 }
 
 // NewProvider creates a new Provider instance.
@@ -308,6 +315,12 @@ func validateAPIURL(apiURL string) error {
 
 	if parsedURL.Host == "" {
 		return fmt.Errorf("apiUrl must include a host")
+	}
+
+	// The site path is appended to apiUrl as a string, so anything after a "?" or "#" would
+	// swallow it. Checked on the raw string: url.Parse drops a bare trailing "#".
+	if strings.ContainsAny(apiURL, "?#") {
+		return fmt.Errorf("apiUrl must not include a query string or fragment")
 	}
 
 	return nil

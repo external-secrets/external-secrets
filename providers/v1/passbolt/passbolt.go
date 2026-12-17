@@ -66,9 +66,13 @@ type ProviderPassbolt struct {
 	client *api.Client
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (provider *ProviderPassbolt) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (provider *ProviderPassbolt) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityClose,
+	}
 }
 
 // NewClient constructs a new secrets client based on the provided store.
@@ -376,7 +380,6 @@ func buildHTTPClient(ctx context.Context, config *esv1.PassboltProvider, kube kc
 		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
 	}
 	transport.TLSClientConfig.RootCAs = caCertPool
-	transport.TLSClientConfig.MinVersion = tls.VersionTLS12
 
 	return &http.Client{
 		Transport: transport,

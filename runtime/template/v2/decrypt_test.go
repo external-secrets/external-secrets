@@ -21,7 +21,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"fmt"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,7 +64,7 @@ func TestRsaDecrypt_UnsupportedScheme(t *testing.T) {
 	privateKey, _ := generateRSAPrivateKeyPEM(t)
 	_, err := rsaDecrypt("Unsupported", "SHA256", "data", privateKey)
 	assert.Error(t, err)
-	assert.Equal(t, fmt.Errorf(errSchemeNotSupported, "Unsupported"), err)
+	assert.Equal(t, errors.New(errSchemeNotSupported), err)
 }
 
 func TestRsaDecrypt_RSAOAEP_Success(t *testing.T) {
@@ -83,4 +83,30 @@ func TestRsaDecrypt_RSAOAEP_DecryptionError(t *testing.T) {
 	_, err := rsaDecrypt("RSA-OAEP", "SHA256", "not-encrypted-data", privateKeyPEM)
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, errRSADecrypt)
+}
+
+func TestDecryptAES(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want, errorText string
+	}{
+		{"round trip", `{{ "hunter2" | encryptAES "password" | decryptAES "password" }}`, "hunter2", ""},
+		// Other tools write these paddings. They decrypted before the input was validated and must keep doing so.
+		{"zero padding", `{{ "AAAAAAAAAAAAAAAAAAAAAGad08hH9JxX8CNdiUOP9uM=" | decryptAES "password" | trimAll "\x00" }}`, "hunter2", ""},
+		{"padding to 32 bytes", `{{ "AAAAAAAAAAAAAAAAAAAAAOF3siCt0y71SnIgmYdEvpXH5dleUgGw6N93YVrTPg1j" | decryptAES "password" }}`, "hunter2", ""},
+		// Each of these used to panic.
+		{"shorter than the IV", `{{ "AAAA" | decryptAES "password" }}`, "", "invalid ciphertext"},
+		{"IV without data", `{{ "AAAAAAAAAAAAAAAAAAAAAA==" | decryptAES "password" }}`, "", "invalid ciphertext"},
+		{"partial block", `{{ "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" | decryptAES "password" }}`, "", "invalid ciphertext"},
+		{"padding longer than the data", `{{ "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8=" | decryptAES "password" }}`, "", "invalid ciphertext"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := execute("key", tc.input, nil)
+			if tc.errorText != "" {
+				require.ErrorContains(t, err, tc.errorText)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(out))
+		})
+	}
 }

@@ -49,9 +49,14 @@ type gitlabBase struct {
 	groupVariablesClient   GroupVariablesClient
 }
 
-// Capabilities returns the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (g *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (g *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewClient creates a new GitLab client with the given store configuration.
@@ -109,12 +114,11 @@ func (g *gitlabBase) getClient(ctx context.Context, provider *esv1.GitlabProvide
 			return nil, errors.New("failed to append ca bundle")
 		}
 
-		transport := &http.Transport{
-			TLSClientConfig: &tls.Config{
-				RootCAs:    caCertPool,
-				MinVersion: tls.VersionTLS12,
-			},
+		transport, err := esutils.CloneDefaultHTTPTransport()
+		if err != nil {
+			return nil, err
 		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: caCertPool}
 
 		httpClient := &http.Client{Transport: transport}
 		opts = append(opts, gitlab.WithHTTPClient(httpClient))

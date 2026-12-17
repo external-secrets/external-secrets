@@ -35,7 +35,7 @@ kubectl create secret generic dvls-credentials \
 | Field | Description |
 |-------|-------------|
 | `serverUrl` | The URL of your DVLS instance (e.g., `https://dvls.example.com`) |
-| `vault` | (Optional) The name or UUID of the vault to fetch secrets from. When omitted, the vault must be specified in the secret key using the legacy `<vault-id>/<entry-id>` format. |
+| `vault` | (Optional) The name or UUID of the vault to fetch secrets from. When omitted, each secret key names its own vault as `<vault>/<entry>`, letting one store serve many vaults. |
 | `insecure` | (Optional) Set to `true` to allow plain HTTP connections. **Not recommended for production.** |
 | `auth.secretRef.appId` | Reference to the secret containing the Application ID |
 | `auth.secretRef.appSecret` | Reference to the secret containing the Application Secret |
@@ -44,7 +44,11 @@ kubectl create secret generic dvls-credentials \
 
 ## Referencing Secrets
 
-Entries can be referenced by **UUID** or **name**:
+How a key is interpreted depends on whether the store sets `vault`.
+
+### Store with a vault
+
+The vault is configured in the SecretStore's `vault` field (name or UUID), so the key only needs to identify the entry:
 
 | Format | Example |
 |--------|---------|
@@ -53,7 +57,33 @@ Entries can be referenced by **UUID** or **name**:
 | Entry name with folder path | `infrastructure/databases/db-credentials` |
 | Folder path with backslashes | `infrastructure\databases\db-credentials` |
 
-The vault is configured in the SecretStore's `vault` field (name or UUID), so the key only needs to identify the entry.
+### Store without a vault
+
+The first segment of the key names the vault, and the rest identifies the entry exactly as above. This lets a single `ClusterSecretStore` serve every app in the cluster, each pointing at its own vault:
+
+| Format | Example |
+|--------|---------|
+| Vault name and entry name | `payments/db-credentials` |
+| Vault name with folder path | `payments/infrastructure/databases/db-credentials` |
+| Vault UUID and entry UUID | `054890f4-.../be3b23b3-...` |
+
+The vault and the entry each accept a name or a UUID.
+
+**UUID-shaped names are reserved.** A segment that parses as a UUID is always treated as an ID, never looked up as a name. So a vault, folder or entry whose name happens to look like a UUID cannot be addressed by that name — use its real UUID instead. For the same reason a folder path cannot start with a UUID-shaped segment: `payments/<uuid-like-folder>/db-credentials` is rejected.
+
+```yaml
+{% include 'dvls-cluster-secret-store.yaml' %}
+```
+
+A key with no separator is rejected, since there is no vault to fall back to. Empty path segments (`payments//db-credentials`) and a trailing segment after an entry UUID are also rejected.
+
+**Access:** DVLS grants are per vault, so the application identity behind a shared store needs read access to every vault its keys reference. This is the trade-off against a per-app store.
+
+**Cost:** resolving a vault **name** enumerates every vault visible to the identity. The result is cached for the lifetime of one reconciliation, so a key set spanning many vaults costs a single enumeration — but a new client is created per ExternalSecret refresh, so a large fleet on one shared store repeats it per refresh. Use vault UUIDs or a longer `refreshInterval` if that matters.
+
+**Renames:** a vault name is a convenience reference, not a stable identifier. Renaming a vault changes what its old name resolves to. Use UUIDs where that matters.
+
+**Missing vault vs. missing entry:** DVLS addresses an entry as `/vault/{vault}/entry/{entry}`, so a `404` alone cannot say which of the two is gone. The provider confirms the vault before reporting an entry as absent, so a deleted or inaccessible vault surfaces as an error rather than an empty secret. This matters under `deletionPolicy: Delete`, where a secret reported absent is removed from the cluster.
 
 ### Folder paths
 
@@ -64,6 +94,8 @@ folder/subfolder/entry-name
 folder\subfolder\entry-name
 ```
 
+These examples assume the store sets `vault`. Without it the first segment is read as the vault, so the same entry is `payments/folder/subfolder/entry-name`.
+
 **Note:** When using backslashes in YAML, you must escape them with a double backslash (`\\`):
 
 ```yaml
@@ -72,9 +104,11 @@ key: "folder\\subfolder\\entry-name"
 
 Forward slashes do not need escaping and are recommended for simplicity.
 
-**Important:** Entry names containing forward slashes (`/`) or backslashes (`\`) are not supported with name-based lookups, as those characters are interpreted as path separators. Use the entry UUID instead.
+**Important:** Entry and vault names containing forward slashes (`/`) or backslashes (`\`) are not supported with name-based lookups, as those characters are interpreted as separators. Use the UUID instead.
 
 The folder path is **optional**. Without a path, the provider searches across all folders in the vault. If multiple entries share the same name in different folders, you can either specify the folder path or use the entry UUID to disambiguate.
+
+A folder path matches the given folder **and its subfolders**, so it narrows a search rather than pinning an exact folder.
 
 **Name-based lookups** resolve the name to a UUID at runtime via an API call. If multiple credential entries match, an error is returned. For write-heavy scenarios (frequent `PushSecret` operations), prefer UUID references to avoid the extra lookup per operation.
 
@@ -122,6 +156,23 @@ The DVLS provider supports pushing secrets back to DVLS:
 ```
 
 **Note:** Push secret updates an existing entry's password field. The entry must already exist in DVLS.
+
+## Client Cache
+
+By default, the provider logs in to DVLS on every reconciliation, and each login opens a new session on the server. With many ExternalSecrets or short refresh intervals, this can create a large number of sessions.
+
+Set `--enable-dvls-client-cache` on the controller to reuse sessions. Stores that point to the same server with the same application credentials share one session, whatever their kind or namespace. A new session is opened when the credentials change, and a session is renewed automatically when it expires on the server. Each operation on a cached session is abandoned after one minute, all its pages included, and the login that opens a session after 30 seconds. An operation that waits for another one to renew an expired session can take up to two minutes. Store validation sends an authenticated request, renewing the session if it expired, and gives up within the same limits, so a store stops being ready when DVLS is unreachable or rejects the application credentials. Use `--dvls-client-cache-size` to bound the number of cached sessions (default: `1024`).
+
+The application credentials are only sent when a session is opened or renewed. Between two logins, whether a disabled application or a changed secret takes effect on the controller depends on how DVLS handles the sessions that are already open. Once the session is gone, the next store validation fails.
+
+With the Helm chart:
+
+```yaml
+extraArgs:
+  enable-dvls-client-cache: true
+```
+
+To turn the cache off, remove the key: the chart renders `false` as the bare flag, which enables it.
 
 ## Limitations
 

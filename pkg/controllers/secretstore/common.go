@@ -20,13 +20,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -158,9 +158,11 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 		}
 	}
 
+	fine := storeProvider.Capabilities(ss)
 	capStatus := esapi.SecretStoreStatus{
-		Capabilities: storeProvider.Capabilities(),
-		Conditions:   ss.GetStatus().Conditions,
+		Capabilities:     coarseCapabilities(fine),
+		FineCapabilities: fine,
+		Conditions:       ss.GetStatus().Conditions,
 	}
 	ss.SetStatus(capStatus)
 
@@ -171,6 +173,23 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 	return ctrl.Result{
 		RequeueAfter: requeueInterval,
 	}, err
+}
+
+// coarseCapabilities derives ReadOnly, WriteOnly or ReadWrite from the methods a provider implements.
+func coarseCapabilities(fine esapi.SecretStoreFineCapabilities) esapi.SecretStoreCoarseCapabilities {
+	read := slices.Contains(fine, esapi.CapabilityGetSecret) ||
+		slices.Contains(fine, esapi.CapabilityGetSecretMap) ||
+		slices.Contains(fine, esapi.CapabilityGetAllSecrets)
+	write := slices.Contains(fine, esapi.CapabilityPushSecret)
+	switch {
+	case read && write:
+		return esapi.SecretStoreReadWrite
+	case write:
+		return esapi.SecretStoreWriteOnly
+	case read:
+		return esapi.SecretStoreReadOnly
+	}
+	return ""
 }
 
 // validateStore tries to construct a new client
@@ -191,7 +210,7 @@ func validateStore(ctx context.Context, namespace, controllerClass string, store
 		}
 		cond := NewSecretStoreCondition(esapi.SecretStoreReady, v1.ConditionFalse, reason, msg)
 		SetExternalSecretCondition(store, *cond, gaugeVecGetter)
-		recorder.Event(store, v1.EventTypeWarning, reason, err.Error())
+		recorder.Event(store, v1.EventTypeWarning, reason, msg)
 		return fmt.Errorf(errStoreClient, err)
 	}
 	validationResult, err := cl.Validate()
@@ -199,12 +218,12 @@ func validateStore(ctx context.Context, namespace, controllerClass string, store
 		if validationResult == esapi.ValidationResultUnknown {
 			cond := NewSecretStoreCondition(esapi.SecretStoreReady, v1.ConditionTrue, esapi.ReasonValidationUnknown, errValidationUnknownMsg)
 			SetExternalSecretCondition(store, *cond, gaugeVecGetter)
-			recorder.Event(store, v1.EventTypeWarning, esapi.ReasonValidationUnknown, err.Error())
+			recorder.Event(store, v1.EventTypeWarning, esapi.ReasonValidationUnknown, errValidationUnknownMsg)
 			return errValidationUnknown
 		}
 		cond := NewSecretStoreCondition(esapi.SecretStoreReady, v1.ConditionFalse, esapi.ReasonInvalidProviderConfig, errUnableValidateStore)
 		SetExternalSecretCondition(store, *cond, gaugeVecGetter)
-		recorder.Event(store, v1.EventTypeWarning, esapi.ReasonInvalidProviderConfig, err.Error())
+		recorder.Event(store, v1.EventTypeWarning, esapi.ReasonInvalidProviderConfig, errUnableValidateStore)
 		return fmt.Errorf(errValidationFailed, err)
 	}
 
@@ -375,9 +394,7 @@ func findStoresForPushSecret(ctx context.Context, c client.Client, obj client.Ob
 	for _, store := range stores {
 		if shouldReconcileSecretStoreForPushSecret(store, ps) {
 			req := ctrlreconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Name: store.GetName(),
-				},
+				Name: store.GetName(),
 			}
 			if !isClusterScoped {
 				req.NamespacedName.Namespace = store.GetNamespace()

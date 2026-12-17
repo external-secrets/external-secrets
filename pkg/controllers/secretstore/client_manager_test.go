@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -76,23 +75,19 @@ func TestManagerGet(t *testing.T) {
 	}
 
 	defaultStore := &esv1.SecretStore{
-		TypeMeta: metav1.TypeMeta{Kind: esv1.SecretStoreKind},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: testNamespace,
-		},
-		Spec:   fakeSpec,
-		Status: readyStatus,
+		Kind:      esv1.SecretStoreKind,
+		Name:      "foo",
+		Namespace: testNamespace,
+		Spec:      fakeSpec,
+		Status:    readyStatus,
 	}
 
 	otherStore := &esv1.SecretStore{
-		TypeMeta: metav1.TypeMeta{Kind: esv1.SecretStoreKind},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "other",
-			Namespace: testNamespace,
-		},
-		Spec:   fakeSpec,
-		Status: readyStatus,
+		Kind:      esv1.SecretStoreKind,
+		Name:      "other",
+		Namespace: testNamespace,
+		Spec:      fakeSpec,
+		Status:    readyStatus,
 	}
 
 	var mgr *Manager
@@ -382,9 +377,7 @@ func TestShouldProcessSecret(t *testing.T) {
 				},
 			},
 			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: testNamespace,
-				},
+				Name: testNamespace,
 			},
 			want: true,
 		},
@@ -396,9 +389,7 @@ func TestShouldProcessSecret(t *testing.T) {
 				},
 			},
 			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: testNamespace,
-				},
+				Name: testNamespace,
 			},
 			want: true,
 		},
@@ -410,9 +401,7 @@ func TestShouldProcessSecret(t *testing.T) {
 				},
 			},
 			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: testNamespace,
-				},
+				Name: testNamespace,
 			},
 			want: false,
 		},
@@ -425,12 +414,10 @@ func TestShouldProcessSecret(t *testing.T) {
 			}
 
 			defaultStore := &esv1.ClusterSecretStore{
-				TypeMeta: metav1.TypeMeta{Kind: esv1.ClusterSecretStoreKind},
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "foo",
-					Namespace: tt.namespace.Name,
-				},
-				Spec: fakeSpec,
+				Kind:      esv1.ClusterSecretStoreKind,
+				Name:      "foo",
+				Namespace: tt.namespace.Name,
+				Spec:      fakeSpec,
 			}
 
 			client := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(defaultStore, tt.namespace).Build()
@@ -467,8 +454,10 @@ func (f *WrapProvider) NewClient(
 	return f.newClientFunc(ctx, store, kube, namespace)
 }
 
-func (f *WrapProvider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+func (f *WrapProvider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+	}
 }
 
 // ValidateStore checks if the provided store is valid.
@@ -514,4 +503,15 @@ func (c *MockFakeClient) GetAllSecrets(_ context.Context, _ esv1.ExternalSecretF
 func (c *MockFakeClient) Close(_ context.Context) error {
 	c.closeCalled = true
 	return nil
+}
+
+func TestCoarseCapabilities(t *testing.T) {
+	for want, fine := range map[esv1.SecretStoreCoarseCapabilities]esv1.SecretStoreFineCapabilities{
+		esv1.SecretStoreReadOnly:  {esv1.CapabilityGetSecretMap, esv1.CapabilitySecretExists, esv1.CapabilityValidate},
+		esv1.SecretStoreWriteOnly: {esv1.CapabilityPushSecret, esv1.CapabilityDeleteSecret},
+		esv1.SecretStoreReadWrite: {esv1.CapabilityGetAllSecrets, esv1.CapabilityPushSecret},
+		"":                        {esv1.CapabilityDeleteSecret, esv1.CapabilityValidate, esv1.CapabilityClose},
+	} {
+		assert.Equal(t, want, coarseCapabilities(fine), "fine capabilities %v", fine)
+	}
 }

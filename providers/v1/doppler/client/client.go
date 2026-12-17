@@ -27,6 +27,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/external-secrets/external-secrets/runtime/esutils"
 )
 
 const contentTypeHeader = "content-type"
@@ -321,18 +323,18 @@ func (c *DopplerClient) performRequest(path, method string, headers headers, par
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
-	tlsConfig := &tls.Config{
-		MinVersion: tls.VersionTLS12,
-	}
-
+	tlsConfig := &tls.Config{}
 	if !c.VerifyTLS {
 		tlsConfig.InsecureSkipVerify = true
 	}
 
-	httpClient.Transport = &http.Transport{
-		DisableKeepAlives: true,
-		TLSClientConfig:   tlsConfig,
+	transport, err := esutils.CloneDefaultHTTPTransport()
+	if err != nil {
+		return nil, newErr(0, err, "unable to configure http transport")
 	}
+	transport.DisableKeepAlives = true
+	transport.TLSClientConfig = tlsConfig
+	httpClient.Transport = transport
 
 	r, err := httpClient.Do(req)
 	if err != nil {

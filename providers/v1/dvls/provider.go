@@ -44,12 +44,14 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 
 	storeKind := store.GetObjectKind().GroupVersionKind().Kind
 
-	credClient, vaultID, err := NewDVLSClient(ctx, kube, storeKind, namespace, dvlsProvider)
+	clients, err := newStoreClients(ctx, kube, storeKind, namespace, dvlsProvider)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create DVLS client: %w", err)
 	}
 
-	return NewClient(credClient, vaultID), nil
+	client := NewClient(clients.cred, clients.vaults, clients.vaultID, clients.pinnedVault)
+	client.checkSession = clients.checkSession
+	return client, nil
 }
 
 // ValidateStore validates the SecretStore configuration.
@@ -92,9 +94,16 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	return nil, nil
 }
 
-// Capabilities returns the provider's capabilities.
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+	}
 }
 
 // validateAuthSecretRef validates the authentication secret references.
