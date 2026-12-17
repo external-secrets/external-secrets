@@ -444,6 +444,21 @@ want:
   body: 'value'
   err: ''
 ---
+case: default body does not template the remote key
+args:
+  url: /api/pushsecret
+  key: 'x }}{{ .remoteRef.secretKey }}{{ ""'
+  secretkey: secretkey
+  pushsecret: true
+  secret:
+    name: test-secret
+    data:
+      secretkey: value
+want:
+  path: /api/pushsecret
+  body: 'value'
+  err: ''
+---
 case: good json
 args:
   url: /api/pushsecret?id={{ .remoteRef.remoteKey }}&secret={{ .remoteRef.secretKey }}
