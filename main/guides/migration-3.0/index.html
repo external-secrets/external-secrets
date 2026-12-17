@@ -2668,6 +2668,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tldr-for-the-rbac-of-your-users" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tl;dr: for the RBAC of your users
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v1beta1-removal" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2934,6 +2945,78 @@
     <span class="md-ellipsis">
       
         Cleanup finalizers explained
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rbac-changes-for-your-users" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RBAC changes for your users
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="RBAC changes for your users">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-happens-when-you-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What happens when you upgrade
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#find-out-who-is-affected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find out who is affected
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grant-access-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grant access again
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scoped-installs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scoped installs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#check-after-you-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check after you upgrade
       
     </span>
   </a>
@@ -5423,6 +5506,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tldr-for-the-rbac-of-your-users" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tl;dr: for the RBAC of your users
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v1beta1-removal" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5700,6 +5794,78 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#rbac-changes-for-your-users" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RBAC changes for your users
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="RBAC changes for your users">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-happens-when-you-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What happens when you upgrade
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#find-out-who-is-affected" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find out who is affected
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grant-access-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grant access again
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scoped-installs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scoped installs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#check-after-you-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check after you upgrade
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5724,7 +5890,8 @@
 <p>Big items are:
 - Removal of v1beta1
 - Removal of finalizers on namespaces
-- Changes in TLS settings. Check the <a href="#tls-changes">TLS changes</a> before you upgrade.</p>
+- Changes in TLS settings. Check the <a href="#tls-changes">TLS changes</a> before you upgrade.
+- The Kubernetes <code>edit</code> and <code>admin</code> roles lose write access to stores and generators. Check the <a href="#rbac-changes-for-your-users">RBAC changes</a> before you upgrade.</p>
 <h2 id="tldr-for-v1beta1">tl;dr: for v1beta1</h2>
 <p>Check every cluster <strong>before</strong> you upgrade:
 1. <a href="#which-case-applies-to-you">Find out which case applies to you</a>.
@@ -5735,6 +5902,9 @@
 <h2 id="tldr-for-finalizers-on-namespaces">tl;dr: for finalizers on namespaces</h2>
 <p>If your ESO controller processes <code>ClusterExternalSecret</code>s (<code>processClusterExternalSecret</code> to true and <code>scopedRBAC</code> to false, which are the defaults), you have nothing to do: We automatically clean up the finalizers.
 Otherwise nothing is cleaned up, you have to cleanup manually. See also <a href="#cleanup-finalizers-explained">cleanup-finalizers-explained</a>.</p>
+<h2 id="tldr-for-the-rbac-of-your-users">tl;dr: for the RBAC of your users</h2>
+<p>The Kubernetes <code>edit</code> and <code>admin</code> roles keep write access to <code>ExternalSecret</code> and <code>PushSecret</code> only.
+If a user or a tool with one of these roles also writes <code>SecretStore</code>s or generators, it is denied after the upgrade: <a href="#grant-access-again">grant it access again</a> before you upgrade.</p>
 <h2 id="v1beta1-removal">v1beta1 removal</h2>
 <h3 id="history-of-v1beta1">History of v1beta1</h3>
 <p>Release 3.0 finally removes the <code>external-secrets.io/v1beta1</code> API version from the <code>ExternalSecret</code>, <code>ClusterExternalSecret</code>, <code>SecretStore</code> and <code>ClusterSecretStore</code> CRDs.
@@ -6070,6 +6240,102 @@ kubectl<span class="w"> </span>get<span class="w"> </span>clusterexternalsecret<
 kubectl<span class="w"> </span>patch<span class="w"> </span>clusterexternalsecret<span class="w"> </span>&lt;name&gt;<span class="w"> </span>--type<span class="o">=</span>json<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-p<span class="o">=</span><span class="s1">&#39;[{&quot;op&quot;:&quot;test&quot;,&quot;path&quot;:&quot;/metadata/finalizers/0&quot;,&quot;value&quot;:&quot;externalsecrets.external-secrets.io/clusterexternalsecret-cleanup&quot;},{&quot;op&quot;:&quot;remove&quot;,&quot;path&quot;:&quot;/metadata/finalizers/0&quot;}]&#39;</span>
 </code></pre></div>
+<h2 id="rbac-changes-for-your-users">RBAC changes for your users</h2>
+<p><code>SecretStore</code> or a generator can make the controller connect to an endpoint and authenticate with a credential, both chosen by its author.
+With some providers that credential is the identity of the controller itself. Writing them is (and always has been) an administrative permission, see the <a href="../threat-model/#c02-least-privilege-rbac">threat model</a>.</p>
+<p>The chart creates roles for the users of External Secrets Operator, and aggregates them to the Kubernetes <code>view</code>, <code>edit</code> and <code>admin</code> ClusterRoles. Release 3.0 splits the role for writes in two.
+The role names below start with the full name of your release, <code>external-secrets</code> by default.</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Write access in 2.x</th>
+<th>Write access in 3.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>external-secrets-edit</code>, aggregated to <code>edit</code> and <code>admin</code></td>
+<td><code>ExternalSecret</code>, <code>PushSecret</code>, <code>SecretStore</code>, <code>ClusterSecretStore</code>, <code>ClusterPushSecret</code>, the generators, <code>ClusterGenerator</code>, <code>GeneratorState</code></td>
+<td><code>ExternalSecret</code>, <code>PushSecret</code></td>
+</tr>
+<tr>
+<td><code>external-secrets-platform-admin</code>, new, not aggregated, bound to nobody</td>
+<td></td>
+<td><code>SecretStore</code>, <code>ClusterSecretStore</code>, <code>ClusterExternalSecret</code>, <code>ClusterPushSecret</code>, the generators, <code>ClusterGenerator</code>, and <code>patch</code> and <code>delete</code> on <code>GeneratorState</code></td>
+</tr>
+</tbody>
+</table>
+<p>Read access does not change: <code>external-secrets-view</code> is still aggregated to <code>view</code>, <code>edit</code> and <code>admin</code>.</p>
+<h3 id="what-happens-when-you-upgrade">What happens when you upgrade</h3>
+<ul>
+<li>Existing objects are not deleted or changed. The controller has its own role and keeps reconciling them.</li>
+<li><code>cluster-admin</code> is not affected.</li>
+<li>
+<p>Every other user, pipeline or controller that got its access through <code>edit</code>, <code>admin</code> or a binding to <code>external-secrets-edit</code> is denied when it creates, changes or deletes one of the resources that moved:</p>
+<div class="highlight"><pre><span></span><code>Error from server (Forbidden): error when creating &quot;store.yaml&quot;: secretstores.external-secrets.io is forbidden: User &quot;jane&quot; cannot create resource &quot;secretstores&quot; in API group &quot;external-secrets.io&quot; in the namespace &quot;team-a&quot;
+</code></pre></div>
+</li>
+<li>
+<p>Deletes are denied too. A user can no longer uninstall a Helm release that contains a <code>SecretStore</code> or a generator, nor let a GitOps tool prune one. Depending on the tool, one denied object fails the whole sync.</p>
+</li>
+<li>A namespace admin can no longer delete a <code>GeneratorState</code> or remove its finalizer. No role of the chart lets a user create one anymore. See <a href="../security-best-practices/#generatorstate-is-an-admin-resource">GeneratorState is an admin resource</a>.</li>
+<li>The access through <code>edit</code> and <code>admin</code> is only removed once every release in the cluster runs 3.0. Kubernetes adds up the rules of all the ClusterRoles aggregated to them: a second release that still runs 2.x keeps granting everything.</li>
+<li>
+<p>Whoever installs the chart must hold the permissions of the roles it creates. <code>external-secrets-platform-admin</code> adds <code>create</code>, <code>delete</code> and <code>deletecollection</code> on <code>clusterexternalsecrets</code> to them. An installer that is not <code>cluster-admin</code> and lacks them fails with:</p>
+<div class="highlight"><pre><span></span><code>clusterroles.rbac.authorization.k8s.io &quot;external-secrets-platform-admin&quot; is forbidden: user &quot;deployer&quot; (groups=[&quot;system:authenticated&quot;]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[&quot;external-secrets.io&quot;], Resources:[&quot;clusterexternalsecrets&quot;], Verbs:[&quot;create&quot; &quot;delete&quot; &quot;deletecollection&quot;]}
+</code></pre></div>
+</li>
+</ul>
+<h3 id="find-out-who-is-affected">Find out who is affected</h3>
+<p>Do this on your current 2.x release. List the bindings to the roles that lose access:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># The full name of your release. A release named &quot;eso&quot; gives &quot;eso-external-secrets&quot;.</span>
+<span class="nv">FULLNAME</span><span class="o">=</span>external-secrets
+kubectl<span class="w"> </span>get<span class="w"> </span>rolebindings,clusterrolebindings<span class="w"> </span>--all-namespaces<span class="w"> </span>-o<span class="w"> </span>json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span>--arg<span class="w"> </span>edit<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$FULLNAME</span><span class="s2">-edit&quot;</span><span class="w"> </span><span class="s1">&#39;.items[] | select(.roleRef.name | IN(&quot;edit&quot;, &quot;admin&quot;, $edit))</span>
+<span class="s1">      | &quot;\(.kind) \(.metadata.namespace // &quot;-&quot;)/\(.metadata.name) -&gt; \(.roleRef.name): \([.subjects[]? | [.kind, .namespace, .name | values] | join(&quot;/&quot;)] | join(&quot;, &quot;))&quot;&#39;</span>
+</code></pre></div>
+<p>A ServiceAccount is printed with its own namespace, like <code>ServiceAccount/ci-system/ci</code>. It can differ from the namespace of the binding.</p>
+<p>The command does not know the ClusterRoles that you created yourself. If one of them aggregates the same roles as <code>edit</code> or <code>admin</code>, add its name to the list: its subjects are affected too.</p>
+<p>A subject listed there is only affected if it writes one of the resources that moved. Your GitOps repositories and your audit logs tell you which ones do. To list what a subject is allowed to do on the resources of External Secrets Operator:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>auth<span class="w"> </span>can-i<span class="w"> </span>--list<span class="w"> </span>-n<span class="w"> </span>&lt;namespace&gt;<span class="w"> </span>--as<span class="o">=</span>&lt;user&gt;<span class="w"> </span>--as-group<span class="o">=</span>&lt;group&gt;<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;external-secrets\.io|^[^ ]*\*&#39;</span>
+kubectl<span class="w"> </span>auth<span class="w"> </span>can-i<span class="w"> </span>--list<span class="w"> </span>-n<span class="w"> </span>&lt;namespace&gt;<span class="w"> </span>--as<span class="o">=</span>system:serviceaccount:&lt;sa-namespace&gt;:&lt;sa-name&gt;<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;external-secrets\.io|^[^ ]*\*&#39;</span>
+</code></pre></div>
+<p><code>--as</code> does not carry the groups of a user: add one <code>--as-group</code> for each of their groups.
+A line with a <code>*</code> in its resource, like <code>*.*</code>, does not come from the chart: that subject has a role with wildcards, and keeps the access it gives.</p>
+<h3 id="grant-access-again">Grant access again</h3>
+<p>Create your own roles and bindings before the upgrade: they work on 2.x and on 3.0. <code>external-secrets-platform-admin</code> only exists once 3.0 is installed.</p>
+<ul>
+<li><strong>Subjects that only write <code>ExternalSecret</code> and <code>PushSecret</code></strong>: nothing to do.</li>
+<li><strong>Platform administrators that are not <code>cluster-admin</code></strong>: bind them to <code>external-secrets-platform-admin</code> and to <code>external-secrets-edit</code> (to manage the ExternalSecrets/PushSecrets) after the upgrade.</li>
+<li><strong>Users that wrote their own <code>SecretStore</code></strong>: create it for them, with a credential that only reaches their own secrets. Do not replace it with a shared <code>ClusterSecretStore</code> without <code>conditions</code>! If misconfigured, multiple namespaces could read what its credential can read!</li>
+<li><strong>Users that wrote their own generators</strong>: create the generators for them. One <a href="../../api/generator/cluster/"><code>ClusterGenerator</code></a> serves every namespace, and cannot be limited to some of them. Use it for the kinds that hold no credential, like <code>Password</code>, <code>UUID</code> and <code>SSHKey</code>.
+  If only one namespace may use a generator, create the namespaced kind in that namespace. The users reference either one from their <code>ExternalSecret</code>.</li>
+</ul>
+<div class="admonition danger">
+<p class="admonition-title">Do not bind <code>external-secrets-platform-admin</code> to low privileged users</p>
+<p>It includes <code>SecretStore</code>, the <code>Webhook</code> generator and <code>GeneratorState</code>. Each of them makes the controller connect to an endpoint that its author chooses, and some providers authenticate with the identity of the controller.
+Make sure to read the <a href="../threat-model/#controls">threat model</a> if you do.</p>
+<p>A label can also grant this role, without any binding. The chart sets <code>commonLabels</code> on every role it creates, this one included.
+Do not put a label there that aggregates roles to another ClusterRole, like <code>rbac.authorization.k8s.io/aggregate-to-edit</code>: every subject bound to that ClusterRole would get the rules of <code>external-secrets-platform-admin</code>.</p>
+</div>
+<h3 id="scoped-installs">Scoped installs</h3>
+<p>With <code>scopedRBAC: true</code> the chart creates Roles in the scoped namespace instead of ClusterRoles. Kubernetes only aggregates ClusterRoles, so these Roles were never part of <code>edit</code> and <code>admin</code>, in 2.x as in 3.0.</p>
+<h3 id="check-after-you-upgrade">Check after you upgrade</h3>
+<p>List again what a user of a namespace is allowed to do:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>auth<span class="w"> </span>can-i<span class="w"> </span>--list<span class="w"> </span>-n<span class="w"> </span>&lt;namespace&gt;<span class="w"> </span>--as<span class="o">=</span>&lt;user&gt;<span class="w"> </span>--as-group<span class="o">=</span>&lt;group&gt;<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;external-secrets\.io|^[^ ]*\*&#39;</span>
+</code></pre></div>
+<p>Apart from the lines with a <code>*</code>, only <code>externalsecrets</code> and <code>pushsecrets</code> may show more than <code>get</code>, <code>list</code> and <code>watch</code>.
+If another resource does, you will need to find the role and the bindings.</p>
+<p>Analyse the combination for your environment (based on previous helm chart value configurations).</p>
+<p>For example, if you want to audit the access to <code>SecretStores</code>, you might want to start by listing the <code>ClusterRoles</code> that grant it:</p>
+<div class="highlight"><pre><span></span><code>kubectl<span class="w"> </span>get<span class="w"> </span>clusterroles<span class="w"> </span>-o<span class="w"> </span>json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">&#39;.items[] | select(any(.rules[]?; (.resources // [] | index(&quot;secretstores&quot;)) and (.verbs - [&quot;get&quot;, &quot;list&quot;, &quot;watch&quot;] | length &gt; 0))) | .metadata.name&#39;</span>
+</code></pre></div>
+<p><code>external-secrets-controller</code> and <code>external-secrets-platform-admin</code> are expected in that list. <code>edit</code> or <code>admin</code> is listed when another ClusterRole is still aggregated to it. Such ClusterRole will be listed too.</p>
+<p>These might come from another release of the chart that still runs 2.x, or a role that does not come from the chart.
+If only these two are listed, a binding gives one of them to this user, or a Role of the namespace grants the access.</p>
 
 
 
