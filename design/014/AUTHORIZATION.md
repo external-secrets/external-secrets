@@ -40,7 +40,11 @@ only if that audience is one of the runtime configs it serves.
 | `aud` | it is exactly one of the audiences this provider middleware accepts |
 
 `iss`, `sub` and `exp` are checked first, during authentication
-([AUTHENTICATION.md](./AUTHENTICATION.md) "The core by token").
+([AUTHENTICATION.md](./AUTHENTICATION.md) "The core by token"). An audience
+the provider middleware does not accept is `Unauthenticated`, as
+[PROTOCOL.md](./PROTOCOL.md) "Authentication" defines it: on `Check` and
+`Describe` the runtime config reports `Ready=False / AuthenticationFailed`
+until the provider middleware's owner accepts it.
 
 ```mermaid
 sequenceDiagram
@@ -58,7 +62,7 @@ sequenceDiagram
         P->>P: authorize the request on RequestContext (P8), then run it
         P-->>C: response
     else audience not accepted
-        P-->>C: PermissionDenied (Unauthorized)
+        P-->>C: Unauthenticated
     end
 ```
 
@@ -84,26 +88,66 @@ apart.
   middleware expects an audience of its own choosing.
 
 **Who decides.** The accepted audiences are how the owner of a provider
-middleware decides who may use it. A tenant can create a `RuntimeConfig` that
-points at a shared provider middleware, but its calls are refused until the
-provider middleware's configuration accepts that runtime config's audience.
-The provider chart accepts the runtime config it renders itself.
+middleware decides who may use it. By default, the provider chart lists one
+audience: that of the `ClusterRuntimeConfig` it creates for the provider
+middleware.
+
+**Sharing a provider middleware.** By design, a provider middleware is shared
+in one of two ways:
+
+- **In the cluster**, through one `ClusterRuntimeConfig`, used by
+  `ClusterGenerator`s and by `ClusterSecretStore`s whose `conditions` name the
+  namespaces that may use them. The provider middleware accepts that one
+  audience and tells tenants apart on `RequestContext`.
+- **Outside the cluster**, a provider middleware run by someone else and reached
+  by namespaced `RuntimeConfig`s, for example with "HTTPS + ServiceAccount
+  token". Its owner lists the audiences of the runtime configs it serves; any
+  other is refused.
+
+A namespaced `RuntimeConfig` is not a way to share a provider middleware in the
+cluster. It is privileged, like a `ClusterRuntimeConfig` ([API.md](./API.md)),
+and what it can reach depends on its issuer:
+
+- **`Managed`**, whatever identity source the ESO chart uses (pod
+  certificates, a cert-manager Secret or SPIFFE): only a Service in its own
+  namespace. `Managed` presents the ESO core's own certificate, and the
+  controller does not present it to another namespace's provider middleware
+  on a tenant's behalf ([API.md](./API.md) "Transport compositions").
+- **`External`**: any address, including a Service in another namespace. It
+  presents its own certificate from `clientCertificate.secretRef`, or only a
+  token, never the ESO core's. A provider middleware shared through a
+  `ClusterRuntimeConfig` refuses it by default: it accepts the ESO core's
+  certificate and its own `ClusterRuntimeConfig`'s audience, and a namespaced
+  runtime config sends neither.
+
+> **Warning:** sharing an in-cluster provider middleware between namespaced
+> `RuntimeConfig`s is possible, but ESO cannot manage it, and we do not
+> recommend it. Its owner lists each tenant's audience, and each tenant uses
+> `issuer: External`: there are no `Managed` certificates, every tenant copies
+> the server's CA into its own namespace and keeps it current, and the
+> provider middleware's authentication must fit every tenant. Share it through
+> a `ClusterRuntimeConfig` instead.
 
 **A namespaced runtime config's token only works in its namespace.** The owner
 of a `RuntimeConfig` can point it at a server of its own and collect the token
 the core sends there. With the token-only composition, it could then replay
-that token to the real provider middleware with a `RequestContext` it made up,
-for example one that names another namespace. The SDK prevents that: when the
-audience names a namespaced runtime config (`runtimeconfig/<namespace>/<name>`),
-the call is accepted only if every namespace in its `RequestContext` is that
-namespace. The source store or generator and `credentialNamespace` are always
-compared: every call made with a namespaced runtime config has them, and a call
-without them is `InvalidContext`. The requesting object and `CallerNamespace`
-are compared when present; `Validate` and `Capabilities` have no caller, so
-they are absent there and skipped, as in [PROTOCOL.md](./PROTOCOL.md) "Request
-context". The SDK first checks the context against [PROTOCOL.md](./PROTOCOL.md)
+that token to an external provider middleware that serves several namespaced
+runtime configs, with a `RequestContext` it made up, for example one that names
+another namespace. The SDK prevents that: when the audience names a
+namespaced runtime config (`runtimeconfig/<namespace>/<name>`), a call that
+carries a `RequestContext` is accepted only if every namespace in it is that
+namespace. `Check` and `Describe` carry none: they return health and the
+served kinds, nothing that belongs to a tenant, so they are decided on the
+audience alone. The source store or generator and `credentialNamespace` are
+always compared: every `RequestContext` sent with a namespaced runtime config
+has them, and one without them is `InvalidContext`. The requesting object and
+`CallerNamespace` are compared when present; `Validate` and `Capabilities` have
+no caller, so they are absent there and skipped, as in
+[PROTOCOL.md](./PROTOCOL.md) "Request context". The SDK first checks the context against [PROTOCOL.md](./PROTOCOL.md)
 "Request context" (`InvalidContext`, `InvalidArgument`); only a consistent
-context reaches this rule, and a mismatch here is `PermissionDenied`.
+context reaches this rule. A mismatch here is `PermissionDenied`, not
+`Unauthenticated`: the provider middleware knows who is calling, and refuses
+the request.
 
 > **Warning:** only provider middlewares built on the SDK get this check for
 > free. A provider middleware that does not use the SDK must implement it
@@ -132,9 +176,10 @@ workload, the chain alone means only "a pod the signer approved".
 
 Without a token ("mTLS only"), this is the whole runtime-config-level
 decision: any runtime config whose calls arrive with an allowed certificate is
-served. That fits a provider middleware that serves one runtime config. A
-provider middleware shared by several runtime configs needs the token to tell
-them apart.
+served. That fits a provider middleware that serves one runtime config, which
+includes one shared in the cluster through a `ClusterRuntimeConfig`. An
+external provider middleware that serves several namespaced runtime configs
+needs the token to tell them apart.
 
 ### By a mesh policy
 
@@ -210,7 +255,8 @@ the chart creates, and the ESO core's SPIFFE ID.
 
 | I want to | Then |
 | --- | --- |
-| Share one provider middleware between tenants | List each tenant's runtime config audience in `Audiences`, and don't accept calls without a token: the certificate alone names no runtime config. A tenant whose runtime config is not listed is then refused. That is the provider middleware's configuration; ESO doesn't enforce it. |
+| Share one provider middleware between tenants in the cluster | Point one `ClusterRuntimeConfig` at it, limit the `ClusterSecretStore` to the tenants' namespaces with `conditions`, and authorize each tenant at the request level. |
+| Share one provider middleware outside the cluster | List each tenant's runtime config audience in `Audiences`, and don't accept calls without a token: the certificate alone names no runtime config. A tenant whose runtime config is not listed is then refused. That is the provider middleware's configuration; ESO doesn't enforce it. |
 | Make a runtime config read-only | Key a request-level rule on its audience in the provider middleware's own policy. |
 | Authorize with a policy engine (OPA, Kyverno, Cedar) | Feed it the audience, the certificate identity and `RequestContext` at the request level. |
 | Authorize with a gateway or a mesh policy instead | Set `Authorization.Mode: Disabled` in the SDK and keep the token for the gateway, or rely on the mesh policy once the mesh composition exists. |
