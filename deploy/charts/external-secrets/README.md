@@ -144,6 +144,8 @@ The command removes all the Kubernetes components associated with the chart and 
 | extraVolumeMounts | list | `[]` |  |
 | extraVolumes | list | `[]` |  |
 | fullnameOverride | string | `""` |  |
+| generatorStatePolicy.additionalUsernames | list | `[]` | Usernames of the other controllers that create GeneratorStates in the namespaces this policy covers, in the form `system:serviceaccount:<namespace>:<name>`. |
+| generatorStatePolicy.create | bool | `false` | If true, create a ValidatingAdmissionPolicy that lets only the controller's ServiceAccount create a GeneratorState or change its `spec`. Read the security best practices before enabling it with more than one controller. |
 | genericTargets | object | `{"enabled":false,"resources":[]}` | Enable support for generic targets (ConfigMaps, Custom Resources). Warning: Using generic target. Make sure access policies and encryption are properly configured. When enabled, this grants the controller permissions to create/update/delete ConfigMaps and optionally other resource types specified in generic.resources. |
 | genericTargets.enabled | bool | `false` | Enable generic target support |
 | genericTargets.resources | list | `[]` | List of additional resource types to grant permissions for. Each entry should specify apiGroup, resources, and verbs. Example: resources:   - apiGroup: "argoproj.io"     resources: ["applications"]     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"] |
@@ -213,7 +215,7 @@ The command removes all the Kubernetes components associated with the chart and 
 | podSecurityContext.enabled | bool | `true` |  |
 | podSpecExtra | object | `{}` | Any extra pod spec on the deployment |
 | priorityClassName | string | `""` | Pod priority class name. |
-| processClusterExternalSecret | bool | `true` | if true, the operator will process cluster external secret. Else, it will ignore them. When enabled, this adds update/patch permissions on namespaces to handle finalizers for proper cleanup during namespace deletion, preventing race conditions with ExternalSecrets. |
+| processClusterExternalSecret | bool | `true` | if true, the operator will process cluster external secret. Else, it will ignore them. Until 4.0, it then also removes the finalizers that releases before 3.0 set on namespaces and on ClusterExternalSecrets, and gets the patch permission on namespaces to do so (not when scopedRBAC is true). See https://external-secrets.io/latest/guides/migration-3.0/ |
 | processClusterGenerator | bool | `true` | if true, the operator will process cluster generator. Else, it will ignore them. |
 | processClusterPushSecret | bool | `true` | if true, the operator will process cluster push secret. Else, it will ignore them. |
 | processClusterStore | bool | `true` | if true, the operator will process cluster store. Else, it will ignore them. |

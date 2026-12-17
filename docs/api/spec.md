@@ -4874,6 +4874,18 @@ string
 </tr>
 <tr>
 <td>
+<code>host</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Doppler API host, which must use https (defaults to <a href="https://api.doppler.com">https://api.doppler.com</a>, overrides the DOPPLER_BASE_URL environment variable)</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>nameTransformer</code></br>
 <em>
 string
@@ -10012,6 +10024,19 @@ OpenBaoKVStoreVersion
 <td>
 <p>Version is the OpenBao KV secret engine version. This can be either &ldquo;v1&rdquo; or
 &ldquo;v2&rdquo;. Version defaults to &ldquo;v2&rdquo;.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>headers</code></br>
+<em>
+map[string]string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Headers to be added to OpenBao request
+X-Vault-* headers are not allowed here to avoid conflict with other fields.</p>
 </td>
 </tr>
 </tbody>
