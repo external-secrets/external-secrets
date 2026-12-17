@@ -253,6 +253,9 @@ func performJwtAuthLogin(
 			return "", err
 		}
 	} else {
+		if jwtAuthCredentials.JWT.Name == "" || jwtAuthCredentials.JWT.Key == "" {
+			return "", errors.New("jwtAuthCredentials requires serviceAccountRef or a jwt secret name and key")
+		}
 		jwt, err = GetStoreSecretData(ctx, store, kube, namespace, jwtAuthCredentials.JWT)
 		if err != nil {
 			return "", fmt.Errorf("failed to get secret data jwt %w", err)
@@ -704,16 +707,10 @@ func validateUniversalAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider
 
 func validateJWTAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider) error {
 	auth := spec.Auth.JwtAuthCredentials
-	if auth == nil {
+	if auth == nil || auth.ServiceAccountRef == nil {
 		return nil
 	}
-	if auth.ServiceAccountRef != nil {
-		return esutils.ValidateServiceAccountSelector(store, *auth.ServiceAccountRef)
-	}
-	if auth.JWT.Name == "" || auth.JWT.Key == "" {
-		return errors.New("jwtAuthCredentials requires serviceAccountRef or a jwt secret name and key")
-	}
-	return nil
+	return esutils.ValidateServiceAccountSelector(store, *auth.ServiceAccountRef)
 }
 
 func validateKubernetesAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider) error {

@@ -561,6 +561,16 @@ func TestKubernetesAuthWithServiceAccountRef(t *testing.T) {
 	})
 }
 
+func TestUniversalAuthWithUnusedJWT(t *testing.T) {
+	store := makeSecretStore("proj", "dev", "/", withClientID("creds", "id", nil), withClientSecret("creds", "secret", nil))
+	store.Spec.Provider.Infisical.Auth.JwtAuthCredentials = &esv1.JwtAuthCredentials{
+		IdentityID: esv1meta.SecretKeySelector{Name: "creds", Key: "identityId"},
+		JWT:        esv1meta.SecretKeySelector{Name: "creds"},
+	}
+	_, err := (&Provider{}).ValidateStore(store)
+	require.NoError(t, err)
+}
+
 func TestJWTAuth(t *testing.T) {
 	const namespace = "workload"
 	const audience = "infisical"
@@ -588,7 +598,8 @@ func TestJWTAuth(t *testing.T) {
 		{name: "cluster store uses the selected namespace", cluster: true, ref: remote, wantJWT: "fake-token"},
 		{name: "service account takes precedence", ref: local, jwt: stored, wantJWT: "fake-token"},
 		{name: "no fallback on token request failure", ref: missing, jwt: stored, loginErr: "failed to create token"},
-		{name: "missing token source", invalid: true},
+		{name: "missing token source", loginErr: "requires serviceAccountRef or a jwt secret name and key"},
+		{name: "stored JWT without key", jwt: esv1meta.SecretKeySelector{Name: "creds"}, loginErr: "requires serviceAccountRef or a jwt secret name and key"},
 		{name: "missing cluster namespace", cluster: true, ref: local, invalid: true},
 		{name: "cross-namespace reference", ref: remote, invalid: true},
 	} {

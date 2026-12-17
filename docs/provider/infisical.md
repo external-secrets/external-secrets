@@ -840,6 +840,6 @@ The `secretsScope` configuration controls which secrets are accessible:
 
 ## Validation and Auth Method Precedence
 
-`ValidateStore` checks the Universal Auth credentials, the JWT token source, and the ServiceAccount namespace for Kubernetes Auth and JWT Auth. The provider checks the remaining authentication settings at login.
+`ValidateStore` checks the Universal Auth credentials and the ServiceAccount namespace for Kubernetes Auth and JWT Auth. The provider checks the remaining authentication settings at login.
 
 If multiple authentication blocks are set simultaneously, the provider selects the first one it finds in this order: `universalAuthCredentials` > `azureAuthCredentials` > `gcpIdTokenAuthCredentials` > `gcpIamAuthCredentials` > `jwtAuthCredentials` > `ldapAuthCredentials` > `ociAuthCredentials` > `kubernetesAuthCredentials` > `awsAuthCredentials` > `tokenAuthCredentials`. Only one auth block should be set per store.
