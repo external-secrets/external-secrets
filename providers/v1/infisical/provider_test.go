@@ -579,6 +579,11 @@ func TestJWTAuth(t *testing.T) {
 		loginErr string
 	}{
 		{name: "stored JWT", jwt: stored, wantJWT: "stored-token"},
+		{
+			name:    "SecretStore ignores the stored JWT selector namespace",
+			jwt:     esv1meta.SecretKeySelector{Name: "creds", Key: "jwt", Namespace: new("other")},
+			wantJWT: "stored-token",
+		},
 		{name: "namespaced service account", ref: local, wantJWT: "fake-token"},
 		{name: "cluster store uses the selected namespace", cluster: true, ref: remote, wantJWT: "fake-token"},
 		{name: "service account takes precedence", ref: local, jwt: stored, wantJWT: "fake-token"},

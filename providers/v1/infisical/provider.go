@@ -713,7 +713,7 @@ func validateJWTAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider) erro
 	if auth.JWT.Name == "" || auth.JWT.Key == "" {
 		return errors.New("jwtAuthCredentials requires serviceAccountRef or a jwt secret name and key")
 	}
-	return esutils.ValidateReferentSecretSelector(store, auth.JWT)
+	return nil
 }
 
 func validateKubernetesAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider) error {
