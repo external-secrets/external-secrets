@@ -438,7 +438,7 @@ A line with a `*` in its resource, like `*.*`, does not come from the chart: tha
 Create your own roles and bindings before the upgrade: they work on 2.x and on 3.0. `external-secrets-platform-admin` only exists once 3.0 is installed.
 
 * **Subjects that only write `ExternalSecret` and `PushSecret`**: nothing to do.
-* **Platform administrators that are not `cluster-admin`**: bind them to `external-secrets-platform-admin` after the upgrade.
+* **Platform administrators that are not `cluster-admin`**: bind them to `external-secrets-platform-admin` and to `external-secrets-edit` (to manage the ExternalSecrets/PushSecrets) after the upgrade.
 * **Users that wrote their own `SecretStore`**: create it for them, with a credential that only reaches their own secrets. Do not replace it with a shared `ClusterSecretStore` without `conditions`! If misconfigured, multiple namespaces could read what its credential can read!
 * **Users that wrote their own generators**: create the generators for them. One [`ClusterGenerator`](../api/generator/cluster.md) serves every namespace, and cannot be limited to some of them. Use it for the kinds that hold no credential, like `Password`, `UUID` and `SSHKey`.
   If only one namespace may use a generator, create the namespaced kind in that namespace. The users reference either one from their `ExternalSecret`.
