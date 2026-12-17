@@ -18,6 +18,7 @@ package certificatemanager
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -37,6 +38,7 @@ import (
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/certificatemanager/client"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
 const (
@@ -993,14 +995,35 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 		ctrl.Log.WithName("provider").WithName("yandex").WithName("certificatemanager"),
 		clock,
 		adaptInput,
-		func(_ context.Context, _ string, _ *iamkey.Key, _ []byte) (ydxcommon.SecretGetter, error) {
+		func(_ context.Context, _, _ string, _ []byte) (ydxcommon.SecretGetter, error) {
 			return newCertificateManagerSecretGetter(client.NewFakeCertificateManagerClient(fakeCertificateManagerServer))
 		},
-		func(_ context.Context, _ string, authorizedKey *iamkey.Key, _ []byte) (*ydxcommon.IamToken, error) {
-			return fakeCertificateManagerServer.NewIamToken(authorizedKey), nil
-		},
+		fakeIAMTokenCreators(fakeCertificateManagerServer),
 		0,
 	)
+}
+
+func fakeIAMTokenCreators(server *client.FakeCertificateManagerServer) ydxcommon.NewIAMTokenCreatorFunc {
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
+		if err != nil {
+			return nil, err
+		}
+		var authorizedKey *iamkey.Key
+		if c, ok := creator.(*iamtokencreator.AuthorizedKey); ok {
+			authorizedKey = c.Key
+		}
+		return fakeIAMTokenCreator{creator, func() *ydxcommon.IamToken { return server.NewIamToken(authorizedKey) }}, nil
+	}
+}
+
+type fakeIAMTokenCreator struct {
+	iamtokencreator.Creator
+	newToken func() *ydxcommon.IamToken
+}
+
+func (c fakeIAMTokenCreator) Create(context.Context) (*ydxcommon.IamToken, error) {
+	return c.newToken(), nil
 }
 
 func newYandexCertificateManagerSecretStore(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {

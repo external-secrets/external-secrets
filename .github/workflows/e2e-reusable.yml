@@ -99,11 +99,9 @@ env:
   KIND_VERSION: 'v0.30.0'
   KIND_IMAGE: 'kindest/node:v1.33.4'
   AWS_REGION: "eu-central-1"
-  # SHA under test on the fork path. Populated by a dispatcher: an explicit
-  # `/ok-to-test sha=<sha>` comment (ok-to-test.yml), or the reviewed commit_id
-  # of a PR review carrying /ok-to-test (ok-to-test-review.yml). Empty on the
-  # trusted pull_request path, where the checkout falls back to github.sha (the
-  # PR merge ref).
+  # SHA under test on the fork path, from an explicit `/ok-to-test sha=<sha>`
+  # comment (ok-to-test.yml). Empty on the trusted pull_request path, where the
+  # checkout falls back to github.sha (the PR merge ref).
   TARGET_SHA: ${{ github.event.client_payload.slash_command.args.named.sha }}
   # Ephemeral tag: images are only ever loaded into kind, never pushed, so a
   # fixed tag keeps the build and test jobs in sync without passing a version.
@@ -171,7 +169,7 @@ jobs:
           swap-storage: false
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -254,7 +252,7 @@ jobs:
 
       - name: Configure AWS Credentials
         if: env.AWS_OIDC_ROLE_ARN != ''
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
