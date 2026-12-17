@@ -70,32 +70,68 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-external-secrets-edit
 
-  - it: should grant generatorstates writes to the generatorstate ClusterRole only
+  - it: should grant the edit ClusterRole write access to ExternalSecret and PushSecret only
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-external-secrets-edit
     asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups:
+                - external-secrets.io
+              resources:
+                - externalsecrets
+                - pushsecrets
+              verbs:
+                - create
+                - patch
+                - update
+                - delete
+                - deletecollection
+
+  - it: should not aggregate the platform-admin ClusterRole and only let it patch and delete generatorstates
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-external-secrets-platform-admin
+    asserts:
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-view"]
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-edit"]
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"]
       - notContains:
           path: rules[1].resources
           content: generatorstates
-        documentSelector:
-          path: metadata.name
-          value: RELEASE-NAME-external-secrets-edit
       - equal:
-          path: rules[0].resources
+          path: rules[2]
           value:
-            - generatorstates
+            apiGroups:
+              - generators.external-secrets.io
+            resources:
+              - generatorstates
+            verbs:
+              - get
+              - list
+              - watch
+              - patch
+              - delete
+
+  - it: should include stssessiontokens in the view and platform-admin ClusterRoles
+    asserts:
+      - contains:
+          path: rules[1].resources
+          content: stssessiontokens
         documentSelector:
           path: metadata.name
-          value: RELEASE-NAME-external-secrets-generatorstate
-      - notExists:
-          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-edit"]
+          value: RELEASE-NAME-external-secrets-view
+      - contains:
+          path: rules[1].resources
+          content: stssessiontokens
         documentSelector:
           path: metadata.name
-          value: RELEASE-NAME-external-secrets-generatorstate
-      - equal:
-          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"]
-          value: "true"
-        documentSelector:
-          path: metadata.name
-          value: RELEASE-NAME-external-secrets-generatorstate
+          value: RELEASE-NAME-external-secrets-platform-admin
 
   - it: should not create auth delegator ClusterRoleBinding by default
     documentSelector:
@@ -363,6 +399,19 @@ tests:
     documentSelector:
       path: metadata.name
       value: RELEASE-NAME-external-secrets-edit
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+
+  - it: should render platform-admin Role with release namespace when scopedRBAC is true
+    set:
+      scopedRBAC: true
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-external-secrets-platform-admin
     asserts:
       - isKind:
           of: Role
