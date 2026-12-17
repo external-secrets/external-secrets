@@ -845,6 +845,31 @@ func TestDeleteSecret(t *testing.T) {
 	}
 }
 
+func TestDeleteSecretEscapesTheRemoteKeyInTheURL(t *testing.T) {
+	var requestURI string
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requestURI = r.RequestURI
+	}))
+	defer ts.Close()
+
+	store := makeClusterSecretStore(ts.URL, args{URL: "/api/secrets/{{ .remoteRef.remoteKey }}"})
+	client, err := (&Provider{}).NewClient(context.Background(), store, nil, "testnamespace")
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+
+	err = client.DeleteSecret(context.Background(), v1alpha1.PushSecretRemoteRef{RemoteKey: "../other?force=true"})
+	if err != nil {
+		t.Fatalf("DeleteSecret() error = %v", err)
+	}
+
+	// The same escaping as for a push, so that a delete targets what the push wrote.
+	want := "/api/secrets/..%2Fother%3Fforce%3Dtrue"
+	if requestURI != want {
+		t.Errorf("DeleteSecret() called %q, want %q", requestURI, want)
+	}
+}
+
 func TestGetAllSecrets(t *testing.T) {
 	store := makeClusterSecretStore("http://fake-url", args{URL: "/api/secret"})
 	prov := &Provider{}
