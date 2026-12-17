@@ -188,7 +188,7 @@ func grantRBAC(t *testing.T, admin client.Client, serviceAccount string) {
 	t.Helper()
 	ctx := context.Background()
 	role := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceAccount},
+		Name: serviceAccount,
 		Rules: []rbacv1.PolicyRule{{
 			APIGroups: []string{"external-secrets.io"},
 			Resources: []string{"externalsecrets"},
@@ -196,8 +196,8 @@ func grantRBAC(t *testing.T, admin client.Client, serviceAccount string) {
 		}},
 	}
 	binding := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceAccount},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
+		Name:    serviceAccount,
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
 		Subjects: []rbacv1.Subject{{
 			Kind:      rbacv1.ServiceAccountKind,
 			Name:      serviceAccount,
@@ -212,7 +212,7 @@ func grantRBAC(t *testing.T, admin client.Client, serviceAccount string) {
 
 func createNamespace(t *testing.T, admin client.Client) string {
 	t.Helper()
-	ns := &v1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "cache-sync-test-"}}
+	ns := &v1.Namespace{GenerateName: "cache-sync-test-"}
 	require.NoError(t, admin.Create(context.Background(), ns))
 	t.Cleanup(func() { _ = admin.Delete(context.Background(), ns) })
 	return ns.Name
@@ -221,7 +221,7 @@ func createNamespace(t *testing.T, admin client.Client) string {
 func createExternalSecret(t *testing.T, admin client.Client, namespace string) {
 	t.Helper()
 	es := &esv1.ExternalSecret{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-es", Namespace: namespace},
+		Name: "test-es", Namespace: namespace,
 		Spec: esv1.ExternalSecretSpec{
 			RefreshInterval: &metav1.Duration{Duration: 2 * time.Second},
 			Target:          esv1.ExternalSecretTarget{Name: "test-secret"},
