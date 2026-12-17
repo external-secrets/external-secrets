@@ -132,10 +132,14 @@ Some generators, such as [GitLab Deploy Token](../api/generator/gitlab.md) and [
 
 Only the controller writes `GeneratorState` objects. Every write verb on `generatorstates` is an administrative permission:
 
-* `create` and `update` let their holder choose the manifest the cleanup runs from. The controller then reads the Secret that this manifest names in the namespace, and sends it as a credential to the endpoint that this manifest names. This amounts to read access to the Secrets of the namespace.
-* `update` and `delete` let their holder revoke credentials that workloads still use.
+* `create`, `update` and `patch` let their holder choose the manifest the cleanup runs from. The controller then reads the Secret that this manifest names in the namespace, and sends it as a credential to the endpoint that this manifest names. This amounts to read access to the Secrets of the namespace.
+* `update`, `patch` and `delete` let their holder revoke credentials that workloads still use.
 
-Do not grant these verbs to users or workloads. The Helm chart grants them through its `generatorstate` role only, which is aggregated to the Kubernetes `admin` ClusterRole unless `rbac.aggregateToAdmin` is disabled. The `edit` role of the chart does not grant them. It still grants write access to `ExternalSecret`, `SecretStore` and the generators, which must be restricted for the same reason.
+Do not grant these verbs to users or workloads. The Helm chart only grants `patch` and `delete`, to remove a stuck finalizer or to delete a `GeneratorState`, and only through its `platform-admin` role. That role also grants write access to `SecretStore` and the generators, which must be restricted for the same reason. It is not aggregated to any Kubernetes ClusterRole and is bound to nobody: bind it to the administrators of External Secrets Operator yourself.
+
+The `edit` role of the chart only grants write access to `ExternalSecret` and `PushSecret`. It is aggregated to the Kubernetes `edit` and `admin` ClusterRoles unless `rbac.aggregateToEdit` and `rbac.aggregateToAdmin` are disabled.
+
+With `scopedRBAC: true` the chart creates Roles instead of ClusterRoles. Kubernetes only aggregates ClusterRoles, so `rbac.aggregateToView`, `rbac.aggregateToEdit` and `rbac.aggregateToAdmin` then have no effect: bind the Roles yourself.
 
 ### Restrict GeneratorState writes with an admission policy
 
@@ -146,7 +150,9 @@ generatorStatePolicy:
   create: true
 ```
 
-With the policy, only the controller's ServiceAccount can create a `GeneratorState` or change its `spec.resource` and `spec.state`. Deletes, and updates that leave these two fields unchanged, stay open, so that garbage collection and removing a stuck finalizer keep working. A holder of `delete` can therefore still revoke a credential early.
+With the policy, only the controller's ServiceAccount can create a `GeneratorState` or change its `spec`: the manifest and the state that the cleanup runs from, and the deadline after which the controller deletes the object. Deletes, and updates that leave the `spec` unchanged, stay open, so that garbage collection and removing a stuck finalizer keep working.
+
+The policy does not make these verbs safe to grant. A holder of `delete` can still revoke a credential early. A holder of `update` or `patch` can still keep a credential from being revoked, for example by removing the finalizer or the labels of a `GeneratorState`.
 
 **Enable it if you run a single controller.**
 
