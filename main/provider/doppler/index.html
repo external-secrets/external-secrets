@@ -3584,6 +3584,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#api-host" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API host
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#use-cases" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5256,6 +5267,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#api-host" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API host
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#use-cases" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5421,6 +5443,24 @@
 <span class="w">      </span><span class="nt">project</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-project</span>
 <span class="w">      </span><span class="nt">config</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-config</span>
 </code></pre></div>
+<h2 id="api-host">API host</h2>
+<p>Requests go to <code>https://api.doppler.com</code> unless the <code>SecretStore</code> or <code>ClusterSecretStore</code> names a different <code>host</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">external-secrets.io/v1</span>
+<span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">SecretStore</span>
+<span class="nt">metadata</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">doppler-auth-api</span>
+<span class="nt">spec</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">provider</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">doppler</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">auth</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">secretRef</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">dopplerToken</span><span class="p">:</span>
+<span class="w">            </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">doppler-token-auth-api</span>
+<span class="w">      </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://doppler.internal.example.com</span>
+</code></pre></div>
+<p>The host must be an <code>https</code> URL. A host given without a scheme gets <code>https</code>, and a plain <code>http</code> host is rejected. The same applies to <code>DOPPLER_BASE_URL</code>.</p>
+<p>Prefer <code>host</code> over the <code>DOPPLER_BASE_URL</code> environment variable, which exists for testing. <code>DOPPLER_BASE_URL</code> is read once per client and applies to every Doppler <code>SecretStore</code> and <code>ClusterSecretStore</code> the operator serves, so it cannot point two stores at two different hosts. The <code>host</code> field scopes the endpoint to a single store, and wins when both are set.</p>
+<p>Set <code>DOPPLER_VERIFY_TLS=false</code> on the operator to skip certificate verification, for example when a self-hosted host presents a self-signed certificate. Like <code>DOPPLER_BASE_URL</code> it is read for every client, so it turns verification off for every Doppler <code>SecretStore</code> and <code>ClusterSecretStore</code> the operator serves, not only the self-hosted one. There is no per-store equivalent. It also does not cover OIDC authentication, whose token exchange always verifies certificates.</p>
 <h2 id="use-cases">Use Cases</h2>
 <p>The Doppler provider allows for a wide range of use cases:</p>
 <ol>
