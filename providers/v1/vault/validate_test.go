@@ -183,6 +183,86 @@ func TestValidateStore(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "valid userpass with usernameRef",
+			args: args{
+				auth: esv1.VaultAuth{
+					UserPass: &esv1.VaultUserPassAuth{
+						UsernameRef: &esmeta.SecretKeySelector{
+							Name: fakeValidationValue,
+							Key:  "username",
+						},
+						SecretRef: esmeta.SecretKeySelector{
+							Name: fakeValidationValue,
+							Key:  "password",
+						},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid userpass usernameRef with namespace",
+			args: args{
+				auth: esv1.VaultAuth{
+					UserPass: &esv1.VaultUserPassAuth{
+						UsernameRef: &esmeta.SecretKeySelector{
+							Namespace: new("invalid"),
+						},
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid userpass without username or usernameRef",
+			args: args{
+				auth: esv1.VaultAuth{
+					UserPass: &esv1.VaultUserPassAuth{},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "valid ldap with usernameRef",
+			args: args{
+				auth: esv1.VaultAuth{
+					Ldap: &esv1.VaultLdapAuth{
+						UsernameRef: &esmeta.SecretKeySelector{
+							Name: fakeValidationValue,
+							Key:  "username",
+						},
+						SecretRef: esmeta.SecretKeySelector{
+							Name: fakeValidationValue,
+							Key:  "password",
+						},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid ldap usernameRef with namespace",
+			args: args{
+				auth: esv1.VaultAuth{
+					Ldap: &esv1.VaultLdapAuth{
+						UsernameRef: &esmeta.SecretKeySelector{
+							Namespace: new("invalid"),
+						},
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid ldap without username or usernameRef",
+			args: args{
+				auth: esv1.VaultAuth{
+					Ldap: &esv1.VaultLdapAuth{},
+				},
+			},
+			wantErr: true,
+		},
+		{
 			name: "invalid token secret",
 			args: args{
 				auth: esv1.VaultAuth{
