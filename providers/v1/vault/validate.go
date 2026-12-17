@@ -43,8 +43,10 @@ const (
 	errInvalidKubeSA          = "invalid Auth.Kubernetes.ServiceAccountRef: %w"
 	errInvalidKubeSec         = "invalid Auth.Kubernetes.SecretRef: %w"
 	errInvalidLdapSec         = "invalid Auth.Ldap.SecretRef: %w"
+	errInvalidLdapUsernameRef = "invalid Auth.Ldap.UsernameRef: %w"
 	errInvalidTokenRef        = "invalid Auth.TokenSecretRef: %w"
 	errInvalidUserPassSec     = "invalid Auth.UserPass.SecretRef: %w"
+	errInvalidUserPassUserRef = "invalid Auth.UserPass.UsernameRef: %w"
 	errInvalidClientTLSCert   = "invalid ClientTLS.ClientCert: %w"
 	errInvalidClientTLSSecret = "invalid ClientTLS.SecretRef: %w"
 	errInvalidClientTLS       = "when provided, both ClientTLS.ClientCert and ClientTLS.SecretRef should be provided"
@@ -122,10 +124,24 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Ldap.SecretRef); err != nil {
 				return nil, fmt.Errorf(errInvalidLdapSec, err)
 			}
+			if vaultProvider.Auth.Ldap.UsernameRef != nil {
+				if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.Ldap.UsernameRef); err != nil {
+					return nil, fmt.Errorf(errInvalidLdapUsernameRef, err)
+				}
+			} else if vaultProvider.Auth.Ldap.Username == "" {
+				return nil, errors.New(errInvalidLdapUsername)
+			}
 		}
 		if vaultProvider.Auth.UserPass != nil {
 			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.UserPass.SecretRef); err != nil {
 				return nil, fmt.Errorf(errInvalidUserPassSec, err)
+			}
+			if vaultProvider.Auth.UserPass.UsernameRef != nil {
+				if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.UserPass.UsernameRef); err != nil {
+					return nil, fmt.Errorf(errInvalidUserPassUserRef, err)
+				}
+			} else if vaultProvider.Auth.UserPass.Username == "" {
+				return nil, errors.New(errInvalidUserPassUsername)
 			}
 		}
 		if vaultProvider.Auth.TokenSecretRef != nil {
