@@ -41,6 +41,10 @@ should match snapshot of default values:
                 - --zap-time-encoding=epoch
               image: ghcr.io/external-secrets/external-secrets:v2.15.0
               imagePullPolicy: IfNotPresent
+              lifecycle:
+                preStop:
+                  sleep:
+                    seconds: 10
               name: webhook
               ports:
                 - containerPort: 8080
@@ -77,6 +81,7 @@ should match snapshot of default values:
                   readOnly: true
           hostNetwork: false
           serviceAccountName: external-secrets-webhook
+          terminationGracePeriodSeconds: 30
           volumes:
             - name: certs
               secret:
