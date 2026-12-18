@@ -82,7 +82,8 @@ func (g *Generator) generate(
 		kube,
 		namespace,
 		awsauth.DefaultSTSProvider,
-		awsauth.DefaultJWTProvider)
+		awsauth.DefaultJWTProvider,
+		awsauth.DefaultWebIdentityProvider)
 	if err != nil {
 		return nil, nil, fmt.Errorf(errCreateSess, err)
 	}

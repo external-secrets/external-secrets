@@ -85,14 +85,15 @@ func (g *Generator) generate(
 		ctx,
 		esv1.AWSAuth{
 			SecretRef: (*esv1.AWSAuthSecretRef)(res.Spec.Auth.SecretRef),
-			JWTAuth:   (*esv1.AWSJWTAuth)(res.Spec.Auth.JWTAuth),
+			JWTAuth:   toV1JWTAuth(res.Spec.Auth.JWTAuth),
 		},
 		res.Spec.Role,
 		res.Spec.Region,
 		kube,
 		namespace,
 		awsauth.DefaultSTSProvider,
-		awsauth.DefaultJWTProvider)
+		awsauth.DefaultJWTProvider,
+		awsauth.DefaultWebIdentityProvider)
 	if err != nil {
 		return nil, nil, fmt.Errorf(errCreateSess, err)
 	}
@@ -102,6 +103,16 @@ func (g *Generator) generate(
 	}
 
 	return fetchECRPrivateToken(ctx, cfg, ecrPrivateFunc)
+}
+
+func toV1JWTAuth(in *genv1alpha1.AWSJWTAuth) *esv1.AWSJWTAuth {
+	if in == nil {
+		return nil
+	}
+	return &esv1.AWSJWTAuth{
+		ServiceAccountRef: in.ServiceAccountRef,
+		OIDCToken:         (*esv1.AWSOIDCTokenAuth)(in.OIDCToken),
+	}
 }
 
 func fetchECRPrivateToken(ctx context.Context, cfg *aws.Config, ecrPrivateFunc ecrPrivateFactoryFunc) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
