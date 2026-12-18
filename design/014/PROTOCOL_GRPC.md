@@ -19,7 +19,7 @@ contract; where the two disagree, PROTOCOL.md is right.
 | error detail | `ProviderError` packed in `google.rpc.Status.details` (`grpc-status-details-bin` trailer) |
 | request id | metadata `x-eso-request-id` |
 | deadline | native gRPC deadline (`grpc-timeout`) |
-| bearer token *(reserved)* | metadata `authorization: Bearer <token>` |
+| bearer token | metadata `authorization: Bearer <token>` |
 | message size limit (16 MiB) | receive and send limit on both sides (grpc-go: `MaxCallRecvMsgSize`/`MaxRecvMsgSize`; connect-go: `WithReadMaxBytes`/`WithSendMaxBytes`) |
 | HTTP version | HTTP/2 only: TLS with ALPN `h2`, h2c in the `HTTP(dev)` composition, or a Unix socket |
 
@@ -343,9 +343,10 @@ so a rejected identity is never reported as an unreachable provider.
 
 - `x-eso-request-id`: always set by the core. Lower case, as gRPC metadata keys
   are.
-- `authorization`: `Bearer <projected token>`, only with
-  `auth.serviceAccountToken` *(reserved)*. The core never sends it over a
-  connection without TLS, which matches the CEL rule "auth requires TLS".
+- `authorization`: `Bearer <token>`, only with
+  `auth.serviceAccountToken`. The core never sends it over a
+  connection without TLS or to an unverified server, which matches the CEL
+  rules "auth requires TLS" and R18 in VALIDATION.md.
 - Deadline: `context.WithTimeout(ctx, RuntimeConfig.spec.timeout)`, which gRPC carries
   as `grpc-timeout`.
 - Size: both sides set 16 MiB for receive and send (grpc-go's default receive
