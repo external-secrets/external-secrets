@@ -25,8 +25,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	tpl "text/template"
 
 	"github.com/Azure/go-ntlmssp"
@@ -200,6 +203,9 @@ func (w *Webhook) GetWebhookData(ctx context.Context, provider *Spec, ref *esv1.
 	if w.HTTP == nil {
 		return nil, errors.New("http client not initialized")
 	}
+	if err := ValidateMethod(provider); err != nil {
+		return nil, err
+	}
 
 	// Parse store secrets
 	escapedData, err := w.GetTemplateData(ctx, ref, provider.Secrets, true)
@@ -212,9 +218,9 @@ func (w *Webhook) GetWebhookData(ctx context.Context, provider *Spec, ref *esv1.
 	}
 
 	// set method
-	method := provider.Method
-	if method == "" {
-		method = http.MethodGet
+	method, err := renderMethod(provider.Method, http.MethodGet, rawData)
+	if err != nil {
+		return nil, err
 	}
 
 	// set url
@@ -237,10 +243,8 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	if w.HTTP == nil {
 		return errors.New("http client not initialized")
 	}
-
-	method := provider.Method
-	if method == "" {
-		method = http.MethodPost
+	if err := ValidateMethod(provider); err != nil {
+		return err
 	}
 
 	escapedData, err := w.GetTemplatePushData(ctx, remoteKey, provider.Secrets, true)
@@ -269,6 +273,11 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 		return fmt.Errorf("failed to parse body: %w", err)
 	}
 
+	method, err := w.pushMethod(ctx, provider, url, rawData)
+	if err != nil {
+		return err
+	}
+
 	if _, err := w.executeRequest(ctx, provider, body.Bytes(), url, method, rawData); err != nil {
 		return fmt.Errorf("failed to push webhook data: %w", err)
 	}
@@ -276,7 +285,101 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	return nil
 }
 
+// pushMethod returns the method for a push request. A plain method is used
+// as is. A templated method is rendered with an extra `.push.exists` value
+// ("true" or "false"), which comes from a GET to the push url, so the store
+// can pick, say, POST to create and PUT to update.
+func (w *Webhook) pushMethod(ctx context.Context, provider *Spec, url string, rawData map[string]map[string]string) (string, error) {
+	if !isTemplatedMethod(provider.Method) {
+		return renderMethod(provider.Method, http.MethodPost, rawData)
+	}
+
+	exists, err := w.pushTargetExists(ctx, provider, url, rawData)
+	if err != nil {
+		return "", fmt.Errorf("failed to check whether secret exists: %w", err)
+	}
+
+	methodData := make(map[string]map[string]string, len(rawData)+1)
+	maps.Copy(methodData, rawData)
+	methodData[pushTemplateKey] = map[string]string{
+		"exists": strconv.FormatBool(exists),
+	}
+	return renderMethod(provider.Method, http.MethodPost, methodData)
+}
+
+// pushTargetExists sends a GET to the push url. A 404 means the secret does
+// not exist yet, and a 2xx means it does. Only the status is used, so the
+// response body is not read and the response size limit doesn't apply.
+func (w *Webhook) pushTargetExists(ctx context.Context, provider *Spec, url string, rawData map[string]map[string]string) (bool, error) {
+	resp, err := w.sendRequest(ctx, provider, nil, url, http.MethodGet, rawData)
+	if err != nil {
+		if _, ok := errors.AsType[esv1.NoSecretError](err); ok {
+			return false, nil
+		}
+		return false, err
+	}
+	_ = resp.Body.Close()
+	return true, nil
+}
+
+// ValidateMethod rejects a templated method together with a secret named
+// "push". Secrets are passed to templates by name, so such a secret would
+// show up as `.push` on reads too, and the method couldn't tell a read from
+// a push.
+func ValidateMethod(provider *Spec) error {
+	if !isTemplatedMethod(provider.Method) {
+		return nil
+	}
+	for _, secret := range provider.Secrets {
+		if secret.Name == pushTemplateKey {
+			return fmt.Errorf("secret name %q can't be used when method is a template", pushTemplateKey)
+		}
+	}
+	return nil
+}
+
+func isTemplatedMethod(method string) bool {
+	return strings.Contains(method, "{{")
+}
+
+// renderMethod renders the method template and falls back to defaultMethod
+// when it renders empty.
+func renderMethod(methodTpl, defaultMethod string, data map[string]map[string]string) (string, error) {
+	method, err := ExecuteTemplateString(methodTpl, data)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse method: %w", err)
+	}
+	method = strings.TrimSpace(method)
+	if method == "" {
+		return defaultMethod, nil
+	}
+	return method, nil
+}
+
 func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byte, url, method string, rawData map[string]map[string]string) ([]byte, error) {
+	resp, err := w.sendRequest(ctx, provider, data, url, method, rawData)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	// return response body
+	responseBodySize := maxResponseBodySize.Load()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, responseBodySize+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+	if int64(len(body)) > responseBodySize {
+		return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
+	}
+	return body, nil
+}
+
+// sendRequest sends the request and checks the status. On success the caller
+// must close the response body.
+func (w *Webhook) sendRequest(ctx context.Context, provider *Spec, data []byte, url, method string, rawData map[string]map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
@@ -301,9 +404,11 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	if err != nil {
 		return nil, fmt.Errorf("failed to call endpoint: %w", err)
 	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+
 	if resp.StatusCode == 404 {
 		return nil, esv1.NoSecretError{}
 	}
@@ -312,20 +417,7 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 		return nil, esv1.NotModifiedError{}
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("endpoint gave error %s", resp.Status)
-	}
-
-	// return response body
-	responseBodySize := maxResponseBodySize.Load()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, responseBodySize+1))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
-	}
-	if int64(len(body)) > responseBodySize {
-		return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
-	}
-	return body, nil
+	return nil, fmt.Errorf("endpoint gave error %s", resp.Status)
 }
 
 // ReqAddHeaders adds headers to an HTTP request based on provider configuration.
