@@ -1,5 +1,5 @@
 # Pinned release: registry.access.redhat.com/ubi9/ubi:9.8 (Red Hat UBI; tracking 9.x)
-FROM registry.access.redhat.com/ubi9/ubi@sha256:217dd5692d369799d34d09ffb6f5f3404efebc7900834490fdf9ae92fd6721d4 AS minimal-ubi
+FROM registry.access.redhat.com/ubi9/ubi@sha256:5a8ffcd8a905eca361a27b1e0fb0ce3d0bd764ae07e62f2c1e8e0dba5932339a AS minimal-ubi
 
 # Add metadata
 LABEL maintainer="cncf-externalsecretsop-maintainers@lists.cncf.io" \
