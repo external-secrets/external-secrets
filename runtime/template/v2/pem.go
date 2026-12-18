@@ -114,7 +114,7 @@ func filterCertChain(certType, input string) (string, error) {
 }
 
 func isRootCertificate(cert *x509.Certificate) bool {
-	return cert.AuthorityKeyId == nil || bytes.Equal(cert.AuthorityKeyId, cert.SubjectKeyId)
+	return len(cert.AuthorityKeyId) == 0 || bytes.Equal(cert.AuthorityKeyId, cert.SubjectKeyId)
 }
 
 // certSANs extracts Subject Alternative Names (SANs) from a PEM-encoded certificate.
