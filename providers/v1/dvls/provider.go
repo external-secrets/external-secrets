@@ -49,7 +49,7 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 		return nil, fmt.Errorf("failed to create DVLS client: %w", err)
 	}
 
-	client := NewClient(clients.cred, clients.vaults, clients.vaultID, clients.pinnedVault)
+	client := NewClient(clients.cred, clients.folder, clients.vaults, clients.vaultID, clients.pinnedVault)
 	client.checkSession = clients.checkSession
 	return client, nil
 }
