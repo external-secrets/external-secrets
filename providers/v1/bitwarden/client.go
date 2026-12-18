@@ -340,6 +340,7 @@ func (p *Provider) findSecretByRef(ctx context.Context, key, projectID string) (
 	}
 
 	var remoteSecret *SecretResponse
+	var fetchErr error
 	for _, d := range secrets.Data {
 		if d.Key != key {
 			continue
@@ -347,7 +348,12 @@ func (p *Provider) findSecretByRef(ctx context.Context, key, projectID string) (
 
 		sec, err := p.bitwardenSdkClient.GetSecret(ctx, d.ID)
 		if err != nil {
-			return nil, fmt.Errorf(errFailedToGetSecret, err)
+			// A candidate that cannot be fetched (for example one that lives in
+			// another project the machine account cannot read) must not abort the
+			// whole lookup while a matching secret in the configured project has
+			// already been found or may still be found later in the list.
+			fetchErr = err
+			continue
 		}
 
 		if sec.ProjectID != nil && *sec.ProjectID == projectID {
@@ -359,6 +365,10 @@ func (p *Provider) findSecretByRef(ctx context.Context, key, projectID string) (
 			// such secret.
 			remoteSecret = sec
 		}
+	}
+
+	if remoteSecret == nil && fetchErr != nil {
+		return nil, fmt.Errorf(errFailedToGetSecret, fetchErr)
 	}
 
 	return remoteSecret, nil
