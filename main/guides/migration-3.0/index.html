@@ -5887,17 +5887,21 @@
 
 
 <h1 id="migration-guide-for-30-release">Migration guide for 3.0 release</h1>
-<p>Big items are:
-- Removal of v1beta1
-- Removal of finalizers on namespaces
-- Changes in TLS settings. Check the <a href="#tls-changes">TLS changes</a> before you upgrade.
-- The Kubernetes <code>edit</code> and <code>admin</code> roles lose write access to stores and generators. Check the <a href="#rbac-changes-for-your-users">RBAC changes</a> before you upgrade.</p>
+<p>Big items are:</p>
+<ul>
+<li>Removal of v1beta1</li>
+<li>Removal of finalizers on namespaces</li>
+<li>Changes in TLS settings. Check the <a href="#tls-changes">TLS changes</a> before you upgrade.</li>
+<li>The Kubernetes <code>edit</code> and <code>admin</code> roles lose write access to stores and generators. Check the <a href="#rbac-changes-for-your-users">RBAC changes</a> before you upgrade.</li>
+</ul>
 <h2 id="tldr-for-v1beta1">tl;dr: for v1beta1</h2>
-<p>Check every cluster <strong>before</strong> you upgrade:
-1. <a href="#which-case-applies-to-you">Find out which case applies to you</a>.
-2. If <code>v1beta1</code> is still served, <a href="#if-you-were-still-serving-v1beta1">move every client to <code>v1</code></a> and remove <code>crds.unsafeServeV1Beta1</code> from your values.
-3. If <code>v1beta1</code> is still listed in <code>status.storedVersions</code>, <a href="#if-you-were-not-serving-v1beta1-but-etcd-still-holds-v1beta1-objects">migrate the stored objects</a>.
-4. Upgrade to 3.0.</p>
+<p>Check every cluster <strong>before</strong> you upgrade:</p>
+<ol>
+<li><a href="#which-case-applies-to-you">Find out which case applies to you</a>.</li>
+<li>If <code>v1beta1</code> is still served, <a href="#if-you-were-still-serving-v1beta1">move every client to <code>v1</code></a> and remove <code>crds.unsafeServeV1Beta1</code> from your values.</li>
+<li>If <code>v1beta1</code> is still listed in <code>status.storedVersions</code>, <a href="#if-you-were-not-serving-v1beta1-but-etcd-still-holds-v1beta1-objects">migrate the stored objects</a>.</li>
+<li>Upgrade to 3.0.</li>
+</ol>
 <p>Steps 2 and 3 are done on your current 2.x release.</p>
 <h2 id="tldr-for-finalizers-on-namespaces">tl;dr: for finalizers on namespaces</h2>
 <p>If your ESO controller processes <code>ClusterExternalSecret</code>s (<code>processClusterExternalSecret</code> to true and <code>scopedRBAC</code> to false, which are the defaults), you have nothing to do: We automatically clean up the finalizers.
