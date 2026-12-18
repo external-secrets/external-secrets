@@ -24,6 +24,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecrpublic"
+	"github.com/aws/aws-sdk-go-v2/service/signin"
 	smithyendpoints "github.com/aws/smithy-go/endpoints"
 )
 
@@ -32,6 +33,8 @@ const (
 	ECREndpointEnv = "AWS_ECR_ENDPOINT"
 	// ECRPublicEndpointEnv is the environment variable name for specifying a custom ECR Public endpoint.
 	ECRPublicEndpointEnv = "AWS_ECR_PUBLIC_ENDPOINT"
+	// SigninEndpointEnv is the environment variable name for specifying a custom AWS Sign-In endpoint.
+	SigninEndpointEnv = "AWS_SIGNIN_ENDPOINT"
 )
 
 type ecrCustomEndpointResolver struct{}
@@ -65,5 +68,22 @@ func (c ecrPublicCustomEndpointResolver) ResolveEndpoint(ctx context.Context, pa
 		return endpoint, nil
 	}
 	defaultResolver := ecrpublic.NewDefaultEndpointResolverV2()
+	return defaultResolver.ResolveEndpoint(ctx, params)
+}
+
+type signinCustomEndpointResolver struct{}
+
+// ResolveEndpoint returns a ResolverFunc with customizable endpoints.
+func (c signinCustomEndpointResolver) ResolveEndpoint(ctx context.Context, params signin.EndpointParameters) (smithyendpoints.Endpoint, error) {
+	endpoint := smithyendpoints.Endpoint{}
+	if v := os.Getenv(SigninEndpointEnv); v != "" {
+		url, err := url.Parse(v)
+		if err != nil {
+			return endpoint, fmt.Errorf("failed to parse signin endpoint %s: %w", v, err)
+		}
+		endpoint.URI = *url
+		return endpoint, nil
+	}
+	defaultResolver := signin.NewDefaultEndpointResolverV2()
 	return defaultResolver.ResolveEndpoint(ctx, params)
 }
