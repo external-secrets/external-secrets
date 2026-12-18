@@ -18,16 +18,14 @@ package certificatemanager
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	tassert "github.com/stretchr/testify/assert"
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/certificatemanager/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,8 +35,6 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/certificatemanager/client"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
 const (
@@ -105,8 +101,7 @@ func TestGetSecretWithoutProperty(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	certificate2 := uuid.NewString()
 	privateKey := uuid.NewString()
@@ -124,7 +119,7 @@ func TestGetSecretWithoutProperty(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID})
@@ -142,8 +137,7 @@ func TestGetSecretWithProperty(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	certificate2 := uuid.NewString()
 	privateKey := uuid.NewString()
@@ -161,7 +155,7 @@ func TestGetSecretWithProperty(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 
@@ -195,8 +189,7 @@ func TestGetSecretByVersionID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	oldCertificate1 := uuid.NewString()
 	oldCertificate2 := uuid.NewString()
 	oldPrivateKey := uuid.NewString()
@@ -214,7 +207,7 @@ func TestGetSecretByVersionID(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID, Version: oldVersionID})
@@ -258,8 +251,7 @@ func TestGetSecretUnauthorized(t *testing.T) {
 	authorizedKeyA := newFakeAuthorizedKey()
 	authorizedKeyB := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificateID, _ := fakeCertificateManagerServer.CreateCertificate(authorizedKeyA,
 		"folderId", "certificateName",
 		&certificatemanager.GetCertificateContentResponse{
@@ -274,7 +266,7 @@ func TestGetSecretUnauthorized(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID})
@@ -286,8 +278,7 @@ func TestGetSecretNotFound(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
@@ -296,7 +287,7 @@ func TestGetSecretNotFound(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: "no-secret-with-this-id"})
@@ -319,8 +310,7 @@ func TestGetSecretWithTwoNamespaces(t *testing.T) {
 	authorizedKey1 := newFakeAuthorizedKey()
 	authorizedKey2 := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	privateKey1 := uuid.NewString()
 	certificateID1, _ := fakeCertificateManagerServer.CreateCertificate(authorizedKey1,
@@ -348,7 +338,7 @@ func TestGetSecretWithTwoNamespaces(t *testing.T) {
 	store1 := newYandexCertificateManagerSecretStore("", namespace1, authorizedKeySecretName, authorizedKeySecretKey)
 	store2 := newYandexCertificateManagerSecretStore("", namespace2, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient1, err := provider.NewClient(ctx, store1, k8sClient, namespace1)
 	tassert.Nil(t, err)
 	secretsClient2, err := provider.NewClient(ctx, store2, k8sClient, namespace2)
@@ -377,8 +367,7 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 	authorizedKey1 := newFakeAuthorizedKey()
 	authorizedKey2 := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer1 := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer1 := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	privateKey1 := uuid.NewString()
 	certificateID1, _ := fakeCertificateManagerServer1.CreateCertificate(authorizedKey1,
@@ -387,7 +376,7 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 			CertificateChain: []string{certificate1},
 			PrivateKey:       privateKey1,
 		})
-	fakeCertificateManagerServer2 := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer2 := client.NewFakeCertificateManagerServer()
 	certificate2 := uuid.NewString()
 	privateKey2 := uuid.NewString()
 	certificateID2, _ := fakeCertificateManagerServer2.CreateCertificate(authorizedKey2,
@@ -410,8 +399,8 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 	store1 := newYandexCertificateManagerSecretStore(apiEndpoint1, namespace, authorizedKeySecretName1, authorizedKeySecretKey1)
 	store2 := newYandexCertificateManagerSecretStore(apiEndpoint2, namespace, authorizedKeySecretName2, authorizedKeySecretKey2)
 
-	provider1 := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer1)
-	provider2 := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer2)
+	provider1 := newCertificateManagerProvider(fakeCertificateManagerServer1)
+	provider2 := newCertificateManagerProvider(fakeCertificateManagerServer2)
 
 	secretsClient1, err := provider1.NewClient(ctx, store1, k8sClient, namespace)
 	tassert.Nil(t, err)
@@ -435,143 +424,12 @@ func TestGetSecretWithTwoApiEndpoints(t *testing.T) {
 	tassert.Nil(t, err)
 }
 
-func TestGetSecretWithIamTokenExpiration(t *testing.T) {
-	ctx := context.Background()
-	namespace := uuid.NewString()
-	authorizedKey := newFakeAuthorizedKey()
-
-	fakeClock := clock.NewFakeClock()
-	tokenExpirationTime := time.Hour
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, tokenExpirationTime)
-	certificate := uuid.NewString()
-	privateKey := uuid.NewString()
-	certificateID, _ := fakeCertificateManagerServer.CreateCertificate(authorizedKey,
-		"folderId", "certificateName",
-		&certificatemanager.GetCertificateContentResponse{
-			CertificateChain: []string{certificate},
-			PrivateKey:       privateKey,
-		})
-
-	k8sClient := clientfake.NewClientBuilder().Build()
-	const authorizedKeySecretName = "authorizedKeySecretName"
-	const authorizedKeySecretKey = "authorizedKeySecretKey"
-	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
-	tassert.Nil(t, err)
-	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
-
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
-
-	var data []byte
-
-	oldSecretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
-	tassert.Nil(t, err)
-	data, err = oldSecretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID, Property: privateKeyProperty})
-	tassert.Equal(t, privateKey, strings.TrimSpace(string(data)))
-	tassert.Nil(t, err)
-
-	fakeClock.AddDuration(2 * tokenExpirationTime)
-
-	data, err = oldSecretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID, Property: privateKeyProperty})
-	tassert.Nil(t, data)
-	tassert.EqualError(t, err, "unable to request certificate content to get secret: iam token expired")
-
-	newSecretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
-	tassert.Nil(t, err)
-	data, err = newSecretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID, Property: privateKeyProperty})
-	tassert.Equal(t, privateKey, strings.TrimSpace(string(data)))
-	tassert.Nil(t, err)
-}
-
-func TestGetSecretWithIamTokenCleanup(t *testing.T) {
-	ctx := context.Background()
-	namespace := uuid.NewString()
-	authorizedKey1 := newFakeAuthorizedKey()
-	authorizedKey2 := newFakeAuthorizedKey()
-
-	fakeClock := clock.NewFakeClock()
-	tokenExpirationDuration := time.Hour
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, tokenExpirationDuration)
-	certificateID1, _ := fakeCertificateManagerServer.CreateCertificate(authorizedKey1,
-		"folderId", "certificateName1",
-		&certificatemanager.GetCertificateContentResponse{
-			CertificateChain: []string{uuid.NewString()},
-			PrivateKey:       uuid.NewString(),
-		})
-	certificateID2, _ := fakeCertificateManagerServer.CreateCertificate(authorizedKey2,
-		"folderId", "certificateName2",
-		&certificatemanager.GetCertificateContentResponse{
-			CertificateChain: []string{uuid.NewString()},
-			PrivateKey:       uuid.NewString(),
-		})
-
-	var err error
-
-	k8sClient := clientfake.NewClientBuilder().Build()
-	const authorizedKeySecretName1 = "authorizedKeySecretName1"
-	const authorizedKeySecretKey1 = "authorizedKeySecretKey1"
-	err = createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName1, authorizedKeySecretKey1, toJSON(t, authorizedKey1))
-	tassert.Nil(t, err)
-	const authorizedKeySecretName2 = "authorizedKeySecretName2"
-	const authorizedKeySecretKey2 = "authorizedKeySecretKey2"
-	err = createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName2, authorizedKeySecretKey2, toJSON(t, authorizedKey2))
-	tassert.Nil(t, err)
-
-	store1 := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName1, authorizedKeySecretKey1)
-	store2 := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName2, authorizedKeySecretKey2)
-
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey2))
-
-	// Access secretID1 with authorizedKey1, IAM token for authorizedKey1 should be cached
-	secretsClient, err := provider.NewClient(ctx, store1, k8sClient, namespace)
-	tassert.Nil(t, err)
-	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID1})
-	tassert.Nil(t, err)
-
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey2))
-
-	fakeClock.AddDuration(tokenExpirationDuration * 2)
-
-	// Access secretID2 with authorizedKey2, IAM token for authorizedKey2 should be cached
-	secretsClient, err = provider.NewClient(ctx, store2, k8sClient, namespace)
-	tassert.Nil(t, err)
-	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID2})
-	tassert.Nil(t, err)
-
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	fakeClock.AddDuration(tokenExpirationDuration)
-
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	provider.CleanUpIamTokenMap()
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	fakeClock.AddDuration(tokenExpirationDuration)
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.True(t, provider.IsIamTokenCached(authorizedKey2))
-
-	provider.CleanUpIamTokenMap()
-
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey1))
-	tassert.False(t, provider.IsIamTokenCached(authorizedKey2))
-}
-
 func TestGetSecretMap(t *testing.T) {
 	ctx := context.Background()
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	certificate2 := uuid.NewString()
 	privateKey := uuid.NewString()
@@ -589,7 +447,7 @@ func TestGetSecretMap(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecretMap(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID})
@@ -610,8 +468,7 @@ func TestGetSecretMapByVersionID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	oldCertificate := uuid.NewString()
 	oldPrivateKey := uuid.NewString()
 	certificateID, oldVersionID := fakeCertificateManagerServer.CreateCertificate(authorizedKey,
@@ -628,7 +485,7 @@ func TestGetSecretMapByVersionID(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStore("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecretMap(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID, Version: oldVersionID})
@@ -679,8 +536,7 @@ func TestGetSecretWithByNameFetchingPolicyWithoutProperty(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	certificate2 := uuid.NewString()
 	privateKey := uuid.NewString()
@@ -700,7 +556,7 @@ func TestGetSecretWithByNameFetchingPolicyWithoutProperty(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateName})
@@ -718,8 +574,7 @@ func TestGetSecretWithByNameFetchingPolicyWithProperty(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	certificate2 := uuid.NewString()
 	privateKey := uuid.NewString()
@@ -739,7 +594,7 @@ func TestGetSecretWithByNameFetchingPolicyWithProperty(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 
@@ -773,8 +628,7 @@ func TestGetSecretWithByNameFetchingPolicyAndVersionID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	oldCertificate1 := uuid.NewString()
 	oldCertificate2 := uuid.NewString()
 	oldPrivateKey := uuid.NewString()
@@ -794,7 +648,7 @@ func TestGetSecretWithByNameFetchingPolicyAndVersionID(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateName, Version: oldVersionID})
@@ -838,8 +692,7 @@ func TestGetSecretWithByNameFetchingPolicyUnauthorized(t *testing.T) {
 	authorizedKeyA := newFakeAuthorizedKey()
 	authorizedKeyB := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	folderID := uuid.NewString()
 	certificateName := "certificateName"
 	_, _ = fakeCertificateManagerServer.CreateCertificate(authorizedKeyA,
@@ -856,7 +709,7 @@ func TestGetSecretWithByNameFetchingPolicyUnauthorized(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateName})
@@ -868,8 +721,7 @@ func TestGetSecretWithByNameFetchingPolicyNotFound(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	folderID := uuid.NewString()
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
@@ -878,7 +730,7 @@ func TestGetSecretWithByNameFetchingPolicyNotFound(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, folderID)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	_, err = secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: "no-secret-with-this-name"})
@@ -900,15 +752,14 @@ func TestGetSecretWithByNameFetchingPolicyWithoutFolderID(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
 	const authorizedKeySecretKey = "authorizedKeySecretKey"
 	err := createK8sSecret(ctx, t, k8sClient, namespace, authorizedKeySecretName, authorizedKeySecretKey, toJSON(t, authorizedKey))
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByName("", namespace, authorizedKeySecretName, authorizedKeySecretKey, "")
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.EqualError(t, err, "folderID is required when fetching policy is 'byName'")
 }
@@ -918,8 +769,7 @@ func TestGetSecretWithByIDFetchingPolicyWithoutProperty(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 	certificate1 := uuid.NewString()
 	certificate2 := uuid.NewString()
 	privateKey := uuid.NewString()
@@ -937,7 +787,7 @@ func TestGetSecretWithByIDFetchingPolicyWithoutProperty(t *testing.T) {
 	tassert.Nil(t, err)
 	store := newYandexCertificateManagerSecretStoreWithFetchByID("", namespace, authorizedKeySecretName, authorizedKeySecretKey)
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	secretsClient, err := provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.Nil(t, err)
 	data, err := secretsClient.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: certificateID})
@@ -954,8 +804,7 @@ func TestGetSecretWithInvalidFetchingPolicy(t *testing.T) {
 	namespace := uuid.NewString()
 	authorizedKey := newFakeAuthorizedKey()
 
-	fakeClock := clock.NewFakeClock()
-	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer(fakeClock, time.Hour)
+	fakeCertificateManagerServer := client.NewFakeCertificateManagerServer()
 
 	k8sClient := clientfake.NewClientBuilder().Build()
 	const authorizedKeySecretName = "authorizedKeySecretName"
@@ -983,47 +832,21 @@ func TestGetSecretWithInvalidFetchingPolicy(t *testing.T) {
 		},
 	}
 
-	provider := newCertificateManagerProvider(fakeClock, fakeCertificateManagerServer)
+	provider := newCertificateManagerProvider(fakeCertificateManagerServer)
 	_, err = provider.NewClient(ctx, store, k8sClient, namespace)
 	tassert.EqualError(t, err, "invalid Yandex Certificate Manager SecretStore: requires either 'byName' or 'byID' policy")
 }
 
 // helper functions
 
-func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServer *client.FakeCertificateManagerServer) *ydxcommon.YandexCloudProvider {
+func newCertificateManagerProvider(fakeCertificateManagerServer *client.FakeCertificateManagerServer) *ydxcommon.YandexCloudProvider {
 	return ydxcommon.InitYandexCloudProvider(
 		ctrl.Log.WithName("provider").WithName("yandex").WithName("certificatemanager"),
-		clock,
 		adaptInput,
-		func(_ context.Context, _, _ string, _ []byte) (ydxcommon.SecretGetter, error) {
-			return newCertificateManagerSecretGetter(client.NewFakeCertificateManagerClient(fakeCertificateManagerServer))
+		func(_ context.Context, _ string, creds ydxcommon.Credentials, _ []byte) (ydxcommon.SecretGetter, error) {
+			return newCertificateManagerSecretGetter(client.NewFakeCertificateManagerClient(fakeCertificateManagerServer, creds.AuthorizedKey))
 		},
-		fakeIAMTokenCreators(fakeCertificateManagerServer),
-		0,
 	)
-}
-
-func fakeIAMTokenCreators(server *client.FakeCertificateManagerServer) ydxcommon.NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
-		if err != nil {
-			return nil, err
-		}
-		var authorizedKey *iamkey.Key
-		if c, ok := creator.(*iamtokencreator.AuthorizedKey); ok {
-			authorizedKey = c.Key
-		}
-		return fakeIAMTokenCreator{creator, func() *ydxcommon.IamToken { return server.NewIamToken(authorizedKey) }}, nil
-	}
-}
-
-type fakeIAMTokenCreator struct {
-	iamtokencreator.Creator
-	newToken func() *ydxcommon.IamToken
-}
-
-func (c fakeIAMTokenCreator) Create(context.Context) (*ydxcommon.IamToken, error) {
-	return c.newToken(), nil
 }
 
 func newYandexCertificateManagerSecretStore(apiEndpoint, namespace, authorizedKeySecretName, authorizedKeySecretKey string) esv1.GenericStore {

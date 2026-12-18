@@ -26,22 +26,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/yandex-cloud/go-sdk/v2/credentials"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func exchangeToken(ctx context.Context, transport http.RoundTripper, endpoint, subjectToken, serviceAccountID string) (*Token, error) {
-	creator := &WorkloadIdentity{
-		clock:        clock.NewFakeClock(),
-		client:       newTokenExchangeClient(transport),
-		key:          workloadIdentityKey{endpoint: endpoint, cloudSA: serviceAccountID},
-		subjectToken: subjectToken,
-	}
-	return creator.Create(ctx)
+func exchangeToken(ctx context.Context, transport http.RoundTripper, endpoint, subjectToken, serviceAccountID string) (*credentials.CredentialsToken, error) {
+	creds := &WorkloadIdentity{client: newTokenExchangeClient(transport), endpoint: endpoint, cloudSA: serviceAccountID}
+	return creds.exchange(ctx, subjectToken)
 }
 
 func TestWorkloadIdentityTokenExchangeURL(t *testing.T) {
