@@ -1,6 +1,7 @@
 # Migration guide for 3.0 release
 
 Big items are:
+
 - Removal of v1beta1
 - Removal of finalizers on namespaces
 - Changes in TLS settings. Check the [TLS changes](#tls-changes) before you upgrade.
@@ -9,6 +10,7 @@ Big items are:
 ## tl;dr: for v1beta1
 
 Check every cluster **before** you upgrade:
+
 1. [Find out which case applies to you](#which-case-applies-to-you).
 2. If `v1beta1` is still served, [move every client to `v1`](#if-you-were-still-serving-v1beta1) and remove `crds.unsafeServeV1Beta1` from your values.
 3. If `v1beta1` is still listed in `status.storedVersions`, [migrate the stored objects](#if-you-were-not-serving-v1beta1-but-etcd-still-holds-v1beta1-objects).
