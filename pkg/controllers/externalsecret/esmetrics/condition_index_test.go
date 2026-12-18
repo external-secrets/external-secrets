@@ -161,3 +161,20 @@ func referenceUpdate(externalSecretCondition *prometheus.GaugeVec, es *esv1.Exte
 			"status":    string(condition.Status),
 		})).Set(value)
 }
+
+// newTestGauge sets the label tables and points the package at a private,
+// unregistered gauge, which SetUpMetrics cannot do twice.
+func newTestGauge(name string, extended bool) *prometheus.GaugeVec {
+	setUpLabels(extended)
+	g := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: name}, ctrlmetrics.ConditionMetricLabelNames)
+	gaugeVecMetrics = map[string]*prometheus.GaugeVec{ExternalSecretStatusConditionKey: g}
+	return g
+}
+
+// setUpLabels resets the label tables, which SetUpLabelNames only extends, so
+// tests can switch the extended labels setting in any order.
+func setUpLabels(extended bool) {
+	clear(ctrlmetrics.ConditionMetricLabels)
+	clear(ctrlmetrics.NonConditionMetricLabels)
+	ctrlmetrics.SetUpLabelNames(extended)
+}

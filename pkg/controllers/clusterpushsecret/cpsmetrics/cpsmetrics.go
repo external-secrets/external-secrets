@@ -84,28 +84,21 @@ func UpdateClusterPushSecretCondition(ces *v1alpha1.ClusterPushSecret, condition
 		"condition": string(condition.Type),
 		"status":    string(v1.ConditionFalse),
 	}
-	ClusterPushSecretCondition.DeletePartialMatch(baseLabels)
+	ctrlmetrics.DeleteConditionSeries(ClusterPushSecretCondition, baseLabels)
 
-	ClusterPushSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+	ctrlmetrics.SetConditionSeries(ClusterPushSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
-		})).Set(1)
-	ClusterPushSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+		}), 1)
+	ctrlmetrics.SetConditionSeries(ClusterPushSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(v1.ConditionFalse),
-		})).Set(0)
+		}), 0)
 }
 
 // RemoveMetrics deletes all metrics published by the resource.
 func RemoveMetrics(namespace, name string) {
-	for _, gaugeVecMetric := range gaugeVecMetrics {
-		gaugeVecMetric.DeletePartialMatch(
-			map[string]string{
-				"namespace": namespace,
-				"name":      name,
-			},
-		)
-	}
+	ctrlmetrics.RemoveResourceMetrics(GetGaugeVec(ClusterPushSecretStatusConditionKey), GetGaugeVec(ClusterPushSecretReconcileDurationKey), namespace, name)
 }
