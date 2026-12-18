@@ -52,6 +52,7 @@ const (
 	// Secret Server search call authenticates the client and returns an empty
 	// result set when no records match.
 	validateSearchText = "external-secrets-validation-check"
+	errCreateMetadata  = "folderId and secretTemplateId must be set in metadata to create a secret"
 )
 
 // isNotFoundError checks if an error indicates a secret was not found.
@@ -148,6 +149,8 @@ type client struct {
 	disableSiteIDValidation bool
 }
 
+var _ esv1.PushSecretGroupClient = (*client)(nil)
+
 var _ esv1.SecretsClient = &client{}
 
 // GetSecret supports several lookup modes:
@@ -207,33 +210,109 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 		return errors.New("remote key must be defined")
 	}
 
-	value, err := esutils.ExtractSecretData(data, secret)
+	rawValue, err := esutils.ExtractSecretData(data, secret)
 	if err != nil {
 		return fmt.Errorf("failed to extract secret data: %w", err)
 	}
-
-	if !utf8.Valid(value) {
-		return errors.New("secret value is not valid UTF-8")
-	}
-
-	meta, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](data.GetMetadata())
+	value, err := pushValue(rawValue)
 	if err != nil {
-		return fmt.Errorf("failed to parse metadata: %w", err)
+		return err
 	}
 
-	// Resolve the effective folder ID for both lookups AND creation.
-	// A folderId encoded in the remoteKey takes precedence over metadata
-	// (delete and existence-check never see metadata, so the prefix must win
-	// to keep lookup and creation consistent).
-	folderID := 0
-	if meta != nil {
-		folderID = meta.Spec.FolderID
-	}
-	if prefixFolderID, _, ok := parseFolderPrefix(data.GetRemoteKey()); ok {
-		folderID = prefixFolderID
+	meta, err := pushMetadata(data)
+	if err != nil {
+		return err
 	}
 
-	existingSecret, err := c.findExistingSecret(ctx, data.GetRemoteKey(), folderID)
+	return c.pushFields(ctx, data.GetRemoteKey(), []pushField{{property: data.GetProperty(), value: value}}, meta)
+}
+
+type pushField struct {
+	property string
+	value    string
+}
+
+type folderPushGroup struct {
+	meta    PushSecretMetadataSpec
+	fields  []pushField
+	entries []esv1.PushSecretData
+}
+
+// PushSecretGroup creates or updates secrets with all their mapped properties grouped by effective folder.
+func (c *client) PushSecretGroup(ctx context.Context, writes []esv1.PushSecretWrite) ([]esv1.PushSecretData, error) {
+	if len(writes) == 0 {
+		return nil, nil
+	}
+	key := writes[0].Data.GetRemoteKey()
+	if key == "" {
+		return nil, errors.New("remote key must be defined")
+	}
+
+	groups, err := partitionFolderGroups(key, writes)
+	if err != nil {
+		return nil, err
+	}
+
+	completed := make([]esv1.PushSecretData, 0, len(writes))
+	for _, group := range groups {
+		if err := c.pushFields(ctx, key, group.fields, group.meta); err != nil {
+			return completed, err
+		}
+		completed = append(completed, group.entries...)
+	}
+	return completed, nil
+}
+
+func partitionFolderGroups(key string, writes []esv1.PushSecretWrite) ([]*folderPushGroup, error) {
+	var groups []*folderPushGroup
+	byFolder := make(map[int]*folderPushGroup)
+	for _, write := range writes {
+		if write.Data.GetRemoteKey() != key {
+			return nil, fmt.Errorf("mismatched remote key %q in group for %q", write.Data.GetRemoteKey(), key)
+		}
+		spec, err := pushMetadata(write.Data)
+		if err != nil {
+			return nil, err
+		}
+		value, err := pushValue(write.Value)
+		if err != nil {
+			return nil, err
+		}
+
+		group, ok := byFolder[spec.FolderID]
+		if !ok {
+			group = &folderPushGroup{meta: spec}
+			byFolder[spec.FolderID] = group
+			groups = append(groups, group)
+		} else if err := mergePushMetadata(&group.meta, spec); err != nil {
+			return nil, err
+		}
+		group.fields = append(group.fields, pushField{property: write.Data.GetProperty(), value: value})
+		group.entries = append(group.entries, write.Data)
+	}
+	return groups, nil
+}
+
+func mergePushMetadata(dst *PushSecretMetadataSpec, src PushSecretMetadataSpec) error {
+	if src.SecretTemplateID != 0 {
+		if dst.SecretTemplateID == 0 {
+			dst.SecretTemplateID = src.SecretTemplateID
+		} else if dst.SecretTemplateID != src.SecretTemplateID {
+			return errors.New("conflicting secretTemplateId values for grouped secret push")
+		}
+	}
+	if src.SiteID != nil {
+		if dst.SiteID == nil {
+			dst.SiteID = src.SiteID
+		} else if *dst.SiteID != *src.SiteID {
+			return errors.New("conflicting siteId values for grouped secret push")
+		}
+	}
+	return nil
+}
+
+func (c *client) pushFields(ctx context.Context, key string, fields []pushField, meta PushSecretMetadataSpec) error {
+	existingSecret, err := c.findExistingSecret(ctx, key, meta.FolderID)
 	if err != nil {
 		if !isNotFoundError(err) {
 			return fmt.Errorf("failed to get secret: %w", err)
@@ -242,27 +321,42 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 	}
 
 	if existingSecret != nil {
-		// Update existing secret
-		return c.updateSecret(existingSecret, data.GetProperty(), string(value))
+		return c.updateSecret(existingSecret, fields)
 	}
 
-	if meta == nil || meta.Spec.SecretTemplateID <= 0 {
-		return errors.New("folderId and secretTemplateId must be set in metadata to create a secret")
+	if meta.SecretTemplateID <= 0 || meta.FolderID <= 0 {
+		return errors.New(errCreateMetadata)
 	}
 
-	// Use the effective folderID (prefix-overridden or metadata-supplied) for creation.
-	if folderID <= 0 {
-		return errors.New("folderId and secretTemplateId must be set in metadata to create a secret")
-	}
-
-	siteID, err := c.resolveSiteID(meta.Spec.SiteID)
+	siteID, err := c.resolveSiteID(meta.SiteID)
 	if err != nil {
 		return err
 	}
 
-	createSpec := meta.Spec
-	createSpec.FolderID = folderID
-	return c.createSecret(data.GetRemoteKey(), data.GetProperty(), string(value), createSpec, siteID)
+	return c.createSecret(key, fields, meta, siteID)
+}
+
+func pushValue(value []byte) (string, error) {
+	if !utf8.Valid(value) {
+		return "", errors.New("secret value is not valid UTF-8")
+	}
+	return string(value), nil
+}
+
+func pushMetadata(data esv1.PushSecretData) (PushSecretMetadataSpec, error) {
+	meta, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](data.GetMetadata())
+	if err != nil {
+		return PushSecretMetadataSpec{}, fmt.Errorf("failed to parse metadata: %w", err)
+	}
+	var spec PushSecretMetadataSpec
+	if meta != nil {
+		spec = meta.Spec
+	}
+	// The prefix takes precedence so push, delete, and existence checks agree.
+	if folderID, _, ok := parseFolderPrefix(data.GetRemoteKey()); ok {
+		spec.FolderID = folderID
+	}
+	return spec, nil
 }
 
 func (c *client) resolveSiteID(metadataSiteID *int) (int, error) {
@@ -281,25 +375,26 @@ func (c *client) resolveSiteID(metadataSiteID *int) (int, error) {
 }
 
 // updateSecret updates an existing secret in Delinea Secret Server.
-func (c *client) updateSecret(secret *server.Secret, property, value string) error {
-	if property == "" {
-		// If property is empty, put the JSON value in the first field, matching GetSecretMap logic
-		if len(secret.Fields) > 0 {
-			secret.Fields[0].ItemValue = value
-		} else {
-			return errors.New("secret has no fields to update")
+func (c *client) updateSecret(secret *server.Secret, fields []pushField) error {
+	for _, f := range fields {
+		if f.property == "" {
+			// If property is empty, put the JSON value in the first field, matching GetSecretMap logic.
+			if len(secret.Fields) == 0 {
+				return errors.New("secret has no fields to update")
+			}
+			secret.Fields[0].ItemValue = f.value
+			continue
 		}
-	} else {
 		found := false
-		for i, field := range secret.Fields {
-			if field.Slug == property || field.FieldName == property {
-				secret.Fields[i].ItemValue = value
+		for i, sf := range secret.Fields {
+			if sf.Slug == f.property || sf.FieldName == f.property {
+				secret.Fields[i].ItemValue = f.value
 				found = true
 				break
 			}
 		}
 		if !found {
-			return fmt.Errorf("field %s not found in secret", property)
+			return fmt.Errorf("field %s not found in secret", f.property)
 		}
 	}
 
@@ -311,26 +406,50 @@ func (c *client) updateSecret(secret *server.Secret, property, value string) err
 }
 
 // createSecret creates a new secret in Delinea Secret Server.
-// Only the targeted field is populated; other required template fields
-// may cause an API error.
-func (c *client) createSecret(name, property, value string, meta PushSecretMetadataSpec, siteID int) error {
+func (c *client) createSecret(name string, fields []pushField, meta PushSecretMetadataSpec, siteID int) error {
 	template, err := c.api.SecretTemplate(meta.SecretTemplateID)
 	if err != nil {
 		return fmt.Errorf("failed to get secret template: %w", err)
 	}
 
+	normalizedName, err := normalizeCreateSecretName(name)
+	if err != nil {
+		return err
+	}
+
+	secretFields, err := buildCreateFields(template, fields, meta.SecretTemplateID)
+	if err != nil {
+		return err
+	}
+
+	newSecret := server.Secret{
+		Name:             normalizedName,
+		FolderID:         meta.FolderID,
+		SiteID:           siteID,
+		SecretTemplateID: meta.SecretTemplateID,
+		Fields:           secretFields,
+	}
+
+	_, err = c.api.CreateSecret(newSecret)
+	if err != nil {
+		return fmt.Errorf("failed to create secret: %w", err)
+	}
+	return nil
+}
+
+func normalizeCreateSecretName(name string) (string, error) {
 	if strings.HasSuffix(name, "/") {
-		return fmt.Errorf("invalid secret name %q: name must not be empty or end with a trailing slash", name)
+		return "", fmt.Errorf("invalid secret name %q: name must not be empty or end with a trailing slash", name)
 	}
 
 	// Strip the "folderId:<id>/" prefix if present so the secret is created
-	// with just the plain name.  The folder is already specified in meta.FolderID.
+	// with just the plain name. The folder is already specified in meta.FolderID.
 	if _, stripped, ok := parseFolderPrefix(name); ok {
 		name = stripped
 		// After prefix stripping, the name should be a simple name (no slashes).
 		// The folderId format is "folderId:<id>/<name>", not "folderId:<id>/<path>".
 		if strings.Contains(name, "/") {
-			return fmt.Errorf("invalid secret name %q in folderId prefix: name must not contain path separators", name)
+			return "", fmt.Errorf("invalid secret name %q in folderId prefix: name must not contain path separators", name)
 		}
 	}
 
@@ -341,41 +460,67 @@ func (c *client) createSecret(name, property, value string, meta PushSecretMetad
 		parts := strings.Split(normalizedName, "/")
 		normalizedName = parts[len(parts)-1]
 	}
+	return normalizedName, nil
+}
 
-	newSecret := server.Secret{
-		Name:             normalizedName,
-		FolderID:         meta.FolderID,
-		SiteID:           siteID,
-		SecretTemplateID: meta.SecretTemplateID,
-		Fields:           make([]server.SecretField, 0),
-	}
+func buildCreateFields(template *server.SecretTemplate, fields []pushField, templateID int) ([]server.SecretField, error) {
+	secretFields := make([]server.SecretField, 0, len(fields))
+	fieldPositions := make(map[int]int, len(fields))
 
-	if property == "" {
-		// No property specified: use the first template field.
-		if len(template.Fields) == 0 {
-			return errors.New("secret template has no fields")
+	for _, field := range fields {
+		fieldID, err := resolveTemplateFieldID(template, field.property)
+		if err != nil {
+			return nil, err
 		}
-		newSecret.Fields = append(newSecret.Fields, server.SecretField{
-			FieldID:   template.Fields[0].SecretTemplateFieldID,
-			ItemValue: value,
-		})
-	} else {
-		// Use the field matching the specified property.
-		fieldID, found := findTemplateFieldID(template, property)
-		if !found {
-			return fmt.Errorf("field %s not found in secret template", property)
+		// A field name and slug can refer to the same field. Keep the last mapping.
+		if position, exists := fieldPositions[fieldID]; exists {
+			secretFields[position].ItemValue = field.value
+			continue
 		}
-		newSecret.Fields = append(newSecret.Fields, server.SecretField{
+		fieldPositions[fieldID] = len(secretFields)
+		secretFields = append(secretFields, server.SecretField{
 			FieldID:   fieldID,
-			ItemValue: value,
+			ItemValue: field.value,
 		})
 	}
 
-	_, err = c.api.CreateSecret(newSecret)
-	if err != nil {
-		return fmt.Errorf("failed to create secret: %w", err)
+	if missing := missingRequiredTemplateFields(template, secretFields, fieldPositions); len(missing) > 0 {
+		return nil, fmt.Errorf("missing required template fields for template %d: %s", templateID, strings.Join(missing, ", "))
 	}
-	return nil
+	return secretFields, nil
+}
+
+func resolveTemplateFieldID(template *server.SecretTemplate, property string) (int, error) {
+	if property == "" {
+		if len(template.Fields) == 0 {
+			return 0, errors.New("secret template has no fields")
+		}
+		return template.Fields[0].SecretTemplateFieldID, nil
+	}
+	fieldID, found := findTemplateFieldID(template, property)
+	if !found {
+		return 0, fmt.Errorf("field %s not found in secret template", property)
+	}
+	return fieldID, nil
+}
+
+func missingRequiredTemplateFields(template *server.SecretTemplate, fields []server.SecretField, positions map[int]int) []string {
+	var missing []string
+	for _, tf := range template.Fields {
+		if !tf.IsRequired {
+			continue
+		}
+		pos, ok := positions[tf.SecretTemplateFieldID]
+		if ok && fields[pos].ItemValue != "" {
+			continue
+		}
+		fieldName := tf.Name
+		if fieldName == "" {
+			fieldName = tf.FieldSlugName
+		}
+		missing = append(missing, fieldName)
+	}
+	return missing
 }
 
 // DeleteSecret deletes a secret in Delinea Secret Server.

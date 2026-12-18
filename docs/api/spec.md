@@ -11143,13 +11143,59 @@ External Secrets meta/v1.SecretKeySelector
 <h3 id="external-secrets.io/v1.PushSecretData">PushSecretData
 </h3>
 <p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1.PushSecretWrite">PushSecretWrite</a>)
+</p>
+<p>
 <p>PushSecretData is an interface to allow using v1alpha1.PushSecretData content in Provider registered in v1.</p>
+</p>
+<h3 id="external-secrets.io/v1.PushSecretGroupClient">PushSecretGroupClient
+</h3>
+<p>
+<p>PushSecretGroupClient optionally pushes multiple property mappings targeting the same remote key in a single operation.</p>
 </p>
 <h3 id="external-secrets.io/v1.PushSecretRemoteRef">PushSecretRemoteRef
 </h3>
 <p>
 <p>PushSecretRemoteRef is an interface to allow using v1alpha1.PushSecretRemoteRef in Provider registered in v1.</p>
 </p>
+<h3 id="external-secrets.io/v1.PushSecretWrite">PushSecretWrite
+</h3>
+<p>
+<p>PushSecretWrite pairs a property mapping with its converted value.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>Data</code></br>
+<em>
+<a href="#external-secrets.io/v1.PushSecretData">
+PushSecretData
+</a>
+</em>
+</td>
+<td>
+</td>
+</tr>
+<tr>
+<td>
+<code>Value</code></br>
+<em>
+[]byte
+</em>
+</td>
+<td>
+</td>
+</tr>
+</tbody>
+</table>
 <h3 id="external-secrets.io/v1.ScalewayProvider">ScalewayProvider
 </h3>
 <p>

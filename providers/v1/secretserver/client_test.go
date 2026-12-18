@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/DelineaXPM/tss-sdk-go/v3/server"
@@ -44,6 +45,63 @@ type fakeAPI struct {
 
 type siteValidatingAPI struct {
 	*fakeAPI
+}
+
+type requiredFieldsAPI struct {
+	*fakeAPI
+	creates []server.Secret
+	updates []server.Secret
+}
+
+func (f *requiredFieldsAPI) SecretTemplate(id int) (*server.SecretTemplate, error) {
+	template, err := f.fakeAPI.SecretTemplate(id)
+	if err != nil {
+		return nil, err
+	}
+	template.Fields[0].IsRequired = true
+	template.Fields[1].IsRequired = true
+	template.Fields[2].FieldSlugName = "url"
+	template.Fields[2].Name = "URL"
+	template.Fields[2].IsRequired = true
+	return template, nil
+}
+
+func (f *requiredFieldsAPI) CreateSecret(secret server.Secret) (*server.Secret, error) {
+	request := secret
+	request.Fields = slices.Clone(secret.Fields)
+	f.creates = append(f.creates, request)
+	values := make(map[int]string)
+	for _, field := range secret.Fields {
+		values[field.FieldID] = field.ItemValue
+	}
+	for _, required := range []int{1, 2, 3} {
+		if values[required] == "" {
+			return nil, errors.New("API_RequiredFieldMissing")
+		}
+	}
+	created, err := f.fakeAPI.CreateSecret(secret)
+	if err != nil {
+		return nil, err
+	}
+	template, _ := f.SecretTemplate(secret.SecretTemplateID)
+	if template != nil {
+		for i, field := range created.Fields {
+			for _, tField := range template.Fields {
+				if tField.SecretTemplateFieldID == field.FieldID {
+					created.Fields[i].Slug = tField.FieldSlugName
+					created.Fields[i].FieldName = tField.Name
+				}
+			}
+		}
+	}
+	return created, nil
+}
+
+func (f *requiredFieldsAPI) UpdateSecret(secret server.Secret) (*server.Secret, error) {
+	request := secret
+	request.Fields = slices.Clone(secret.Fields)
+	f.updates = append(f.updates, request)
+	return f.fakeAPI.UpdateSecret(secret)
 }
 
 func (f *siteValidatingAPI) CreateSecret(secret server.Secret) (*server.Secret, error) {
@@ -575,6 +633,95 @@ func (f fakePushSecretRemoteRef) GetRemoteKey() string { return f.remoteKey }
 
 // GetProperty returns the property for the fake remote ref.
 func (f fakePushSecretRemoteRef) GetProperty() string { return f.property }
+
+func TestPushSecretGroup(t *testing.T) {
+	meta := &apiextensionsv1.JSON{Raw: []byte(`{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"folderId":1,"secretTemplateId":9,"siteId":1}}`)}
+	const key = "folderId:1477/web-password"
+	sharedValue := []byte("shared-value")
+	writes := []esv1.PushSecretWrite{
+		{Data: fakePushSecretData{remoteKey: key, property: "Password", secretKey: "Password", metadata: meta}, Value: []byte("test-password")},
+		{Data: fakePushSecretData{remoteKey: key, property: "URL", secretKey: "Name", metadata: meta}, Value: sharedValue},
+		{Data: fakePushSecretData{remoteKey: key, property: "username", secretKey: "Name", metadata: meta}, Value: sharedValue},
+	}
+
+	t.Run("creates required fields together and updates existing secret in one request", func(t *testing.T) {
+		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{}}
+		c := &client{api: api}
+		completed, err := c.PushSecretGroup(t.Context(), writes)
+		require.NoError(t, err)
+		require.Len(t, completed, 3)
+		require.Len(t, api.creates, 1)
+		assert.Equal(t, "web-password", api.creates[0].Name)
+		assert.Equal(t, 1477, api.creates[0].FolderID)
+		assert.Equal(t, 9, api.creates[0].SecretTemplateID)
+		assert.Equal(t, 1, api.creates[0].SiteID)
+		assert.Equal(t, []server.SecretField{
+			{FieldID: 2, ItemValue: "test-password"},
+			{FieldID: 3, ItemValue: "shared-value"},
+			{FieldID: 1, ItemValue: "shared-value"},
+		}, api.creates[0].Fields)
+
+		updatedWrites := []esv1.PushSecretWrite{
+			{Data: fakePushSecretData{remoteKey: key, property: "Password", secretKey: "Password", metadata: meta}, Value: []byte("new-password")},
+			{Data: fakePushSecretData{remoteKey: key, property: "URL", secretKey: "Name", metadata: meta}, Value: []byte("https://example.com")},
+			{Data: fakePushSecretData{remoteKey: key, property: "username", secretKey: "Name", metadata: meta}, Value: []byte("alice")},
+		}
+		completed, err = c.PushSecretGroup(t.Context(), updatedWrites)
+		require.NoError(t, err)
+		require.Len(t, completed, 3)
+		assert.Len(t, api.creates, 1)
+		require.Len(t, api.updates, 1)
+		assert.Equal(t, "new-password", api.updates[0].Fields[0].ItemValue)
+		assert.Equal(t, "https://example.com", api.updates[0].Fields[1].ItemValue)
+		assert.Equal(t, "alice", api.updates[0].Fields[2].ItemValue)
+	})
+
+	t.Run("reports missing required template fields on incomplete create", func(t *testing.T) {
+		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{}}
+		c := &client{api: api}
+		completed, err := c.PushSecretGroup(t.Context(), writes[:2])
+		require.ErrorContains(t, err, "missing required template fields")
+		require.ErrorContains(t, err, "Username")
+		assert.Empty(t, completed)
+		assert.Empty(t, api.creates)
+		assert.Empty(t, api.secrets)
+	})
+
+	t.Run("keeps metadata-scoped folders separate and reports completed writes on partial failure", func(t *testing.T) {
+		api := &requiredFieldsAPI{fakeAPI: &fakeAPI{
+			secrets: []*server.Secret{
+				{ID: 1, Name: "web-password", FolderID: 1, Fields: []server.SecretField{{FieldID: 2, FieldName: "Password", Slug: "password"}}},
+				{ID: 2, Name: "web-password", FolderID: 2, Fields: []server.SecretField{{FieldID: 3, FieldName: "URL", Slug: "url"}}},
+			},
+		}}
+		c := &client{api: api}
+		otherMeta := &apiextensionsv1.JSON{Raw: []byte(`{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"folderId":2,"secretTemplateId":9,"siteId":1}}`)}
+		entry1 := fakePushSecretData{remoteKey: "web-password", property: "Password", metadata: meta}
+		entry2 := fakePushSecretData{remoteKey: "web-password", property: "URL", metadata: otherMeta}
+		completed, err := c.PushSecretGroup(t.Context(), []esv1.PushSecretWrite{
+			{Data: entry1, Value: []byte("pw1")},
+			{Data: entry2, Value: []byte("https://two")},
+		})
+		require.NoError(t, err)
+		require.Equal(t, []esv1.PushSecretData{entry1, entry2}, completed)
+		assert.Empty(t, api.creates)
+		require.Len(t, api.updates, 2)
+		assert.Equal(t, 1, api.updates[0].FolderID)
+		assert.Equal(t, "pw1", api.updates[0].Fields[0].ItemValue)
+		assert.Equal(t, 2, api.updates[1].FolderID)
+		assert.Equal(t, "https://two", api.updates[1].Fields[0].ItemValue)
+
+		// When a later folder fails, earlier completed folder entries are still returned.
+		missingTemplateMeta := &apiextensionsv1.JSON{Raw: []byte(`{"apiVersion":"kubernetes.external-secrets.io/v1alpha1","kind":"PushSecretMetadata","spec":{"folderId":3}}`)}
+		entry3 := fakePushSecretData{remoteKey: "web-password", property: "URL", metadata: missingTemplateMeta}
+		completed, err = c.PushSecretGroup(t.Context(), []esv1.PushSecretWrite{
+			{Data: entry1, Value: []byte("pw2")},
+			{Data: entry3, Value: []byte("https://three")},
+		})
+		require.ErrorContains(t, err, errCreateMetadata)
+		require.Equal(t, []esv1.PushSecretData{entry1}, completed)
+	})
+}
 
 // TestPushSecret tests the PushSecret functionality.
 func TestPushSecret(t *testing.T) {
@@ -1823,7 +1970,7 @@ func TestCreateSecretEmptyTemplateFields(t *testing.T) {
 	// Override SecretTemplate to return empty fields (template ID 888)
 	c := &client{api: &emptyTemplateAPI{fakeAPI: fake}}
 
-	err := c.createSecret("test-secret", "", "value", PushSecretMetadataSpec{
+	err := c.createSecret("test-secret", []pushField{{value: "value"}}, PushSecretMetadataSpec{
 		FolderID:         1,
 		SecretTemplateID: 888,
 	}, defaultSiteID)
