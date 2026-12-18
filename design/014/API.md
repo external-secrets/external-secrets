@@ -279,9 +279,13 @@ status:
   #   ProviderAuthenticationFailed  the provider middleware rejected the core's identity (Unauthenticated):
   #                             client certificate or ServiceAccount token not accepted
   #   ProviderValidationFailed  Validate RPC returned FAILED_PRECONDITION / PERMISSION_DENIED;
-  #                             message carries the provider middleware's text
-  #   ValidationUnknown         ClusterSecretStore whose provider CR has credential references
-  #                             without a namespace (referent): nothing to validate without a caller
+  #                             message carries the error code and request id
+  #   DeferredValidation        Ready=True. A ClusterSecretStore whose provider CR has
+  #                             credential references without a namespace (referent): what they
+  #                             resolve to depends on the caller, so the provider middleware
+  #                             answers UNKNOWN and the core defers. No flood gating; each
+  #                             caller's credentials are checked when that caller uses the store.
+  #                             v1 calls this ValidationUnknown
   capabilities: ReadWrite            # projected from the provider middleware's capability strings
   conditions:
   - type: Ready
@@ -298,11 +302,11 @@ CEL rules (all expressible in CRD schema; no webhook needed):
 | `SecretStoreSpec` | `!(has(self.provider) && has(self.runtimeRef))` | `spec.runtimeRef` must be empty when `spec.provider` is set |
 | `SecretStoreSpec` | `!has(self.providerConfig) \|\| has(self.runtimeRef)` | `spec.runtimeRef` is required when `spec.providerConfig` is set |
 | `ProviderConfig` | `MinProperties=1`, `MaxProperties=1` (schema, not CEL) | exactly one member of `providerConfig` must be set |
-| `SecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.namespace)` | `spec.providerConfig.gvkRef.namespace` is not allowed on `SecretStore` |
+| `SecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.__namespace__)` | `spec.providerConfig.gvkRef.namespace` is not allowed on `SecretStore` |
 | `ClusterSecretStore` root | `!has(self.spec.runtimeRef) \|\| !has(self.spec.runtimeRef.kind) \|\| self.spec.runtimeRef.kind != 'RuntimeConfig'` | `ClusterSecretStore` may only reference a `ClusterRuntimeConfig` |
-| `ClusterSecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.namespace)` | `spec.providerConfig.gvkRef.namespace` is required on `ClusterSecretStore` |
+| `ClusterSecretStore` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.__namespace__)` | `spec.providerConfig.gvkRef.namespace` is required on `ClusterSecretStore` |
 
-Differences from #6710: `providerConfig.gvkRef.namespace` is forbidden on `SecretStore` instead of "must equal metadata.namespace" (CEL cannot read `metadata.namespace`; forbidding the field is both expressible and simpler); no mutating webhook defaulter for `runtimeRef.kind` (the controller applies the scope-matching default deterministically, to be detailed on further documents); no `AuthenticationScope` type.
+Differences from #6710: `providerConfig.gvkRef.namespace` is forbidden on `SecretStore` instead of "must equal metadata.namespace" (CEL cannot read `metadata.namespace`; forbidding the field is both expressible and simpler); no mutating webhook defaulter for `runtimeRef.kind` (the controller applies the scope-matching default deterministically, see [VALIDATION.md](./VALIDATION.md) V8); no `AuthenticationScope` type.
 
 ### `RuntimeConfig` (namespaced) and `ClusterRuntimeConfig` (cluster) (`external-secrets.io/v1alpha1`) *(updated: composable transport)*
 
@@ -556,11 +560,11 @@ CEL rules on the runtime config (content-only; the flag check is runtime):
 | `!has(self.tls) \|\| !has(self.tls.issuer) \|\| self.tls.issuer != 'External' \|\| has(self.tls.caBundle) \|\| has(self.tls.caRef) \|\| (has(self.tls.insecureSkipVerify) && self.tls.insecureSkipVerify)` | the `External` issuer needs a way to verify the server |
 | `!has(self.tls) \|\| (has(self.tls.issuer) && self.tls.issuer == 'External') \|\| (!has(self.tls.caBundle) && !has(self.tls.caRef) && !(has(self.tls.insecureSkipVerify) && self.tls.insecureSkipVerify))` | the `Managed` issuer provides the server CA itself |
 | `!has(self.auth) \|\| !has(self.auth.clientCertificate) \|\| (has(self.auth.clientCertificate.secretRef) == (has(self.tls) && has(self.tls.issuer) && self.tls.issuer == 'External'))` | `clientCertificate.secretRef` is required with the `External` issuer and forbidden with `Managed` |
-| `RuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| !has(self.spec.auth.clientCertificate.secretRef.namespace)` | `clientCertificate.secretRef.namespace` is not allowed on `RuntimeConfig` |
-| `ClusterRuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| has(self.spec.auth.clientCertificate.secretRef.namespace)` | `clientCertificate.secretRef.namespace` is required on `ClusterRuntimeConfig` |
-| `RuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| !has(self.spec.tls.caRef.namespace)` | `caRef.namespace` is not allowed on `RuntimeConfig` |
+| `RuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| !has(self.spec.auth.clientCertificate.secretRef.__namespace__)` | `clientCertificate.secretRef.namespace` is not allowed on `RuntimeConfig` |
+| `ClusterRuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.clientCertificate) \|\| !has(self.spec.auth.clientCertificate.secretRef) \|\| has(self.spec.auth.clientCertificate.secretRef.__namespace__)` | `clientCertificate.secretRef.namespace` is required on `ClusterRuntimeConfig` |
+| `RuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| !has(self.spec.tls.caRef.__namespace__)` | `caRef.namespace` is not allowed on `RuntimeConfig` |
 | `RuntimeConfig` root: `!has(self.spec.endpoint.socket)` | `endpoint.socket` is only allowed on `ClusterRuntimeConfig` |
-| `ClusterRuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.namespace)` | `caRef.namespace` is required on `ClusterRuntimeConfig` |
+| `ClusterRuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.__namespace__)` | `caRef.namespace` is required on `ClusterRuntimeConfig` |
 
 #### Examples
 
@@ -787,11 +791,11 @@ Two namespaces are involved and they are different things: where the provider CR
 
 This is v1's referent-authentication rule moved one object down: one `ClusterSecretStore` and one provider CR in an admin namespace serve every tenant namespace, each with its own `Secret` or `ServiceAccount`. A CR whose references all carry explicit namespaces is the non-referent case (one identity for every caller). `conditions` on the `ClusterSecretStore` continue to gate which caller namespaces may use it. The SDK applies `credential_namespace` for the provider middleware; a provider middleware that derives a namespace from anything else fails conformance.
 
-**Who rejects what.** The core cannot see inside the provider CR, so the explicit-namespace rule is enforced by the **provider middleware**: a reference that carries a namespace other than the CR's own, used through a `SecretStore` (`allow_explicit_credential_namespace: false`), is refused by the provider middleware with `FAILED_PRECONDITION` and the error code `ExplicitNamespaceNotAllowed`; a namespace equal to the CR's own is accepted, as v1 accepts it today, so an inline spec converts unchanged. Because a `SecretStore` is validated with its own namespace as `credential_namespace`, this surfaces at store validation as `Ready=False / ProviderValidationFailed` carrying the provider middleware's message, before any `ExternalSecret` is touched. The core's part is limited to what it can see: the store-level rules in the table and the CEL rules above. What happens when a provider middleware does not honour its part is covered in [PROTOCOL.md](./PROTOCOL.md) "Contract enforcement".
+**Who rejects what.** The core cannot see inside the provider CR, so the explicit-namespace rule is enforced by the **provider middleware**: a reference that carries a namespace other than the CR's own, used through a `SecretStore` (`allow_explicit_credential_namespace: false`), is refused by the provider middleware with `FAILED_PRECONDITION` and the error code `ExplicitNamespaceNotAllowed`; a namespace equal to the CR's own is accepted, as v1 accepts it today, so an inline spec converts unchanged. Because a `SecretStore` is validated with its own namespace as `credential_namespace`, this surfaces at store validation as `Ready=False / ProviderValidationFailed` with the error code `ExplicitNamespaceNotAllowed`, before any `ExternalSecret` is touched. The core's part is limited to what it can see: the store-level rules in the table and the CEL rules above. What happens when a provider middleware does not honour its part is covered in [PROTOCOL.md](./PROTOCOL.md) "Contract enforcement".
 
 ### Status on the store
 
-Unchanged fields, new reasons on the `Ready` condition for out-of-process stores: `ProviderRuntimeDisabled` (flag off), `RuntimeNotFound`, `RuntimeNotReady`, `ProviderConfigNotServed`, `ProviderUnreachable`, `ProviderAuthenticationFailed` (the provider middleware rejected the core's identity), `ProviderValidationFailed`, `ValidationUnknown` (a `ClusterSecretStore` whose provider CR has credential references without a namespace cannot be validated without a caller; this is today's behaviour for referent authentication and keeps the store usable). `status.capabilities` is projected from the provider middleware's capability strings.
+Unchanged fields, new reasons on the `Ready` condition for out-of-process stores: `ProviderRuntimeDisabled` (flag off), `RuntimeNotFound`, `RuntimeNotReady`, `ProviderConfigNotServed`, `ProviderUnreachable`, `ProviderAuthenticationFailed` (the provider middleware rejected the core's identity), `ProviderValidationFailed`, `DeferredValidation` (`Ready=True`: a `ClusterSecretStore` whose provider CR has credential references without a namespace cannot have those checked without a caller, so validation is deferred to each caller's use and the store stays usable, with no flood gating; v1 reports the same situation as `ValidationUnknown`). `status.capabilities` is projected from the provider middleware's capability strings.
 
 
 ### Out-of-process generators (`generators.external-secrets.io/v1alpha1`) *(new)*
@@ -848,7 +852,7 @@ status:
   # controller. With providerConfig, from Validate. Ready reasons are
   # the store reasons (see "Status on the store"): ProviderRuntimeDisabled,
   # RuntimeNotFound, RuntimeNotReady, ProviderConfigNotServed, ProviderUnreachable,
-  # ProviderAuthenticationFailed, ProviderValidationFailed, and ValidationUnknown for a
+  # ProviderAuthenticationFailed, ProviderValidationFailed, and DeferredValidation for a
   # ClusterGenerator, whose credentials resolve in the caller's namespace.
   # With inline fields: no Ready condition (nothing is validated, as today), and
   # Deprecated=True once a provider middleware serves this kind (see "Deprecating inline generators").
@@ -936,15 +940,15 @@ alike:
 | Where | Rule | Message |
 | --- | --- | --- |
 | every generator spec type | `has(self.runtimeRef) == has(self.providerConfig)` | `runtimeRef` and `providerConfig` must be set together |
-| every generator spec type | `!has(self.providerConfig) \|\| (<no inline field is set>)`, with the kind's inline fields listed | inline fields must be empty when `providerConfig` is set |
+| every generator spec type | `!has(self.providerConfig) \|\| (<no inline field is set>)`, with the kind's inline fields listed; a field with a schema default counts as unset while it equals that default ([VALIDATION.md](./VALIDATION.md) G2) | inline fields must be empty when `providerConfig` is set |
 | every generator spec type | `has(self.providerConfig) \|\| (<the kind's formerly required fields are set>)` | the old schema-required fields, now required by CEL |
 | `providerConfig` | `MinProperties=1`, `MaxProperties=1` (schema, not CEL) | exactly one member of `providerConfig` must be set |
-| every namespaced generator root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef.namespace)` | `providerConfig.gvkRef.namespace` is not allowed on a generator |
+| every namespaced generator root | `!has(self.spec) \|\| !has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| !has(self.spec.providerConfig.gvkRef.__namespace__)` | `providerConfig.gvkRef.namespace` is not allowed on a generator |
 | `ClusterGeneratorSpec` | `has(self.generator) != has(self.providerConfig)` | exactly one of `spec.generator` or `spec.providerConfig` must be set |
 | `ClusterGeneratorSpec` | `has(self.runtimeRef) == has(self.providerConfig)` | `runtimeRef` and `providerConfig` must be set together |
-| `ClusterGenerator` root | `!has(self.spec.providerConfig) \|\| has(self.spec.providerConfig.gvkRef.namespace)` | `spec.providerConfig.gvkRef.namespace` is required on `ClusterGenerator` |
+| `ClusterGenerator` root | `!has(self.spec.providerConfig) \|\| !has(self.spec.providerConfig.gvkRef) \|\| has(self.spec.providerConfig.gvkRef.__namespace__)` | `spec.providerConfig.gvkRef.namespace` is required on `ClusterGenerator` |
 | `ClusterGenerator` root | `!has(self.spec.runtimeRef) \|\| !has(self.spec.runtimeRef.kind) \|\| self.spec.runtimeRef.kind != 'RuntimeConfig'` | `ClusterGenerator` may only reference a `ClusterRuntimeConfig` |
-| `ClusterGenerator` root, one rule per union member | `!has(self.spec.generator.<member>.runtimeRef) && !has(self.spec.generator.<member>.providerConfig)` | use `spec.runtimeRef` and `spec.providerConfig` on a `ClusterGenerator` |
+| `ClusterGenerator` root, one rule per union member | `!has(self.spec.generator) \|\| !has(self.spec.generator.<member>) \|\| (!has(self.spec.generator.<member>.runtimeRef) && !has(self.spec.generator.<member>.providerConfig))` | use `spec.runtimeRef` and `spec.providerConfig` on a `ClusterGenerator` |
 
 What the core does:
 
@@ -1121,7 +1125,7 @@ spec:
       key: /team-b/prod/db
 ```
 
-On the wire for team-b: `provider_config = {SecretsManager, aws-shared, external-secrets-system}`, `context.caller_namespace = team-b`, `context.credential_namespace = team-b`, `allow_explicit_credential_namespace = true`. The provider middleware loads the one CR and mints a token for `team-b/app-secrets`. Three hundred namespaces, one CR, one store. The store reports `Ready=True` with reason `ValidationUnknown`, as a referent `ClusterSecretStore` does today. Provider RBAC: `serviceaccounts/token` across the served namespaces (the chart's opt-in `ClusterRole`).
+On the wire for team-b: `provider_config = {SecretsManager, aws-shared, external-secrets-system}`, `context.caller_namespace = team-b`, `context.credential_namespace = team-b`, `allow_explicit_credential_namespace = true`. The provider middleware loads the one CR and mints a token for `team-b/app-secrets`. Three hundred namespaces, one CR, one store. The store reports `Ready=True` with reason `DeferredValidation`, where a referent `ClusterSecretStore` reports `ValidationUnknown` today. The v1 manifest of the same store migrates by moving its `spec.provider.aws` block into this CR, unchanged. Provider RBAC: `serviceaccounts/token` across the served namespaces (the chart's opt-in `ClusterRole`).
 
 **A non-referent `ClusterSecretStore`: one identity for every caller.**
 
@@ -1212,7 +1216,7 @@ Rejected: a "compatibility mode" where a `v1` store keeps `spec.provider` and ad
 1. How do we handle provider authentication? Should it be configured on the outer layer or provider-specific CR?
    **Answer:** on the provider CR. Authentication is provider-specific (IRSA, Workload Identity, token, ...), so its schema belongs to the provider. The core contributes only the namespace resolution rules above and passes the resolved namespace in `RequestContext`.
 2. What happens when a provider middleware needs to expose custom status conditions?
-   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status (to be detailed on further documents). The store's `Ready` condition carries the provider middleware's `Validate` result message.
+   **Answer:** on its own CR, written by its own (optional) controller. The core never writes provider CR status and the provider middleware never writes ESO status ([VALIDATION.md](./VALIDATION.md) "Who writes what"). The store's `Ready` condition carries the `Validate` error code and the request id; the provider middleware's own text stays in its logs ([PROTOCOL.md](./PROTOCOL.md) "Error and warning codes").
 3. How do we version provider-specific APIs independently from ESO Core?
    **Answer:** they are separate CRDs in separate groups, shipped by the provider chart, with types in the provider module. The core references them by `apiVersion/kind/name` strings only.
 4. Can we provide a middle-ground solution that combines benefits of both approaches?

@@ -141,7 +141,7 @@ message ValidateRequest {
 }
 message ValidateResponse {
   ValidationResult result  = 1;
-  repeated string warnings = 2;
+  repeated string warnings = 2; // warning codes (PROTOCOL.md "Error and warning codes")
   Resolved resolved        = 3;
   reserved 4, 5; // were outputs, stateful; replaced by the Cleanup capability
 }
@@ -294,9 +294,8 @@ message CleanupResponse {
 
 // Packed into google.rpc.Status.details. Optional (PROTOCOL.md P3).
 message ProviderError {
-  string code                 = 1;
-  string message              = 2;
-  map<string, string> details = 3;
+  string code = 1; // an error code from PROTOCOL.md "Error and warning codes"
+  reserved 2, 3;   // were message and details: provider text stays in its logs
 }
 ```
 
@@ -328,7 +327,8 @@ The detail is a `google.rpc.Status` whose `details` holds one `Any`-packed
 `connect.NewError(connect.CodeFailedPrecondition, err)` plus `AddDetail`; with grpc-go,
 `status.New(codes.FailedPrecondition, msg).WithDetails(&ProviderError{...})`.
 The core reads the first `ProviderError` among the details and ignores other
-detail types.
+detail types. It never reads `grpc-message`; that text is for the provider
+middleware's own logs.
 
 Transport-level failures (connection refused, TLS handshake failure, the call
 deadline expiring) come back from the gRPC client as `UNAVAILABLE` or
@@ -448,8 +448,7 @@ code: 5
 message: "secret /team-b/prod/db/password not found"
 details {
   [type.googleapis.com/externalsecrets.provider.v1alpha1.ProviderError] {
-    code: "ResourceNotFoundException"
-    message: "Secrets Manager can't find the specified secret."
+    code: "SecretNotFound"
   }
 }
 ```
@@ -474,11 +473,10 @@ context {
 ```textproto
 # response: grpc-status 9 (FAILED_PRECONDITION), detail:
 code: "ExplicitNamespaceNotAllowed"
-message: "auth.jwt.serviceAccountRef.namespace \"team-b\" is not allowed through a SecretStore in \"team-a\""
 ```
 
-The store becomes `Ready=False / ProviderValidationFailed` with the provider middleware's
-message.
+The store becomes `Ready=False / ProviderValidationFailed` with the error code
+`ExplicitNamespaceNotAllowed` and the request id.
 
 ### Generate and Cleanup
 
