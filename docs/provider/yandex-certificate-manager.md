@@ -4,7 +4,7 @@ External Secrets Operator integrates with [Yandex Certificate Manager](https://c
 for secret management.
 
 ### Prerequisites
-* [External Secrets Operator installed](../introduction/getting-started.md#installing-with-helm)
+* [External Secrets Operator installed](../introduction/getting-started.md#step-1-install-eso)
 * [Yandex.Cloud CLI installed](https://cloud.yandex.com/docs/cli/quickstart)
 
 ### Authentication
