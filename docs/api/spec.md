@@ -4874,6 +4874,18 @@ string
 </tr>
 <tr>
 <td>
+<code>host</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Doppler API host, which must use https (defaults to <a href="https://api.doppler.com">https://api.doppler.com</a>, overrides the DOPPLER_BASE_URL environment variable)</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>nameTransformer</code></br>
 <em>
 string
@@ -10014,6 +10026,19 @@ OpenBaoKVStoreVersion
 &ldquo;v2&rdquo;. Version defaults to &ldquo;v2&rdquo;.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>headers</code></br>
+<em>
+map[string]string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Headers to be added to OpenBao request
+X-Vault-* headers are not allowed here to avoid conflict with other fields.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="external-secrets.io/v1.OpenBaoUserPassAuth">OpenBaoUserPassAuth
@@ -11609,13 +11634,18 @@ SecretStoreStatus
 </tbody>
 </table>
 <h3 id="external-secrets.io/v1.SecretStoreCapabilities">SecretStoreCapabilities
+</h3>
+<p>
+<p>SecretStoreCapabilities is an alias for compatibility reasons.</p>
+</p>
+<h3 id="external-secrets.io/v1.SecretStoreCoarseCapabilities">SecretStoreCoarseCapabilities
 (<code>string</code> alias)</p></h3>
 <p>
 (<em>Appears on:</em>
 <a href="#external-secrets.io/v1.SecretStoreStatus">SecretStoreStatus</a>)
 </p>
 <p>
-<p>SecretStoreCapabilities defines the possible operations a SecretStore can do.</p>
+<p>SecretStoreCoarseCapabilities summarizes the fine capabilities of a SecretStore as read and/or write.</p>
 </p>
 <table>
 <thead>
@@ -11656,6 +11686,15 @@ SecretStoreStatus
 </td>
 </tr></tbody>
 </table>
+<h3 id="external-secrets.io/v1.SecretStoreFineCapabilities">SecretStoreFineCapabilities
+(<code>[]string</code> alias)</p></h3>
+<p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1.SecretStoreStatus">SecretStoreStatus</a>)
+</p>
+<p>
+<p>SecretStoreFineCapabilities lists the SecretsClient methods a provider implements for a SecretStore.</p>
+</p>
 <h3 id="external-secrets.io/v1.SecretStoreProvider">SecretStoreProvider
 </h3>
 <p>
@@ -12491,13 +12530,30 @@ of seconds (legacy) or a Go duration string such as &ldquo;1h&rdquo; or &ldquo;5
 <td>
 <code>capabilities</code></br>
 <em>
-<a href="#external-secrets.io/v1.SecretStoreCapabilities">
-SecretStoreCapabilities
+<a href="#external-secrets.io/v1.SecretStoreCoarseCapabilities">
+SecretStoreCoarseCapabilities
 </a>
 </em>
 </td>
 <td>
 <em>(Optional)</em>
+<p>Capabilities is derived from FineCapabilities: the store reads when the provider
+implements GetSecret, GetSecretMap or GetAllSecrets, and writes when it implements PushSecret.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>fineCapabilities</code></br>
+<em>
+<a href="#external-secrets.io/v1.SecretStoreFineCapabilities">
+SecretStoreFineCapabilities
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>FineCapabilities lists the SecretsClient methods the provider implements for this store.
+It is what the provider declares, not what the store&rsquo;s credentials are allowed to do.</p>
 </td>
 </tr>
 </tbody>
@@ -15119,7 +15175,8 @@ External Secrets meta/v1.SecretKeySelector
 <a href="#external-secrets.io/v1.YandexLockboxProvider">YandexLockboxProvider</a>)
 </p>
 <p>
-<p>YandexAuth defines the authentication method for the Yandex provider.</p>
+<p>YandexAuth defines the authentication method for the Yandex provider.
+An empty object selects the instance service account.</p>
 </p>
 <table>
 <thead>
@@ -15141,6 +15198,20 @@ External Secrets meta/v1.SecretKeySelector
 <td>
 <em>(Optional)</em>
 <p>The authorized key used for authentication</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>workloadIdentity</code></br>
+<em>
+<a href="#external-secrets.io/v1.YandexWorkloadIdentity">
+YandexWorkloadIdentity
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>WorkloadIdentity configures workload identity federation with Yandex Cloud.</p>
 </td>
 </tr>
 </tbody>
@@ -15317,6 +15388,63 @@ FetchingPolicy
 <td>
 <em>(Optional)</em>
 <p>FetchingPolicy configures the provider to interpret the <code>data.secretKey.remoteRef.key</code> field in ExternalSecret as secret ID or secret name</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="external-secrets.io/v1.YandexWorkloadIdentity">YandexWorkloadIdentity
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1.YandexAuth">YandexAuth</a>)
+</p>
+<p>
+<p>YandexWorkloadIdentity configures authentication with a federated workload identity.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>iamServiceAccountID</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<p>IAMServiceAccountID is the ID of the Yandex Cloud service account with the federated credential.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>serviceAccountRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#ServiceAccountSelector">
+External Secrets meta/v1.ServiceAccountSelector
+</a>
+</em>
+</td>
+<td>
+<p>ServiceAccountRef selects the Kubernetes identity. Provide the audiences accepted by the federation.
+A ClusterSecretStore must set the namespace. A SecretStore may only reference its own namespace.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>tokenExchangeEndpoint</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>TokenExchangeEndpoint is the host:port of the Yandex Cloud token exchange service.
+Defaults to auth.yandex.cloud. The provider&rsquo;s caProvider also applies to this connection.</p>
 </td>
 </tr>
 </tbody>
