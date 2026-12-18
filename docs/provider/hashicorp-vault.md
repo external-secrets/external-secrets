@@ -353,25 +353,28 @@ auth:
 
 [LDAP authentication](https://www.vaultproject.io/docs/auth/ldap) uses
 username/password pair to get an access token. Username is stored directly in
-a `Kind=SecretStore` or `Kind=ClusterSecretStore` resource, password is stored
-in a `Kind=Secret` referenced by the `secretRef`.
+a `Kind=SecretStore` or `Kind=ClusterSecretStore` resource via `username`, or
+in a `Kind=Secret` referenced by `usernameRef` (exactly one of the two must be
+set). Password is stored in a `Kind=Secret` referenced by the `secretRef`.
 
 ```yaml
 {% include 'vault-ldap-store.yaml' %}
 ```
-**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` with the namespace where the secret resides.
+**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` (and in `usernameRef`, if used) with the namespace where the secret resides.
 
 #### UserPass authentication
 
 [UserPass authentication](https://www.vaultproject.io/docs/auth/userpass) uses
 username/password pair to get an access token. Username is stored directly in
-a `Kind=SecretStore` or `Kind=ClusterSecretStore` resource, password is stored
-in a `Kind=Secret` referenced by the `secretRef`.
+a `Kind=SecretStore` or `Kind=ClusterSecretStore` resource via `username`, or
+in a `Kind=Secret` referenced by `usernameRef` (exactly one of the two must be
+set), so a username/password pair synced into one Secret can rotate together.
+Password is stored in a `Kind=Secret` referenced by the `secretRef`.
 
 ```yaml
 {% include 'vault-userpass-store.yaml' %}
 ```
-**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` with the namespace where the secret resides.
+**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` (and in `usernameRef`, if used) with the namespace where the secret resides.
 
 #### JWT/OIDC authentication
 
