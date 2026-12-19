@@ -209,7 +209,9 @@ func TestClientGetSecretMap(t *testing.T) {
 					`"wrapped_quotes": "\"quoted\"", ` +
 					`"nested": {"bar": "baz"}, ` +
 					`"count": 42, ` +
-					`"enabled": true` +
+					`"enabled": true, ` +
+					`"null_value": null, ` +
+					`"empty_string": ""` +
 					`}`
 				mock.MockAccessSecretVersion([]byte(payload), nil)
 			},
@@ -220,6 +222,8 @@ func TestClientGetSecretMap(t *testing.T) {
 				"nested":         []byte(`{"bar": "baz"}`),
 				"count":          []byte("42"),
 				"enabled":        []byte("true"),
+				"null_value":     []byte("null"),
+				"empty_string":   []byte(""),
 			},
 			wantErr: nil,
 		},

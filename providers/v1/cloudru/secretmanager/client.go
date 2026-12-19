@@ -101,9 +101,9 @@ func (c *Client) GetSecretMap(ctx context.Context, ref esv1.ExternalSecretDataRe
 
 	out := make(map[string][]byte, len(secretMap))
 	for k, v := range secretMap {
-		var strVal string
-		if err = json.Unmarshal(v, &strVal); err == nil {
-			out[k] = []byte(strVal)
+		var strVal *string
+		if err = json.Unmarshal(v, &strVal); err == nil && strVal != nil {
+			out[k] = []byte(*strVal)
 		} else {
 			out[k] = v
 		}
