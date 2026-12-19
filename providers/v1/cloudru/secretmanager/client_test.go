@@ -197,6 +197,37 @@ func TestClientGetSecretMap(t *testing.T) {
 			wantErr: nil,
 		},
 		{
+			name: "success_escaped_strings_and_non_strings",
+			ref: esv1.ExternalSecretDataRemoteRef{
+				Key:     keyID,
+				Version: "1",
+			},
+			setup: func(mock *fake.MockSecretProvider) {
+				payload := `{` +
+					`"private_key": "-----BEGIN PRIVATE KEY-----\nMIIBVwIBADANBg==\n-----END PRIVATE KEY-----", ` +
+					`"escaped": "hello \"world\" \\ path", ` +
+					`"wrapped_quotes": "\"quoted\"", ` +
+					`"nested": {"bar": "baz"}, ` +
+					`"count": 42, ` +
+					`"enabled": true, ` +
+					`"null_value": null, ` +
+					`"empty_string": ""` +
+					`}`
+				mock.MockAccessSecretVersion([]byte(payload), nil)
+			},
+			wantPayload: map[string][]byte{
+				"private_key":    []byte("-----BEGIN PRIVATE KEY-----\nMIIBVwIBADANBg==\n-----END PRIVATE KEY-----"),
+				"escaped":        []byte("hello \"world\" \\ path"),
+				"wrapped_quotes": []byte(`"quoted"`),
+				"nested":         []byte(`{"bar": "baz"}`),
+				"count":          []byte("42"),
+				"enabled":        []byte("true"),
+				"null_value":     []byte("null"),
+				"empty_string":   []byte(""),
+			},
+			wantErr: nil,
+		},
+		{
 			name: "error_access_secret",
 			ref: esv1.ExternalSecretDataRemoteRef{
 				Key:     keyID,
