@@ -17,8 +17,14 @@ package previder
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	v1 "github.com/external-secrets/external-secrets/apis/meta/v1"
@@ -159,5 +165,63 @@ func TestSecretManagerValidateStore(t *testing.T) {
 	result, err = previderProvider.ValidateStore(store)
 	if result != nil || err == nil {
 		t.Errorf("Store Validation name is not checked")
+	}
+}
+
+func TestNewClientDoesNotShareStateBetweenStores(t *testing.T) {
+	newServer := func(tokenType string) *httptest.Server {
+		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(rw, `{"tokenType":%q}`, tokenType)
+		}))
+		t.Cleanup(ts.Close)
+		return ts
+	}
+	newStore := func(baseURI string) *esv1.SecretStore {
+		return &esv1.SecretStore{
+			Spec: esv1.SecretStoreSpec{
+				Provider: &esv1.SecretStoreProvider{
+					Previder: &esv1.PreviderProvider{
+						BaseURI: baseURI,
+						Auth: esv1.PreviderAuth{
+							SecretRef: &esv1.PreviderAuthSecretRef{
+								AccessToken: v1.SecretKeySelector{Name: "token", Key: "token"},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	newCreds := func(namespace string) *corev1.Secret {
+		return &corev1.Secret{
+			Name:      "token",
+			Namespace: namespace,
+			Data:      map[string][]byte{"token": []byte("token-" + namespace)},
+		}
+	}
+	kube := clientfake.NewClientBuilder().WithObjects(newCreds("ns-a"), newCreds("ns-b")).Build()
+	serverA, serverB := newServer("type-a"), newServer("type-b")
+
+	provider := NewProvider()
+	ctx := context.Background()
+	clientA, err := provider.NewClient(ctx, newStore(serverA.URL), kube, "ns-a")
+	if err != nil {
+		t.Fatalf("NewClient for ns-a: %v", err)
+	}
+	clientB, err := provider.NewClient(ctx, newStore(serverB.URL), kube, "ns-b")
+	if err != nil {
+		t.Fatalf("NewClient for ns-b: %v", err)
+	}
+
+	if any(clientA) == any(provider) || any(clientB) == any(provider) {
+		t.Fatal("NewClient returned the shared provider instance")
+	}
+	a, b := clientA.(*SecretManager), clientB.(*SecretManager)
+	if a.TokenType != "type-a" {
+		t.Errorf("client for ns-a has token type %q, want %q", a.TokenType, "type-a")
+	}
+	if a.VaultClient == b.VaultClient {
+		t.Error("clients for ns-a and ns-b share a vault client")
 	}
 }

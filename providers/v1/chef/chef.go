@@ -141,11 +141,12 @@ func (providerchef *Providerchef) NewClient(ctx context.Context, store esv1.Gene
 		return nil, fmt.Errorf(errChefClient, err)
 	}
 
-	providerchef.clientName = chefProvider.UserName
-	providerchef.databagService = client.DataBags
-	providerchef.userService = client.Users
-	providerchef.log = ctrl.Log.WithName("provider").WithName("chef").WithName("secretsmanager")
-	return providerchef, nil
+	return &Providerchef{
+		clientName:     chefProvider.UserName,
+		databagService: client.DataBags,
+		userService:    client.Users,
+		log:            ctrl.Log.WithName("provider").WithName("chef").WithName("secretsmanager"),
+	}, nil
 }
 
 // Close closes the client connection.

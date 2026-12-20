@@ -106,7 +106,17 @@ func (provider *ProviderPassbolt) NewClient(ctx context.Context, store esv1.Gene
 		return nil, err
 	}
 
-	client, err := api.NewClient(httpClient, "", config.Host, privateKey, password)
+	client, err := newAPIClient(ctx, httpClient, config.Host, privateKey, password)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ProviderPassbolt{client: client}, nil
+}
+
+// newAPIClient is replaced in tests, as it logs in to Passbolt over the network.
+var newAPIClient = func(ctx context.Context, httpClient *http.Client, host, privateKey, password string) (*api.Client, error) {
+	client, err := api.NewClient(httpClient, "", host, privateKey, password)
 	if err != nil {
 		return nil, err
 	}
@@ -122,8 +132,7 @@ func (provider *ProviderPassbolt) NewClient(ctx context.Context, store esv1.Gene
 		log.V(1).Info("prefetch caches failed (non-fatal)", "error", err)
 	}
 
-	provider.client = client
-	return provider, nil
+	return client, nil
 }
 
 // SecretExists checks if a secret exists in Passbolt.
