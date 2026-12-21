@@ -222,7 +222,7 @@ func TestClientGetSecretMap(t *testing.T) {
 				"nested":         []byte(`{"bar": "baz"}`),
 				"count":          []byte("42"),
 				"enabled":        []byte("true"),
-				"null_value":     []byte("null"),
+				"null_value":     []byte(""),
 				"empty_string":   []byte(""),
 			},
 			wantErr: nil,
