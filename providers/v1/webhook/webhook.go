@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/PaesslerAG/jsonpath"
@@ -33,12 +34,19 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/webhook/pkg/webhook"
+	"github.com/external-secrets/external-secrets/runtime/cache"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 )
 
 const (
 	errGetAllSecretsNotSupported = "GetAllSecrets is not supported by the Webhook provider"
 	errFailedToGetStore          = "failed to get store: %w"
+
+	// maxResponseCaches bounds how many stores keep a response cache at once.
+	maxResponseCaches = 100
+	// defaultResponseCacheSize and defaultResponseCacheTTL apply when the store cache config leaves them unset.
+	defaultResponseCacheSize = 100
+	defaultResponseCacheTTL  = 5 * time.Minute
 )
 
 // https://github.com/external-secrets/external-secrets/issues/644
@@ -46,7 +54,12 @@ var _ esv1.SecretsClient = &WebHook{}
 var _ esv1.Provider = &Provider{}
 
 // Provider satisfies the provider interface.
-type Provider struct{}
+// It owns the response caches shared by all clients of an opted-in store.
+// The zero value is ready to use.
+type Provider struct {
+	mu             sync.Mutex
+	responseCaches *cache.Cache[*webhook.ResponseCache]
+}
 
 // WebHook implements the External Secrets webhook provider.
 type WebHook struct {
@@ -71,10 +84,9 @@ func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabil
 // NewClient creates a new WebHook client for accessing secrets.
 func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube client.Client, namespace string) (esv1.SecretsClient, error) {
 	wh := webhook.Webhook{
-		Kube:          kube,
-		Namespace:     namespace,
-		StoreKind:     store.GetObjectKind().GroupVersionKind().Kind,
-		StoreIdentity: fmt.Sprintf("%s/%d", store.GetUID(), store.GetGeneration()),
+		Kube:      kube,
+		Namespace: namespace,
+		StoreKind: store.GetObjectKind().GroupVersionKind().Kind,
 	}
 	whClient := &WebHook{
 		store:     store,
@@ -90,12 +102,43 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 		return nil, err
 	}
 	whClient.url = provider.URL
+	if cfg := store.GetSpec().Provider.Webhook.Cache; cfg != nil {
+		whClient.wh.Cache = p.responseCache(store, cfg)
+	}
 
 	whClient.wh.HTTP, err = whClient.wh.GetHTTPClient(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
 	return whClient, nil
+}
+
+// responseCache returns the response cache shared by every client of the store,
+// creating it on first use. A store update (UID or ResourceVersion) replaces it.
+// The lock makes concurrent clients of one store agree on a single cache.
+func (p *Provider) responseCache(store esv1.GenericStore, cfg *esv1.CacheConfig) *webhook.ResponseCache {
+	key := cache.Key{Name: store.GetName(), Namespace: store.GetNamespace(), Kind: store.GetKind()}
+	version := fmt.Sprintf("%s/%s", store.GetUID(), store.GetObjectMeta().ResourceVersion)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.responseCaches == nil {
+		p.responseCaches = cache.Must(maxResponseCaches, (*webhook.ResponseCache).Close)
+	}
+	if shared, ok := p.responseCaches.Get(version, key); ok {
+		return shared
+	}
+
+	maxSize, ttl := defaultResponseCacheSize, defaultResponseCacheTTL
+	if cfg.MaxSize > 0 {
+		maxSize = cfg.MaxSize
+	}
+	if cfg.TTL.Duration > 0 {
+		ttl = cfg.TTL.Duration
+	}
+	shared := webhook.NewResponseCache(maxSize, ttl)
+	p.responseCaches.Add(version, key, shared)
+	return shared
 }
 
 // ValidateStore validates the provider-specific store configuration.
@@ -237,17 +280,15 @@ func (w *WebHook) GetSecret(ctx context.Context, ref esv1.ExternalSecretDataRemo
 	if err != nil {
 		return nil, fmt.Errorf(errFailedToGetStore, err)
 	}
+	result, err := w.wh.GetWebhookData(ctx, provider, &ref)
+	if err != nil {
+		return nil, err
+	}
 	data, err := w.wh.GetTemplateData(ctx, &ref, provider.Secrets, false)
 	if err != nil {
 		return nil, err
 	}
-	// Render the jsonPath before the request so the conditional store identity covers it.
 	resultJSONPath, err := webhook.ExecuteTemplateString(provider.Result.JSONPath, data)
-	if err != nil {
-		return nil, err
-	}
-	provider.Result.JSONPath = resultJSONPath
-	result, err := w.wh.GetWebhookData(ctx, provider, &ref)
 	if err != nil {
 		return nil, err
 	}

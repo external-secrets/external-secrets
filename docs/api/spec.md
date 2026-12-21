@@ -2737,7 +2737,8 @@ External Secrets meta/v1.SecretKeySelector
 </h3>
 <p>
 (<em>Appears on:</em>
-<a href="#external-secrets.io/v1.OnePasswordSDKProvider">OnePasswordSDKProvider</a>)
+<a href="#external-secrets.io/v1.OnePasswordSDKProvider">OnePasswordSDKProvider</a>, 
+<a href="#external-secrets.io/v1.WebhookProvider">WebhookProvider</a>)
 </p>
 <p>
 <p>CacheConfig configures client-side caching for read operations.</p>
@@ -9172,8 +9173,8 @@ desired secret. This is used for deletionPolicy.</p>
 <h3 id="external-secrets.io/v1.NotModifiedError">NotModifiedError
 </h3>
 <p>
-<p>NotModifiedError to signal that the webhook received no changes,
-and it should just return without doing anything.</p>
+<p>NotModifiedError represents a legacy webhook not-modified response.</p>
+<p>Deprecated: the webhook provider handles HTTP 304 responses internally.</p>
 </p>
 <h3 id="external-secrets.io/v1.OciAuthCredentials">OciAuthCredentials
 </h3>
@@ -15089,6 +15090,20 @@ WebhookCAProvider
 <td>
 <em>(Optional)</em>
 <p>The provider for the CA bundle to use to validate webhook server certificate.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>cache</code></br>
+<em>
+<a href="#external-secrets.io/v1.CacheConfig">
+CacheConfig
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Cache opts in to bodyless GET ETag revalidation. When set, the full response is cached in memory.</p>
 </td>
 </tr>
 </tbody>

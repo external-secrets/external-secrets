@@ -19,10 +19,8 @@ package webhook
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +36,6 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
-	"github.com/external-secrets/external-secrets/runtime/conditional"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
 	"github.com/external-secrets/external-secrets/runtime/template/v2"
@@ -51,8 +48,9 @@ type Webhook struct {
 	Namespace string
 	StoreKind string
 	HTTP      *http.Client
-	// StoreIdentity names the store generation requests are made for, e.g. UID and generation.
-	StoreIdentity string
+	// Cache, when set, lets body-less GETs be revalidated with If-None-Match
+	// and answered from memory on 304. It must belong to this one store.
+	Cache         *ResponseCache
 	EnforceLabels bool
 	ClusterScoped bool
 }
@@ -278,7 +276,9 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 		body = rendered.Bytes()
 	}
 
-	if _, err := w.executeRequest(ctx, provider, body, url, method, rawData); err != nil {
+	push := *w
+	push.Cache = nil
+	if _, err := push.executeRequest(ctx, provider, body, url, method, rawData); err != nil {
 		return fmt.Errorf("failed to push webhook data: %w", err)
 	}
 
@@ -306,16 +306,23 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	}
 
 	client := w.HTTP
-	state := conditional.From(ctx)
-	eligible := state != nil && method == http.MethodGet
-	sent := false
-	redirected := false
+	var (
+		key        responseKey
+		snapshot   []byte
+		sent       bool
+		redirected bool
+	)
+	// A webhook that already sets its own validators, sends a body or is not a
+	// GET is never revalidated or cached.
+	eligible := w.Cache != nil && method == http.MethodGet && len(data) == 0 && !hasValidators(req.Header) && !noStore(req.Header)
 	if eligible {
-		var storeKey string
-		if storeKey, err = w.conditionalStoreKey(provider, data); err != nil {
+		if key, err = responseKeyFor(w.Namespace, req); err != nil {
 			return nil, err
 		}
-		sent = state.Prepare(req, storeKey)
+		var etag string
+		if etag, snapshot, sent = w.Cache.get(key); sent {
+			req.Header.Set("If-None-Match", etag)
+		}
 		client = noValidatorRedirects(w.HTTP, &redirected)
 	}
 
@@ -327,16 +334,29 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	if resp.StatusCode == 404 {
+	if resp.StatusCode == http.StatusNotFound {
+		if eligible {
+			w.Cache.remove(key)
+		}
 		return nil, esv1.NoSecretError{}
 	}
 
+	responseBodySize := maxResponseBodySize.Load()
 	if resp.StatusCode == http.StatusNotModified {
 		if !sent || redirected {
-			return nil, fmt.Errorf("unsupported HTTP 304 Not Modified: webhook request has no matching operator-managed ETag")
+			return nil, errors.New("unsupported HTTP 304 Not Modified: webhook request has no matching operator-managed ETag")
 		}
-		state.NotModified()
-		return nil, esv1.NotModifiedError{}
+		if got := resp.Header.Get("ETag"); got != "" && !sameETag(got, req.Header.Get("If-None-Match")) {
+			w.Cache.remove(key)
+			return nil, errors.New("unsupported HTTP 304 Not Modified: response ETag does not match the revalidated one")
+		}
+		if noStore(resp.Header) {
+			w.Cache.remove(key)
+		}
+		if int64(len(snapshot)) > responseBodySize {
+			return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
+		}
+		return snapshot, nil
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -344,7 +364,6 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	}
 
 	// return response body
-	responseBodySize := maxResponseBodySize.Load()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, responseBodySize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
@@ -352,29 +371,17 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	if int64(len(body)) > responseBodySize {
 		return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
 	}
-	// A validator that came through a redirect describes the redirect target,
-	// not the configured URL, so it must never be replayed against that URL.
-	if eligible && !redirected {
-		state.Record(resp.Header.Get("ETag"))
+	if eligible {
+		// A validator that came through a redirect describes the redirect target,
+		// not the configured URL, so it must never be replayed against that URL.
+		etag := resp.Header.Get("ETag")
+		if resp.StatusCode == http.StatusOK && !redirected && validETag(etag) && !noStore(resp.Header) {
+			w.Cache.put(key, etag, body)
+		} else {
+			w.Cache.remove(key)
+		}
 	}
 	return body, nil
-}
-
-// conditionalStoreKey identifies everything besides the rendered request that
-// can change a response: the store (UID and generation), the namespace, the
-// webhook spec including the rendered result jsonPath, and the request body.
-// Only a digest is handed over, so no credential material is persisted.
-func (w *Webhook) conditionalStoreKey(provider *Spec, body []byte) (string, error) {
-	spec, err := json.Marshal(provider)
-	if err != nil {
-		return "", fmt.Errorf("failed to encode webhook spec: %w", err)
-	}
-	h := sha256.New()
-	for _, part := range [][]byte{[]byte(w.Namespace), spec, body} {
-		_, _ = fmt.Fprintf(h, "%d:", len(part))
-		_, _ = h.Write(part)
-	}
-	return w.StoreIdentity + "/" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // maxRedirects mirrors the net/http default redirect policy.

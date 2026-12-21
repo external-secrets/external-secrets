@@ -17,266 +17,545 @@ limitations under the License.
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
-	"github.com/external-secrets/external-secrets/runtime/conditional"
 )
 
 const (
-	testETag    = `"v1"`
-	testEntry   = "default/es/data[0]"
-	testDataSum = "data-hash"
+	testETag = `"v1"`
+	testBody = "body"
+	testTTL  = time.Hour
 )
 
-// requestLog records the If-None-Match header of every request, per path.
-type requestLog struct {
-	mu      sync.Mutex
-	entries []string
+// backend is a webhook endpoint with a mutable resource that honors If-None-Match.
+type backend struct {
+	mu     sync.Mutex
+	etag   string
+	body   string
+	status int
+	header http.Header
+	log    []string
 }
 
-func (l *requestLog) add(r *http.Request) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.entries = append(l.entries, r.Method+" "+r.URL.Path+" INM="+r.Header.Get("If-None-Match"))
+func newBackend(etag, body string) *backend {
+	return &backend{etag: etag, body: body, header: http.Header{}}
 }
 
-func (l *requestLog) all() []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]string(nil), l.entries...)
+func (b *backend) update(f func(*backend)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f(b)
 }
 
-// etagServer answers 200 with testETag, or 304 when the client revalidates it.
-func etagServer(log *requestLog) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.add(r)
-		if r.Header.Get("If-None-Match") == testETag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.Header().Set("ETag", testETag)
-		_, _ = w.Write([]byte("body"))
-	}))
-}
-
-// fetch performs one reconcile-like read and commits the state on success.
-func fetch(t *testing.T, wh *Webhook, spec *Spec, url, method string) (*conditional.State, []byte, error) {
-	t.Helper()
-	ctx, state := conditional.Begin(context.Background(), testEntry, testDataSum)
-	body, err := wh.executeRequest(ctx, spec, nil, url, method, nil)
-	if err == nil {
-		state.Commit(testDataSum)
+func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.log = append(b.log, r.Method+" "+r.URL.Path+" INM="+r.Header.Get("If-None-Match"))
+	if b.etag != "" {
+		w.Header().Set("ETag", b.etag)
 	}
-	return state, body, err
+	maps.Copy(w.Header(), b.header)
+	switch {
+	case b.status != 0:
+		w.WriteHeader(b.status)
+	case b.etag != "" && r.Header.Get("If-None-Match") == b.etag:
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write([]byte(b.body))
 }
 
-func mustFetch(t *testing.T, wh *Webhook, spec *Spec, url string) {
+func (b *backend) requests() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.log...)
+}
+
+func startServer(t *testing.T, h http.Handler) *httptest.Server {
 	t.Helper()
-	if _, _, err := fetch(t, wh, spec, url, http.MethodGet); err != nil {
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func newCachedWebhook(server *httptest.Server) *Webhook {
+	return &Webhook{HTTP: server.Client(), Cache: NewResponseCache(16, testTTL)}
+}
+
+func get(wh *Webhook, spec *Spec, url string) ([]byte, error) {
+	return wh.executeRequest(context.Background(), spec, nil, url, http.MethodGet, nil)
+}
+
+func mustGet(t *testing.T, wh *Webhook, spec *Spec, url string) string {
+	t.Helper()
+	body, err := get(wh, spec, url)
+	if err != nil {
 		t.Fatalf("executeRequest() error = %v", err)
 	}
+	return string(body)
 }
 
-func wantRequests(t *testing.T, log *requestLog, want ...string) {
+func wantRequests(t *testing.T, got []string, want ...string) {
 	t.Helper()
-	got := log.all()
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("requests = %q, want %q", got, want)
 	}
 }
 
-func TestExecuteRequestRevalidatesWithETag(t *testing.T) {
-	log := &requestLog{}
-	server := etagServer(log)
-	defer server.Close()
-	wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
-	spec := &Spec{}
-
-	state, body, err := fetch(t, wh, spec, server.URL, http.MethodGet)
-	if err != nil || string(body) != "body" {
-		t.Fatalf("first fetch = %q, %v", body, err)
+func wantUnsupported304(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || errors.Is(err, esv1.NotModifiedErr) || !strings.Contains(err.Error(), "unsupported HTTP 304") {
+		t.Fatalf("error = %v, want unsupported HTTP 304", err)
 	}
-	if state.Matched() {
-		t.Fatal("first fetch must not be a match")
-	}
-
-	state, _, err = fetch(t, wh, spec, server.URL, http.MethodGet)
-	if !errors.Is(err, esv1.NotModifiedErr) {
-		t.Fatalf("second fetch error = %v, want NotModifiedError", err)
-	}
-	if !state.Matched() {
-		t.Fatal("304 to a conditional request must be recorded as a match")
-	}
-	wantRequests(t, log, "GET / INM=", "GET / INM="+testETag)
 }
 
-func TestExecuteRequestDoesNotRevalidateAcrossIdentities(t *testing.T) {
-	tests := map[string]struct {
-		changeWebhook func(*Webhook)
-		changeSpec    func(*Spec)
-	}{
-		"store generation": {changeWebhook: func(w *Webhook) { w.StoreIdentity = "uid/2" }},
-		"store uid":        {changeWebhook: func(w *Webhook) { w.StoreIdentity = "other/1" }},
-		"result jsonPath":  {changeSpec: func(s *Spec) { s.Result.JSONPath = "$.other" }},
-		"namespace":        {changeWebhook: func(w *Webhook) { w.Namespace = "other" }},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			log := &requestLog{}
-			server := etagServer(log)
-			defer server.Close()
-			wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
-			spec := &Spec{}
-			mustFetch(t, wh, spec, server.URL)
+func TestExecuteRequestRevalidatesWithETag(t *testing.T) {
+	for _, etag := range []string{testETag, `W/"v1"`} {
+		t.Run(etag, func(t *testing.T) {
+			b := newBackend(etag, testBody)
+			server := startServer(t, b)
+			wh := newCachedWebhook(server)
 
-			if tt.changeWebhook != nil {
-				tt.changeWebhook(wh)
+			for range 3 {
+				if got := mustGet(t, wh, &Spec{}, server.URL); got != testBody {
+					t.Fatalf("body = %q, want %q", got, testBody)
+				}
 			}
-			if tt.changeSpec != nil {
-				tt.changeSpec(spec)
-			}
-			if _, body, err := fetch(t, wh, spec, server.URL, http.MethodGet); err != nil || string(body) != "body" {
-				t.Fatalf("fetch after change = %q, %v; want a full 200", body, err)
-			}
-			wantRequests(t, log, "GET / INM=", "GET / INM=")
+			wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+etag, "GET / INM="+etag)
 		})
 	}
 }
 
-func TestExecuteRequestStoreKeyHoldsNoRawInput(t *testing.T) {
-	wh := &Webhook{StoreIdentity: "uid-123/7", Namespace: "ns"}
-	key, err := wh.conditionalStoreKey(&Spec{URL: "http://x", Result: Result{JSONPath: "$.a"}}, []byte("super-secret-body"))
-	if err != nil {
-		t.Fatalf("conditionalStoreKey() error = %v", err)
-	}
-	if !strings.HasPrefix(key, "uid-123/7/") {
-		t.Fatalf("key %q must start with the store UID and generation", key)
-	}
-	for _, raw := range []string{"super-secret-body", "http://x", "$.a"} {
-		if strings.Contains(key, raw) {
-			t.Fatalf("key %q leaks %q", key, raw)
+func TestExecuteRequestServesRotatedResponse(t *testing.T) {
+	b := newBackend(testETag, "old")
+	server := startServer(t, b)
+	wh := newCachedWebhook(server)
+	mustGet(t, wh, &Spec{}, server.URL)
+
+	b.update(func(b *backend) { b.etag, b.body = `"v2"`, "new" })
+	for range 2 {
+		if got := mustGet(t, wh, &Spec{}, server.URL); got != "new" {
+			t.Fatalf("body after rotation = %q, want new", got)
 		}
+	}
+	wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+testETag, `GET / INM="v2"`)
+}
+
+func TestExecuteRequestDoesNotShareResponses(t *testing.T) {
+	tests := map[string]func(*Webhook, *Spec, *string){
+		"namespace":     func(w *Webhook, _ *Spec, _ *string) { w.Namespace = "other" },
+		"auth header":   func(_ *Webhook, s *Spec, _ *string) { s.Headers["Authorization"] = "Bearer b" },
+		"custom header": func(_ *Webhook, s *Spec, _ *string) { s.Headers["X-Tenant"] = "b" },
+		"query":         func(_ *Webhook, _ *Spec, u *string) { *u += "?k=other" },
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := newBackend(testETag, testBody)
+			server := startServer(t, b)
+			wh := newCachedWebhook(server)
+			spec := &Spec{Headers: map[string]string{"Authorization": "Bearer a", "X-Tenant": "a"}}
+			url := server.URL
+			mustGet(t, wh, spec, url)
+
+			change(wh, spec, &url)
+			mustGet(t, wh, spec, url)
+			wantRequests(t, b.requests(), "GET / INM=", "GET / INM=")
+		})
 	}
 }
 
-func TestExecuteRequestOnlyConditionalForContextGets(t *testing.T) {
-	t.Run("no context state", func(t *testing.T) {
-		log := &requestLog{}
-		server := etagServer(log)
-		defer server.Close()
+func TestExecuteRequestBypassesCache(t *testing.T) {
+	t.Run("no cache", func(t *testing.T) {
+		b := newBackend(testETag, testBody)
+		server := startServer(t, b)
 		wh := &Webhook{HTTP: server.Client()}
-		for range 2 {
-			if _, err := wh.executeRequest(context.Background(), &Spec{}, nil, server.URL, http.MethodGet, nil); err != nil {
-				t.Fatalf("executeRequest() error = %v", err)
-			}
-		}
-		wantRequests(t, log, "GET / INM=", "GET / INM=")
+		mustGet(t, wh, &Spec{}, server.URL)
+		mustGet(t, wh, &Spec{}, server.URL)
+		wantRequests(t, b.requests(), "GET / INM=", "GET / INM=")
 	})
 
-	t.Run("non-GET method", func(t *testing.T) {
-		log := &requestLog{}
-		server := etagServer(log)
-		defer server.Close()
-		wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
-		mustFetch(t, wh, &Spec{}, server.URL)
-		if _, _, err := fetch(t, wh, &Spec{}, server.URL, http.MethodPost); err != nil {
+	t.Run("non-GET", func(t *testing.T) {
+		b := newBackend(testETag, testBody)
+		server := startServer(t, b)
+		wh := newCachedWebhook(server)
+		mustGet(t, wh, &Spec{}, server.URL)
+		if _, err := wh.executeRequest(context.Background(), &Spec{}, nil, server.URL, http.MethodPost, nil); err != nil {
 			t.Fatalf("POST error = %v", err)
 		}
-		wantRequests(t, log, "GET / INM=", "POST / INM=")
+		wantRequests(t, b.requests(), "GET / INM=", "POST / INM=")
 	})
 
-	t.Run("304 without state", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNotModified)
-		}))
-		defer server.Close()
-		wh := &Webhook{HTTP: server.Client()}
-		_, err := wh.executeRequest(context.Background(), &Spec{}, nil, server.URL, http.MethodGet, nil)
-		if err == nil || errors.Is(err, esv1.NotModifiedErr) || !strings.Contains(err.Error(), "unsupported HTTP 304") {
-			t.Fatalf("error = %v, want unsupported HTTP 304", err)
+	t.Run("GET with body", func(t *testing.T) {
+		b := newBackend(testETag, testBody)
+		server := startServer(t, b)
+		wh := newCachedWebhook(server)
+		for range 2 {
+			if _, err := wh.executeRequest(context.Background(), &Spec{}, []byte("payload"), server.URL, http.MethodGet, nil); err != nil {
+				t.Fatalf("GET error = %v", err)
+			}
 		}
+		wantRequests(t, b.requests(), "GET / INM=", "GET / INM=")
 	})
 
-	t.Run("304 from a manual validator", func(t *testing.T) {
-		log := &requestLog{}
-		server := etagServer(log)
-		defer server.Close()
-		wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
+	t.Run("manual conditional header", func(t *testing.T) {
+		b := newBackend(testETag, testBody)
+		server := startServer(t, b)
+		wh := newCachedWebhook(server)
+		mustGet(t, wh, &Spec{}, server.URL)
 		spec := &Spec{Headers: map[string]string{"If-None-Match": testETag}}
-		state, _, err := fetch(t, wh, spec, server.URL, http.MethodGet)
-		wantRequests(t, log, "GET / INM="+testETag)
-		if state.Matched() || err == nil || errors.Is(err, esv1.NotModifiedErr) || !strings.Contains(err.Error(), "unsupported HTTP 304") {
-			t.Fatalf("matched = %t, error = %v, want unsupported HTTP 304", state.Matched(), err)
+		_, err := get(wh, spec, server.URL)
+		wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+testETag)
+		wantUnsupported304(t, err)
+	})
+}
+
+func TestExecuteRequestDoesNotCacheIneligibleResponses(t *testing.T) {
+	tests := map[string]func(*backend){
+		"no etag":        func(b *backend) { b.etag = "" },
+		"wildcard etag":  func(b *backend) { b.etag = "*" },
+		"unquoted etag":  func(b *backend) { b.etag = "v1" },
+		"oversized etag": func(b *backend) { b.etag = `"` + strings.Repeat("a", maxETagSize) + `"` },
+		"no-store":       func(b *backend) { b.header.Set("Cache-Control", "max-age=0, No-Store") },
+		"not a 200":      func(b *backend) { b.status = http.StatusAccepted },
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := newBackend(testETag, testBody)
+			b.update(setup)
+			server := startServer(t, b)
+			wh := newCachedWebhook(server)
+			for range 2 {
+				mustGet(t, wh, &Spec{}, server.URL)
+			}
+			wantRequests(t, b.requests(), "GET / INM=", "GET / INM=")
+		})
+	}
+}
+
+func TestExecuteRequestForgetsEntryWhenResponseStopsQualifying(t *testing.T) {
+	tests := map[string]func(*backend){
+		"etag dropped": func(b *backend) { b.etag = "" },
+		"invalid etag": func(b *backend) { b.etag = "*" },
+		"no-store":     func(b *backend) { b.etag = `"v2"`; b.header.Set("Cache-Control", "no-store") },
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := newBackend(testETag, testBody)
+			server := startServer(t, b)
+			wh := newCachedWebhook(server)
+			mustGet(t, wh, &Spec{}, server.URL)
+
+			b.update(change)
+			mustGet(t, wh, &Spec{}, server.URL)
+			mustGet(t, wh, &Spec{}, server.URL)
+			wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+testETag, "GET / INM=")
+		})
+	}
+}
+
+func TestExecuteRequestNeverServesStaleOnErrors(t *testing.T) {
+	b := newBackend(testETag, testBody)
+	server := startServer(t, b)
+	wh := newCachedWebhook(server)
+	mustGet(t, wh, &Spec{}, server.URL)
+
+	b.update(func(b *backend) { b.status = http.StatusInternalServerError })
+	if body, err := get(wh, &Spec{}, server.URL); err == nil || body != nil {
+		t.Fatalf("500 = %q, %v; want an error and no body", body, err)
+	}
+
+	server.Close()
+	if body, err := get(wh, &Spec{}, server.URL); err == nil || body != nil {
+		t.Fatalf("transport failure = %q, %v; want an error and no body", body, err)
+	}
+}
+
+func TestExecuteRequestEvictsOnNotFound(t *testing.T) {
+	b := newBackend(testETag, testBody)
+	server := startServer(t, b)
+	wh := newCachedWebhook(server)
+	mustGet(t, wh, &Spec{}, server.URL)
+
+	b.update(func(b *backend) { b.status = http.StatusNotFound })
+	if _, err := get(wh, &Spec{}, server.URL); !errors.As(err, &esv1.NoSecretError{}) {
+		t.Fatalf("error = %v, want NoSecretError", err)
+	}
+	b.update(func(b *backend) { b.status = 0 })
+	mustGet(t, wh, &Spec{}, server.URL)
+	wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+testETag, "GET / INM=")
+}
+
+func TestExecuteRequestRejectsUnexpected304(t *testing.T) {
+	notModified := func(b *backend) { b.status = http.StatusNotModified }
+
+	t.Run("nothing was revalidated", func(t *testing.T) {
+		b := newBackend("", testBody)
+		b.update(notModified)
+		server := startServer(t, b)
+		_, err := get(newCachedWebhook(server), &Spec{}, server.URL)
+		wantUnsupported304(t, err)
+	})
+
+	t.Run("mismatching etag", func(t *testing.T) {
+		b := newBackend(testETag, testBody)
+		server := startServer(t, b)
+		wh := newCachedWebhook(server)
+		mustGet(t, wh, &Spec{}, server.URL)
+
+		b.update(func(b *backend) { notModified(b); b.etag = `"other"` })
+		_, err := get(wh, &Spec{}, server.URL)
+		wantUnsupported304(t, err)
+
+		// The suspicious entry is gone, so the next request is unconditional.
+		_, err = get(wh, &Spec{}, server.URL)
+		wantUnsupported304(t, err)
+		wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+testETag, "GET / INM=")
+	})
+
+	t.Run("weakly matching etag is accepted", func(t *testing.T) {
+		b := newBackend(testETag, testBody)
+		server := startServer(t, b)
+		wh := newCachedWebhook(server)
+		mustGet(t, wh, &Spec{}, server.URL)
+
+		b.update(func(b *backend) { notModified(b); b.etag = "W/" + testETag })
+		if got := mustGet(t, wh, &Spec{}, server.URL); got != testBody {
+			t.Fatalf("body = %q, want %q", got, testBody)
 		}
 	})
 }
 
-func TestExecuteRequestIgnoresValidatorsFromRedirects(t *testing.T) {
-	t.Run("validator of a redirect target is not recorded", func(t *testing.T) {
-		log := &requestLog{}
-		mux := http.NewServeMux()
-		mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
-			log.add(r)
-			http.Redirect(w, r, "/final", http.StatusFound)
-		})
-		mux.HandleFunc("/final", func(w http.ResponseWriter, r *http.Request) {
-			log.add(r)
-			w.Header().Set("ETag", testETag)
-			_, _ = w.Write([]byte("body"))
-		})
-		server := httptest.NewServer(mux)
-		defer server.Close()
-		wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
+// redirector serves /start, which either answers 200 with an ETag or redirects
+// to /final, and logs every request. /final answers with final.
+type redirector struct {
+	backend
+	redirect atomic.Bool
+	final    http.HandlerFunc
+}
 
-		mustFetch(t, wh, &Spec{}, server.URL+"/start")
-		mustFetch(t, wh, &Spec{}, server.URL+"/start")
-		wantRequests(t, log,
+func (r *redirector) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	switch req.URL.Path {
+	case "/final":
+		r.record(req)
+		r.final(w, req)
+	case "/start":
+		r.record(req)
+		if r.redirect.Load() {
+			http.Redirect(w, req, "/final", http.StatusFound)
+			return
+		}
+		w.Header().Set("ETag", testETag)
+		_, _ = w.Write([]byte(testBody))
+	}
+}
+
+func (r *redirector) record(req *http.Request) {
+	r.update(func(b *backend) {
+		b.log = append(b.log, req.Method+" "+req.URL.Path+" INM="+req.Header.Get("If-None-Match"))
+	})
+}
+
+func TestExecuteRequestHandlesRedirects(t *testing.T) {
+	t.Run("redirected response is never cached", func(t *testing.T) {
+		r := &redirector{final: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("ETag", testETag)
+			_, _ = w.Write([]byte(testBody))
+		}}
+		r.redirect.Store(true)
+		server := startServer(t, r)
+		wh := newCachedWebhook(server)
+
+		mustGet(t, wh, &Spec{}, server.URL+"/start")
+		mustGet(t, wh, &Spec{}, server.URL+"/start")
+		wantRequests(t, r.requests(),
 			"GET /start INM=", "GET /final INM=",
 			"GET /start INM=", "GET /final INM=")
 	})
 
-	t.Run("conditional header is not forwarded and the redirected response is not a match", func(t *testing.T) {
-		log := &requestLog{}
-		mux := http.NewServeMux()
-		mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
-			log.add(r)
-			if r.Header.Get("If-None-Match") == "" {
-				w.Header().Set("ETag", testETag)
-				_, _ = w.Write([]byte("body"))
-				return
-			}
-			http.Redirect(w, r, "/final", http.StatusFound)
-		})
-		mux.HandleFunc("/final", func(w http.ResponseWriter, r *http.Request) {
-			log.add(r)
-			if r.Header.Get("If-None-Match") != "" {
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
-			w.Header().Set("ETag", `"final"`)
-			_, _ = w.Write([]byte("moved"))
-		})
-		server := httptest.NewServer(mux)
-		defer server.Close()
-		wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
+	t.Run("validator is not forwarded and the redirect drops the entry", func(t *testing.T) {
+		r := &redirector{final: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("moved")) }}
+		server := startServer(t, r)
+		wh := newCachedWebhook(server)
+		mustGet(t, wh, &Spec{}, server.URL+"/start")
 
-		mustFetch(t, wh, &Spec{}, server.URL+"/start")
-		state, body, err := fetch(t, wh, &Spec{}, server.URL+"/start", http.MethodGet)
-		if err != nil || string(body) != "moved" {
-			t.Fatalf("fetch through redirect = %q, %v; want the unconditional 200", body, err)
+		r.redirect.Store(true)
+		if got := mustGet(t, wh, &Spec{}, server.URL+"/start"); got != "moved" {
+			t.Fatalf("body = %q, want the redirect target", got)
 		}
-		if state.Matched() {
-			t.Fatal("a redirected response must not count as a match")
-		}
-		wantRequests(t, log,
+		mustGet(t, wh, &Spec{}, server.URL+"/start")
+		wantRequests(t, r.requests(),
 			"GET /start INM=",
-			"GET /start INM="+testETag, "GET /final INM=")
+			"GET /start INM="+testETag, "GET /final INM=",
+			"GET /start INM=", "GET /final INM=")
 	})
+
+	t.Run("304 behind a redirect is unsupported", func(t *testing.T) {
+		r := &redirector{final: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotModified) }}
+		server := startServer(t, r)
+		wh := newCachedWebhook(server)
+		mustGet(t, wh, &Spec{}, server.URL+"/start")
+
+		r.redirect.Store(true)
+		_, err := get(wh, &Spec{}, server.URL+"/start")
+		wantUnsupported304(t, err)
+	})
+}
+
+func TestExecuteRequestReturnsPrivateCopies(t *testing.T) {
+	server := startServer(t, newBackend(testETag, testBody))
+	wh := newCachedWebhook(server)
+
+	first, err := get(wh, &Spec{}, server.URL)
+	if err != nil {
+		t.Fatalf("first fetch error = %v", err)
+	}
+	copy(first, "XXXX")
+
+	second, err := get(wh, &Spec{}, server.URL)
+	if err != nil || string(second) != testBody {
+		t.Fatalf("revalidated body = %q, %v; want %q", second, err, testBody)
+	}
+	copy(second, "YYYY")
+
+	if third := mustGet(t, wh, &Spec{}, server.URL); third != testBody {
+		t.Fatalf("body after caller mutation = %q, want %q", third, testBody)
+	}
+}
+
+func TestExecuteRequestEnforcesBodyLimitOnCachedResponse(t *testing.T) {
+	restoreResponseBodySize(t)
+	server := startServer(t, newBackend(testETag, testBody))
+	wh := newCachedWebhook(server)
+	mustGet(t, wh, &Spec{}, server.URL)
+
+	if err := setMaxResponseBodySize(int64(len(testBody) - 1)); err != nil {
+		t.Fatalf("setMaxResponseBodySize() error = %v", err)
+	}
+	if _, err := get(wh, &Spec{}, server.URL); err == nil || !strings.Contains(err.Error(), "response body exceeds") {
+		t.Fatalf("error = %v, want response size error", err)
+	}
+}
+
+func TestResponseCacheClose(t *testing.T) {
+	c := NewResponseCache(1, testTTL)
+	key := responseKey{1}
+	c.put(key, testETag, []byte(testBody))
+	c.Close()
+	if _, _, ok := c.get(key); ok {
+		t.Fatal("evicted store retained a cached response")
+	}
+	c.put(key, testETag, []byte(testBody))
+	if _, _, ok := c.get(key); ok {
+		t.Fatal("in-flight client repopulated an evicted store")
+	}
+}
+
+func TestRevalidationNoStore(t *testing.T) {
+	b := newBackend(testETag, testBody)
+	server := startServer(t, b)
+	wh := newCachedWebhook(server)
+	mustGet(t, wh, &Spec{}, server.URL)
+	b.update(func(b *backend) { b.header.Set("Cache-Control", "no-store") })
+	mustGet(t, wh, &Spec{}, server.URL)
+	mustGet(t, wh, &Spec{}, server.URL)
+	wantRequests(t, b.requests(), "GET / INM=", "GET / INM="+testETag, "GET / INM=")
+}
+
+func TestResponseCacheExpiresIdleEntries(t *testing.T) {
+	c := NewResponseCache(4, 20*time.Millisecond)
+	key := responseKey{1}
+	c.put(key, testETag, []byte(testBody))
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c.mu.Lock()
+		n := c.entries.Len()
+		c.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("entry was not expired without any cache access")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, _, ok := c.get(key); ok {
+		t.Fatal("expired entry is still served")
+	}
+}
+
+func TestResponseCacheEvictionStopsTimer(t *testing.T) {
+	c := NewResponseCache(1, testTTL)
+	first, second := responseKey{1}, responseKey{2}
+	c.put(first, testETag, []byte("a"))
+	v, _ := c.entries.Peek(first)
+	evicted := v.(*responseEntry)
+
+	c.put(second, testETag, []byte("b"))
+	if _, _, ok := c.get(first); ok {
+		t.Fatal("least recently used entry survived eviction")
+	}
+	if evicted.timer.Stop() {
+		t.Fatal("eviction left the expiry timer running")
+	}
+
+	v, _ = c.entries.Peek(second)
+	removed := v.(*responseEntry)
+	c.remove(second)
+	if c.entries.Len() != 0 || removed.timer.Stop() {
+		t.Fatal("remove left the entry or its expiry timer behind")
+	}
+}
+
+func TestResponseCacheReplacementSurvivesStaleTimer(t *testing.T) {
+	c := NewResponseCache(4, testTTL)
+	key := responseKey{1}
+	c.put(key, `"v1"`, []byte("old"))
+	v, _ := c.entries.Peek(key)
+	replaced := v.(*responseEntry)
+
+	c.put(key, `"v2"`, []byte("new"))
+	if replaced.timer.Stop() {
+		t.Fatal("replacement left the old expiry timer running")
+	}
+	c.expire(key, replaced)
+	etag, body, ok := c.get(key)
+	if !ok || etag != `"v2"` || !bytes.Equal(body, []byte("new")) {
+		t.Fatalf("get() = %q, %q, %t; want the replacement", etag, body, ok)
+	}
+
+	v, _ = c.entries.Peek(key)
+	c.expire(key, v.(*responseEntry))
+	if _, _, ok := c.get(key); ok {
+		t.Fatal("expire() did not remove the current entry")
+	}
+}
+
+func TestResponseCacheDisabled(t *testing.T) {
+	for name, c := range map[string]*ResponseCache{
+		"zero size": NewResponseCache(0, testTTL),
+		"zero ttl":  NewResponseCache(1, 0),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c != nil {
+				t.Fatal("invalid configuration must return a nil cache")
+			}
+			c.put(responseKey{1}, testETag, []byte(testBody))
+			c.remove(responseKey{1})
+			if _, _, ok := c.get(responseKey{1}); ok {
+				t.Fatal("a nil cache must not store anything")
+			}
+		})
+	}
 }

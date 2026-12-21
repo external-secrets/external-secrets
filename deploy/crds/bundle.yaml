@@ -8856,6 +8856,23 @@ spec:
                             - name
                             - type
                           type: object
+                        cache:
+                          description: Cache opts in to bodyless GET ETag revalidation. When set, the full response is cached in memory.
+                          properties:
+                            maxSize:
+                              default: 100
+                              description: |-
+                                MaxSize is the maximum number of secrets to cache.
+                                When the cache is full, least-recently-used entries are evicted.
+                              minimum: 1
+                              type: integer
+                            ttl:
+                              default: 5m
+                              description: |-
+                                TTL is the time-to-live for cached secrets.
+                                Format: duration string (e.g., "5m", "1h", "30s")
+                              type: string
+                          type: object
                         headers:
                           additionalProperties:
                             type: string
@@ -17967,6 +17984,23 @@ spec:
                           required:
                             - name
                             - type
+                          type: object
+                        cache:
+                          description: Cache opts in to bodyless GET ETag revalidation. When set, the full response is cached in memory.
+                          properties:
+                            maxSize:
+                              default: 100
+                              description: |-
+                                MaxSize is the maximum number of secrets to cache.
+                                When the cache is full, least-recently-used entries are evicted.
+                              minimum: 1
+                              type: integer
+                            ttl:
+                              default: 5m
+                              description: |-
+                                TTL is the time-to-live for cached secrets.
+                                Format: duration string (e.g., "5m", "1h", "30s")
+                              type: string
                           type: object
                         headers:
                           additionalProperties:

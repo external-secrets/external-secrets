@@ -167,30 +167,30 @@ NTLM authentication as well.
 
 ### ETag revalidation
 
-An `ExternalSecret` can opt in to conditional requests by setting the annotation
-`external-secrets.io/webhook-etag: "true"` on its metadata. The operator then remembers the
-`ETag` of the last successful response and revalidates it on the next refresh, so an
-unchanged secret costs a `304 Not Modified` instead of a full response.
+If your endpoint returns an `ETag`, set `spec.provider.webhook.cache: {}` on a
+`SecretStore` or `ClusterSecretStore` to enable conditional GETs. Caching is disabled
+by default. To override the defaults, set these fields under `webhook`:
 
-The annotation is honored only when all of these hold, otherwise the `ExternalSecret`
-behaves as it does without it:
+```yaml
+cache:
+  ttl: 5m
+  maxSize: 100
+```
 
-- the `ExternalSecret` has exactly one `spec.data` entry or exactly one `spec.dataFrom`
-  entry with `extract`, not both and not several,
-- the target `Secret` is mutable, owned by the `ExternalSecret` (`creationPolicy: Owner`),
-  and has no `spec.target.template`,
-- the webhook request is a `GET` without a body, and you do not set `If-None-Match` or
-  `If-Modified-Since` yourself. The operator adds the conditional header.
+The provider still contacts the endpoint on every refresh. It sends `If-None-Match`
+when it has a matching cached response. A `304 Not Modified` reuses the cached body;
+a `200 OK` supplies the latest value. This works with multiple `data` and `dataFrom.extract`
+entries and with target templates. The controller can also recreate a deleted Secret
+from revalidated responses. A backend error never falls back to cached data.
 
-The `ETag` is stored only after the target `Secret` was applied successfully. A `304` keeps
-the current target as it is. A full `GET` is made instead when the operator restarts or
-evicts its in-memory state, or when the target `Secret` drifts from what the operator last
-applied. The operator does not cache response bodies.
+The cache retains **full response bodies in memory**, including fields that `jsonPath`
+does not select. `maxSize` limits the number of entries per store, not their total bytes.
+Set `ttl` longer than the refresh interval to allow reuse. After expiry, eviction or
+an operator restart, the next request fetches the full response.
 
-A `304` is supported only when the operator sent the matching `If-None-Match` header
-and the request was not redirected. Other `304` responses are reported as unsupported,
-including those from manually configured conditional headers, webhook generators and
-`PushSecret` existence checks. These requests need a full response.
+Only GET requests without a body or user-supplied `If-None-Match` or `If-Modified-Since`
+headers are eligible. Redirects do not reuse cached responses. A `304` without a matching
+operator-managed validator is an error, including for webhook generators.
 
 ### HTTP response limit
 
