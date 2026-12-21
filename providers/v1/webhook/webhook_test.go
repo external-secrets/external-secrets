@@ -487,6 +487,21 @@ want:
   body: 'value'
   err: ''
 ---
+case: default body does not template the remote key
+args:
+  url: /api/pushsecret
+  key: 'x }}{{ .remoteRef.secretKey }}{{ ""'
+  secretkey: secretkey
+  pushsecret: true
+  secret:
+    name: test-secret
+    data:
+      secretkey: value
+want:
+  path: /api/pushsecret
+  body: 'value'
+  err: ''
+---
 case: good json
 args:
   url: /api/pushsecret?id={{ .remoteRef.remoteKey }}&secret={{ .remoteRef.secretKey }}
@@ -870,6 +885,31 @@ func TestDeleteSecret(t *testing.T) {
 				t.Errorf("DeleteSecret() used method %v, want %v", receivedMethod, tt.expectMethod)
 			}
 		})
+	}
+}
+
+func TestDeleteSecretEscapesTheRemoteKeyInTheURL(t *testing.T) {
+	var requestURI string
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requestURI = r.RequestURI
+	}))
+	defer ts.Close()
+
+	store := makeClusterSecretStore(ts.URL, args{URL: "/api/secrets/{{ .remoteRef.remoteKey }}"})
+	client, err := (&Provider{}).NewClient(context.Background(), store, nil, "testnamespace")
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+
+	err = client.DeleteSecret(context.Background(), v1alpha1.PushSecretRemoteRef{RemoteKey: "../other?force=true"})
+	if err != nil {
+		t.Fatalf("DeleteSecret() error = %v", err)
+	}
+
+	// The same escaping as for a push, so that a delete targets what the push wrote.
+	want := "/api/secrets/..%2Fother%3Fforce%3Dtrue"
+	if requestURI != want {
+		t.Errorf("DeleteSecret() called %q, want %q", requestURI, want)
 	}
 }
 

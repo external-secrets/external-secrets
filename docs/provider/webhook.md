@@ -182,6 +182,7 @@ installations can pass the flag through
 Generic WebHook provider uses the templating engine to generate the API call.  It can be used in the url, headers, body and result.jsonPath fields.
 
 The provider inserts the secret to be retrieved in the object named `remoteRef`.
+In the `url`, the values of `remoteRef` are URL-escaped, whether the request reads, pushes or deletes a secret.
 
 In addition, secrets can be added as named objects, for example to use in authorization headers.
 Each secret has a `name` property which determines the name of the object in the templating engine.

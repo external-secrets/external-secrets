@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -126,7 +127,7 @@ func (w *WebHook) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRem
 	if err != nil {
 		return err
 	}
-	escapedData["remoteRef"] = map[string]string{"remoteKey": remoteRef.GetRemoteKey()}
+	escapedData["remoteRef"] = map[string]string{"remoteKey": url.QueryEscape(remoteRef.GetRemoteKey())}
 
 	url, err := webhook.ExecuteTemplateString(provider.URL, escapedData)
 	if err != nil {
