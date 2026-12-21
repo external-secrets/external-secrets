@@ -46,9 +46,8 @@ type CacheConfig struct {
 	// +optional
 	TTL metav1.Duration `json:"ttl,omitempty"`
 
-	// MaxSize is the maximum number of entries to cache. The 1Password SDK
-	// provider caches one entry per secret; the webhook provider caches one
-	// entry per response, which can contain several secrets.
+	// MaxSize is the maximum number of entries to cache. For the webhook
+	// provider, an entry is one response, which can contain several secrets.
 	// When the cache is full, least-recently-used entries are evicted.
 	// +kubebuilder:default=100
 	// +kubebuilder:validation:Minimum=1

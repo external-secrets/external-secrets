@@ -2775,9 +2775,8 @@ int
 </td>
 <td>
 <em>(Optional)</em>
-<p>MaxSize is the maximum number of entries to cache. The 1Password SDK
-provider caches one entry per secret; the webhook provider caches one
-entry per response, which can contain several secrets.
+<p>MaxSize is the maximum number of entries to cache. For the webhook
+provider, an entry is one response, which can contain several secrets.
 When the cache is full, least-recently-used entries are evicted.</p>
 </td>
 </tr>

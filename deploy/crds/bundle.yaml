@@ -6345,9 +6345,8 @@ spec:
                             maxSize:
                               default: 100
                               description: |-
-                                MaxSize is the maximum number of entries to cache. The 1Password SDK
-                                provider caches one entry per secret; the webhook provider caches one
-                                entry per response, which can contain several secrets.
+                                MaxSize is the maximum number of entries to cache. For the webhook
+                                provider, an entry is one response, which can contain several secrets.
                                 When the cache is full, least-recently-used entries are evicted.
                               minimum: 1
                               type: integer
@@ -8864,9 +8863,8 @@ spec:
                             maxSize:
                               default: 100
                               description: |-
-                                MaxSize is the maximum number of entries to cache. The 1Password SDK
-                                provider caches one entry per secret; the webhook provider caches one
-                                entry per response, which can contain several secrets.
+                                MaxSize is the maximum number of entries to cache. For the webhook
+                                provider, an entry is one response, which can contain several secrets.
                                 When the cache is full, least-recently-used entries are evicted.
                               minimum: 1
                               type: integer
@@ -15478,9 +15476,8 @@ spec:
                             maxSize:
                               default: 100
                               description: |-
-                                MaxSize is the maximum number of entries to cache. The 1Password SDK
-                                provider caches one entry per secret; the webhook provider caches one
-                                entry per response, which can contain several secrets.
+                                MaxSize is the maximum number of entries to cache. For the webhook
+                                provider, an entry is one response, which can contain several secrets.
                                 When the cache is full, least-recently-used entries are evicted.
                               minimum: 1
                               type: integer
@@ -17997,9 +17994,8 @@ spec:
                             maxSize:
                               default: 100
                               description: |-
-                                MaxSize is the maximum number of entries to cache. The 1Password SDK
-                                provider caches one entry per secret; the webhook provider caches one
-                                entry per response, which can contain several secrets.
+                                MaxSize is the maximum number of entries to cache. For the webhook
+                                provider, an entry is one response, which can contain several secrets.
                                 When the cache is full, least-recently-used entries are evicted.
                               minimum: 1
                               type: integer
