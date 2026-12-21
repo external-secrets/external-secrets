@@ -169,3 +169,24 @@ func restoreResponseBodySize(t *testing.T) {
 		maxResponseBodySize.Store(original)
 	})
 }
+
+func TestPushTargetExistsIgnoresResponseBodySize(t *testing.T) {
+	restoreResponseBodySize(t)
+	if err := setMaxResponseBodySize(4); err != nil {
+		t.Fatalf("setMaxResponseBodySize() error = %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("12345"))
+	}))
+	defer server.Close()
+
+	webhook := &Webhook{HTTP: server.Client()}
+	exists, err := webhook.pushTargetExists(context.Background(), &Spec{}, server.URL, nil)
+	if err != nil {
+		t.Fatalf("pushTargetExists() error = %v", err)
+	}
+	if !exists {
+		t.Fatal("pushTargetExists() = false, want true")
+	}
+}
