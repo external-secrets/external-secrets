@@ -533,3 +533,58 @@ func TestBuildRESTConfigFromKubernetesConnection(t *testing.T) {
 		})
 	}
 }
+
+// A tenant-readable authRef kubeconfig must not use local files or run a program. Only a
+// ClusterSecretStore with authRef.namespace set (admin-chosen Secret) is exempt.
+func TestBuildRESTConfigKubeconfigLocalCredentials(t *testing.T) {
+	const header = `apiVersion: v1
+kind: Config
+current-context: c
+contexts:
+- name: c
+  context: {cluster: k, user: u}
+`
+	inlineCluster := "clusters:\n- name: k\n  cluster: {server: https://api.my-domain.tld}\n"
+	tests := []struct {
+		name       string
+		kubeconfig string
+	}{
+		{"tokenFile", header + inlineCluster + "users:\n- name: u\n  user: {tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token}\n"},
+		{"exec", header + inlineCluster + "users:\n- name: u\n  user:\n    exec: {apiVersion: client.authentication.k8s.io/v1, command: /bin/sh, interactiveMode: Never}\n"},
+		{"auth-provider", header + inlineCluster + "users:\n- name: u\n  user:\n    auth-provider: {name: oidc}\n"},
+		{"client-certificate file", header + inlineCluster + "users:\n- name: u\n  user: {client-certificate: /tmp/c.crt, client-key: /tmp/c.key}\n"},
+		{
+			"certificate-authority file",
+			header + "clusters:\n- name: k\n  cluster: {server: https://api.my-domain.tld, certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt}\n" + "users:\n- name: u\n  user: {token: abc}\n",
+		},
+	}
+	ns := "default"
+	stores := []struct {
+		name          string
+		kind          string
+		authNamespace *string
+		rejected      bool
+	}{
+		{"SecretStore", esv1.SecretStoreKind, nil, true},
+		{"ClusterSecretStore without authRef namespace", esv1.ClusterSecretStoreKind, nil, true},
+		{"ClusterSecretStore with authRef namespace", esv1.ClusterSecretStoreKind, &ns, false},
+	}
+	for _, tt := range tests {
+		for _, store := range stores {
+			t.Run(tt.name+"/"+store.name, func(t *testing.T) {
+				kube := fclient.NewClientBuilder().WithObjects(&corev1.Secret{
+					Name:      "kc",
+					Namespace: ns,
+					Data:      map[string][]byte{"config": []byte(tt.kubeconfig)},
+				}).Build()
+				_, err := BuildRESTConfigFromKubernetesConnection(context.Background(), kube, nil, store.kind, ns,
+					esv1.KubernetesServer{}, nil, &v1.SecretKeySelector{Name: "kc", Namespace: store.authNamespace, Key: "config"})
+				if store.rejected {
+					assert.ErrorIs(t, err, ErrKubeconfigLocalCredentials)
+				} else {
+					assert.NotErrorIs(t, err, ErrKubeconfigLocalCredentials)
+				}
+			})
+		}
+	}
+}

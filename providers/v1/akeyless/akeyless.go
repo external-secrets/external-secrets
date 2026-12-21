@@ -102,9 +102,17 @@ type akeylessVaultInterface interface {
 	DeleteSecret(ctx context.Context, remoteKey string) error
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewClient constructs a new secrets client based on the provided store.
@@ -634,10 +642,7 @@ func (a *akeylessBase) getAkeylessHTTPClient(ctx context.Context, provider *esv1
 	if err != nil {
 		return nil, err
 	}
-	transport.TLSClientConfig = &tls.Config{
-		RootCAs:    caCertPool,
-		MinVersion: tls.VersionTLS12,
-	}
+	transport.TLSClientConfig = &tls.Config{RootCAs: caCertPool}
 	client.Transport = transport
 	return client, nil
 }

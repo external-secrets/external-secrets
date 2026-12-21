@@ -58,9 +58,12 @@ func (p *PasswordDepot) ValidateStore(esv1.GenericStore) (admission.Warnings, er
 	return nil, nil
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *PasswordDepot) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *PasswordDepot) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+	}
 }
 
 // Client for interacting with kubernetes cluster...?
@@ -127,15 +130,15 @@ func (p *PasswordDepot) NewClient(ctx context.Context, store esv1.GenericStore, 
 	}
 
 	// Create a new PasswordDepot client using credentials and options
-	passworddepotClient, err := NewAPI(ctx, storeSpecPasswordDepot.Host, username, password, "8714")
+	passworddepotClient, err := newAPI(ctx, storeSpecPasswordDepot.Host, username, password, "8714")
 	if err != nil {
 		return nil, err
 	}
 
-	p.client = passworddepotClient
-	p.database = storeSpecPasswordDepot.Database
-
-	return p, nil
+	return &PasswordDepot{
+		client:   passworddepotClient,
+		database: storeSpecPasswordDepot.Database,
+	}, nil
 }
 
 // SecretExists checks if the secret exists in the PasswordDepot. This method is not implemented
