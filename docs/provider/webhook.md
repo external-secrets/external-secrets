@@ -165,11 +165,7 @@ data:
 Custom certificate authorities configured with `caBundle` or `caProvider` are used with
 NTLM authentication as well.
 
-### ETag revalidation (fork only)
-
-!!! warning
-      This feature exists only in this fork. It is not part of upstream External Secrets
-      Operator, and nothing in the upstream documentation or behavior promises it.
+### ETag revalidation
 
 An `ExternalSecret` can opt in to conditional requests by setting the annotation
 `external-secrets.io/webhook-etag: "true"` on its metadata. The operator then remembers the
@@ -189,7 +185,12 @@ behaves as it does without it:
 The `ETag` is stored only after the target `Secret` was applied successfully. A `304` keeps
 the current target as it is. A full `GET` is made instead when the operator restarts or
 evicts its in-memory state, or when the target `Secret` drifts from what the operator last
-applied. Response bodies are never cached in plaintext, only the `ETag` is kept.
+applied. The operator does not cache response bodies.
+
+A `304` is supported only when the operator sent the matching `If-None-Match` header
+and the request was not redirected. Other `304` responses are reported as unsupported,
+including those from manually configured conditional headers, webhook generators and
+`PushSecret` existence checks. These requests need a full response.
 
 ### HTTP response limit
 

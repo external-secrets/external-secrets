@@ -199,8 +199,21 @@ func TestExecuteRequestOnlyConditionalForContextGets(t *testing.T) {
 		defer server.Close()
 		wh := &Webhook{HTTP: server.Client()}
 		_, err := wh.executeRequest(context.Background(), &Spec{}, nil, server.URL, http.MethodGet, nil)
-		if !errors.Is(err, esv1.NotModifiedErr) {
-			t.Fatalf("error = %v, want NotModifiedError", err)
+		if err == nil || errors.Is(err, esv1.NotModifiedErr) || !strings.Contains(err.Error(), "unsupported HTTP 304") {
+			t.Fatalf("error = %v, want unsupported HTTP 304", err)
+		}
+	})
+
+	t.Run("304 from a manual validator", func(t *testing.T) {
+		log := &requestLog{}
+		server := etagServer(log)
+		defer server.Close()
+		wh := &Webhook{HTTP: server.Client(), StoreIdentity: "uid/1"}
+		spec := &Spec{Headers: map[string]string{"If-None-Match": testETag}}
+		state, _, err := fetch(t, wh, spec, server.URL, http.MethodGet)
+		wantRequests(t, log, "GET / INM="+testETag)
+		if state.Matched() || err == nil || errors.Is(err, esv1.NotModifiedErr) || !strings.Contains(err.Error(), "unsupported HTTP 304") {
+			t.Fatalf("matched = %t, error = %v, want unsupported HTTP 304", state.Matched(), err)
 		}
 	})
 }

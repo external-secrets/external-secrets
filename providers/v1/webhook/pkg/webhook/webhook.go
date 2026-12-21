@@ -328,9 +328,10 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	}
 
 	if resp.StatusCode == http.StatusNotModified {
-		if sent && !redirected {
-			state.NotModified()
+		if !sent || redirected {
+			return nil, fmt.Errorf("unsupported HTTP 304 Not Modified: webhook request has no matching operator-managed ETag")
 		}
+		state.NotModified()
 		return nil, esv1.NotModifiedError{}
 	}
 
