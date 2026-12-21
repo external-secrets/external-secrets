@@ -26,17 +26,16 @@ spec:
     - name: isController
       expression: {{ printf "request.userInfo.username in %s" ($writers | toJson) | quote }}
   validations:
-    # Updates that keep resource and state stay open: the garbage collector and admins
-    # must be able to drop finalizers, and a gc deadline does no more than a delete.
+    # Updates that keep the spec stay open: the garbage collector and admins must be able
+    # to drop finalizers. The spec includes the gc deadline, which is more than a delete:
+    # moving it revokes a credential early, or keeps it from ever being revoked.
     - expression: >-
         variables.isController ||
-        (request.operation == "UPDATE" &&
-        object.spec.resource == oldObject.spec.resource &&
-        object.spec.state == oldObject.spec.state)
+        (request.operation == "UPDATE" && object.spec == oldObject.spec)
       reason: Forbidden
       message: >-
         GeneratorState is an internal record of the external-secrets controller:
-        only the controller may create it or change spec.resource and spec.state.
+        only the controller may create it or change its spec.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

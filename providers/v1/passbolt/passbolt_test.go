@@ -31,6 +31,7 @@ import (
 	"time"
 
 	g "github.com/onsi/gomega"
+	"github.com/passbolt/go-passbolt/api"
 	"github.com/passbolt/go-passbolt/helper"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -374,5 +375,61 @@ func TestBuildHTTPClient(t *testing.T) {
 			g.Expect(transport.Proxy).ToNot(g.BeNil(), "cloned transport should keep DefaultTransport.Proxy")
 			g.Expect(transport.MaxIdleConns).To(g.Equal(defaultTransport.MaxIdleConns))
 		})
+	}
+}
+
+func TestNewClientDoesNotShareStateBetweenStores(t *testing.T) {
+	apiClients := map[string]*api.Client{}
+	origNewAPIClient := newAPIClient
+	t.Cleanup(func() { newAPIClient = origNewAPIClient })
+	newAPIClient = func(_ context.Context, _ *http.Client, host, _, _ string) (*api.Client, error) {
+		c := &api.Client{}
+		apiClients[host] = c
+		return c, nil
+	}
+
+	newStore := func(host string) *esv1.SecretStore {
+		return &esv1.SecretStore{
+			Spec: esv1.SecretStoreSpec{
+				Provider: &esv1.SecretStoreProvider{
+					Passbolt: &esv1.PassboltProvider{
+						Host: host,
+						Auth: &esv1.PassboltAuth{
+							PasswordSecretRef:   &esmeta.SecretKeySelector{Name: "creds", Key: "password"},
+							PrivateKeySecretRef: &esmeta.SecretKeySelector{Name: "creds", Key: "privateKey"},
+						},
+					},
+				},
+			},
+		}
+	}
+	newCreds := func(namespace string) *corev1.Secret {
+		return &corev1.Secret{
+			Name:      "creds",
+			Namespace: namespace,
+			Data: map[string][]byte{
+				"password":   []byte("password-" + namespace),
+				"privateKey": []byte("key-" + namespace),
+			},
+		}
+	}
+	kube := fake.NewClientBuilder().WithObjects(newCreds("ns-a"), newCreds("ns-b")).Build()
+
+	provider := NewProvider()
+	ctx := context.Background()
+	clientA, err := provider.NewClient(ctx, newStore("https://a.example.com"), kube, "ns-a")
+	if err != nil {
+		t.Fatalf("NewClient for ns-a: %v", err)
+	}
+	clientB, err := provider.NewClient(ctx, newStore("https://b.example.com"), kube, "ns-b")
+	if err != nil {
+		t.Fatalf("NewClient for ns-b: %v", err)
+	}
+
+	if any(clientA) == any(provider) || any(clientB) == any(provider) {
+		t.Fatal("NewClient returned the shared provider instance")
+	}
+	if clientA.(*ProviderPassbolt).client != apiClients["https://a.example.com"] {
+		t.Error("client for ns-a does not use the Passbolt client built for its own store")
 	}
 }

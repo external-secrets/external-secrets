@@ -7,8 +7,8 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
       name: RELEASE-NAME-external-secrets-controller
     rules:
       - apiGroups:
@@ -159,8 +159,8 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
         rbac.authorization.k8s.io/aggregate-to-admin: "true"
         rbac.authorization.k8s.io/aggregate-to-edit: "true"
         rbac.authorization.k8s.io/aggregate-to-view: "true"
@@ -193,6 +193,7 @@ should configure custom lease name when leaderElectionID is set:
           - quayaccesstokens
           - passwords
           - sshkeys
+          - stssessiontokens
           - vaultdynamicsecrets
           - webhooks
           - grafanas
@@ -211,22 +212,21 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
         rbac.authorization.k8s.io/aggregate-to-admin: "true"
-      name: RELEASE-NAME-external-secrets-generatorstate
+        rbac.authorization.k8s.io/aggregate-to-edit: "true"
+      name: RELEASE-NAME-external-secrets-edit
     rules:
       - apiGroups:
-          - generators.external-secrets.io
+          - external-secrets.io
         resources:
-          - generatorstates
+          - externalsecrets
+          - pushsecrets
         verbs:
-          - get
-          - list
-          - watch
           - create
-          - update
           - patch
+          - update
           - delete
           - deletecollection
   4: |
@@ -237,21 +237,21 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
-        rbac.authorization.k8s.io/aggregate-to-admin: "true"
-        rbac.authorization.k8s.io/aggregate-to-edit: "true"
-      name: RELEASE-NAME-external-secrets-edit
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
+      name: RELEASE-NAME-external-secrets-platform-admin
     rules:
       - apiGroups:
           - external-secrets.io
         resources:
-          - externalsecrets
           - secretstores
           - clustersecretstores
-          - pushsecrets
+          - clusterexternalsecrets
           - clusterpushsecrets
         verbs:
+          - get
+          - list
+          - watch
           - create
           - delete
           - deletecollection
@@ -260,9 +260,9 @@ should configure custom lease name when leaderElectionID is set:
       - apiGroups:
           - generators.external-secrets.io
         resources:
+          - clustergenerators
           - acraccesstokens
           - cloudsmithaccesstokens
-          - clustergenerators
           - ecrauthorizationtokens
           - fakes
           - gcraccesstokens
@@ -271,6 +271,7 @@ should configure custom lease name when leaderElectionID is set:
           - quayaccesstokens
           - passwords
           - sshkeys
+          - stssessiontokens
           - vaultdynamicsecrets
           - webhooks
           - grafanas
@@ -278,11 +279,24 @@ should configure custom lease name when leaderElectionID is set:
           - beyondtrustworkloadcredentialsdynamicsecrets
           - uuids
         verbs:
+          - get
+          - list
+          - watch
           - create
+          - update
+          - patch
           - delete
           - deletecollection
+      - apiGroups:
+          - generators.external-secrets.io
+        resources:
+          - generatorstates
+        verbs:
+          - get
+          - list
+          - watch
           - patch
-          - update
+          - delete
   5: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
@@ -291,8 +305,8 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
       name: RELEASE-NAME-external-secrets-controller
     roleRef:
       apiGroup: rbac.authorization.k8s.io
@@ -310,8 +324,8 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
       name: RELEASE-NAME-external-secrets-leaderelection
       namespace: NAMESPACE
     rules:
@@ -348,8 +362,8 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
       name: RELEASE-NAME-external-secrets-leaderelection
       namespace: NAMESPACE
     roleRef:
@@ -368,8 +382,8 @@ should configure custom lease name when leaderElectionID is set:
         app.kubernetes.io/instance: RELEASE-NAME
         app.kubernetes.io/managed-by: Helm
         app.kubernetes.io/name: external-secrets
-        app.kubernetes.io/version: v2.15.0
-        helm.sh/chart: external-secrets-2.15.0
+        app.kubernetes.io/version: v3.0.0
+        helm.sh/chart: external-secrets-3.0.0
         servicebinding.io/controller: "true"
       name: RELEASE-NAME-external-secrets-servicebindings
     rules:
