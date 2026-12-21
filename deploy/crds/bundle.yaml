@@ -4826,6 +4826,9 @@ spec:
                                   description: Location the token is mounted on the pod
                                   type: string
                               type: object
+                              x-kubernetes-validations:
+                                - message: one of profile or profileId is required
+                                  rule: (has(self.profile) && size(self.profile) > 0) || (has(self.profileId) && size(self.profileId) > 0)
                             secretRef:
                               description: IBMAuthSecretRef contains the secret reference for IBM Cloud API key authentication.
                               properties:
@@ -13939,6 +13942,9 @@ spec:
                                   description: Location the token is mounted on the pod
                                   type: string
                               type: object
+                              x-kubernetes-validations:
+                                - message: one of profile or profileId is required
+                                  rule: (has(self.profile) && size(self.profile) > 0) || (has(self.profileId) && size(self.profileId) > 0)
                             secretRef:
                               description: IBMAuthSecretRef contains the secret reference for IBM Cloud API key authentication.
                               properties:
