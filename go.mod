@@ -70,70 +70,70 @@ replace (
 
 require (
 	github.com/external-secrets/external-secrets/apis v0.0.0
-	github.com/external-secrets/external-secrets/generators/v1/acr v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/beyondtrustworkloadcredentials v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/cloudsmith v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/ecr v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/fake v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/gcr v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/github v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/gitlab v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/grafana v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/mfa v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/password v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/quay v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/sshkey v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/sts v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/uuid v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/vault v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/generators/v1/webhook v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/akeyless v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/aws v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/azure v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/barbican v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/beyondtrust v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/beyondtrustworkloadcredentials v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/bitwarden v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/chef v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/cloudru v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/conjur v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/crd v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/delinea v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/doppler v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/dvls v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/fake v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/fortanix v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/gcp v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/github v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/gitlab v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/ibm v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/infisical v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/keepersecurity v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/kubernetes v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/nebius v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/ngrok v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/onboardbase v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/onepassword v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/onepasswordsdk v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/openbao v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/oracle v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/ovh v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/passbolt v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/passworddepot v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/previder v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/pulumi v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/scaleway v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/secretserver v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/senhasegura v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/vault v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/volcengine v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/webhook v0.0.0-20261216094113-ce282727ab79
-	github.com/external-secrets/external-secrets/providers/v1/yandex v0.0.0-20261216094113-ce282727ab79
+	github.com/external-secrets/external-secrets/generators/v1/acr v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/beyondtrustworkloadcredentials v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/cloudsmith v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/ecr v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/fake v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/gcr v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/github v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/gitlab v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/grafana v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/mfa v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/password v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/quay v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/sshkey v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/sts v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/uuid v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/vault v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/generators/v1/webhook v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/akeyless v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/aws v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/azure v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/barbican v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/beyondtrust v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/beyondtrustworkloadcredentials v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/bitwarden v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/chef v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/cloudru v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/conjur v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/crd v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/delinea v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/doppler v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/dvls v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/fake v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/fortanix v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/gcp v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/github v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/gitlab v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/ibm v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/infisical v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/keepersecurity v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/kubernetes v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/nebius v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/ngrok v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/onboardbase v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/onepassword v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/onepasswordsdk v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/openbao v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/oracle v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/ovh v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/passbolt v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/passworddepot v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/previder v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/pulumi v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/scaleway v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/secretserver v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/senhasegura v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/vault v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/volcengine v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/webhook v0.0.0-20261221091531-cd499be90ba1
+	github.com/external-secrets/external-secrets/providers/v1/yandex v0.0.0-20261221091531-cd499be90ba1
 	github.com/external-secrets/external-secrets/runtime v0.0.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-cmp v0.7.0
 	github.com/onsi/ginkgo/v2 v2.33.1
-	github.com/onsi/gomega v1.45.1
+	github.com/onsi/gomega v1.46.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/robfig/cron/v3 v3.0.1
@@ -142,10 +142,10 @@ require (
 	go.uber.org/zap v1.28.0
 	golang.org/x/net v0.65.0
 	golang.org/x/time v0.16.0
-	k8s.io/api v0.37.4
-	k8s.io/apiextensions-apiserver v0.37.4
-	k8s.io/apimachinery v0.37.4
-	k8s.io/client-go v0.37.4
+	k8s.io/api v0.38.0
+	k8s.io/apiextensions-apiserver v0.38.0
+	k8s.io/apimachinery v0.38.0
+	k8s.io/client-go v0.38.0
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/controller-runtime v0.25.3
@@ -154,6 +154,7 @@ require (
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2 // indirect
+	cel.dev/cel-go v0.33.5 // indirect
 	cel.dev/expr v0.27.0 // indirect
 	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.8 // indirect
@@ -190,8 +191,8 @@ require (
 	github.com/DelineaXPM/dsv-sdk-go/v2 v2.3.1 // indirect
 	github.com/DelineaXPM/tss-sdk-go/v3 v3.1.0 // indirect
 	github.com/Devolutions/go-dvls v0.22.2 // indirect
-	github.com/IBM/go-sdk-core/v5 v5.25.4 // indirect
-	github.com/IBM/secrets-manager-go-sdk/v2 v2.0.32 // indirect
+	github.com/IBM/go-sdk-core/v5 v5.25.5 // indirect
+	github.com/IBM/secrets-manager-go-sdk/v2 v2.0.34 // indirect
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
@@ -205,26 +206,26 @@ require (
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/aws/aws-sdk-go v1.55.8 // indirect
-	github.com/aws/aws-sdk-go-v2 v1.51.0 // indirect
-	github.com/aws/aws-sdk-go-v2/config v1.34.1 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.1 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.18 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.18 // indirect
-	github.com/aws/aws-sdk-go-v2/service/acm v1.55.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ecrpublic v1.50.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.30 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.18 // indirect
-	github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi v1.44.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1 // indirect
-	github.com/aws/smithy-go v1.31.0 // indirect
+	github.com/aws/aws-sdk-go-v2 v1.51.1 // indirect
+	github.com/aws/aws-sdk-go-v2/config v1.34.2 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.2 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 // indirect
+	github.com/aws/aws-sdk-go-v2/service/acm v1.56.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ecrpublic v1.50.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.31 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.19 // indirect
+	github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi v1.44.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2 // indirect
+	github.com/aws/smithy-go v1.31.2 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bgentry/go-netrc v0.0.0-20140422174119-9fd32a8b3d3d // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
@@ -251,49 +252,48 @@ require (
 	github.com/fortanix/sdkms-client-go v0.5.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
-	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
+	github.com/gabriel-vasile/mimetype v1.4.17 // indirect
 	github.com/ghodss/yaml v1.0.0 // indirect
 	github.com/go-chef/chef v0.30.1 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-logr/zapr v1.3.0 // indirect
-	github.com/go-openapi/analysis v1.0.4 // indirect
+	github.com/go-openapi/analysis v1.0.5 // indirect
 	github.com/go-openapi/core/json v0.0.5 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
-	github.com/go-openapi/go-yaml v0.0.7 // indirect
+	github.com/go-openapi/go-yaml v0.0.8 // indirect
 	github.com/go-openapi/jsonpointer v1.0.4 // indirect
 	github.com/go-openapi/jsonreference v1.0.4 // indirect
-	github.com/go-openapi/loads v0.26.1 // indirect
+	github.com/go-openapi/loads v0.27.0 // indirect
 	github.com/go-openapi/runtime v0.34.1 // indirect
 	github.com/go-openapi/runtime/server-middleware v0.34.1 // indirect
 	github.com/go-openapi/spec v1.0.4 // indirect
 	github.com/go-openapi/strfmt v0.28.1 // indirect
-	github.com/go-openapi/swag v0.30.1 // indirect
-	github.com/go-openapi/swag/cmdutils v0.30.1 // indirect
-	github.com/go-openapi/swag/conv v0.30.1 // indirect
-	github.com/go-openapi/swag/fileutils v0.30.1 // indirect
-	github.com/go-openapi/swag/jsonutils v0.30.1 // indirect
-	github.com/go-openapi/swag/loading v0.30.1 // indirect
-	github.com/go-openapi/swag/mangling v0.30.1 // indirect
-	github.com/go-openapi/swag/netutils v0.30.1 // indirect
-	github.com/go-openapi/swag/pools v0.30.1 // indirect
-	github.com/go-openapi/swag/stringutils v0.30.1 // indirect
-	github.com/go-openapi/swag/typeutils v0.30.1 // indirect
-	github.com/go-openapi/swag/yamlutils v0.30.1 // indirect
-	github.com/go-openapi/validate v1.0.6 // indirect
+	github.com/go-openapi/swag v0.31.0 // indirect
+	github.com/go-openapi/swag/cmdutils v0.31.0 // indirect
+	github.com/go-openapi/swag/conv v0.31.0 // indirect
+	github.com/go-openapi/swag/fileutils v0.31.0 // indirect
+	github.com/go-openapi/swag/jsonutils v0.31.0 // indirect
+	github.com/go-openapi/swag/loading v0.31.0 // indirect
+	github.com/go-openapi/swag/mangling v0.31.0 // indirect
+	github.com/go-openapi/swag/netutils v0.31.0 // indirect
+	github.com/go-openapi/swag/pools v0.31.0 // indirect
+	github.com/go-openapi/swag/stringutils v0.31.0 // indirect
+	github.com/go-openapi/swag/typeutils v0.31.0 // indirect
+	github.com/go-openapi/swag/yamlutils v0.31.0 // indirect
+	github.com/go-openapi/validate v1.0.7 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.6 // indirect
 	github.com/go-resty/resty/v2 v2.17.2 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
-	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
+	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/golang-jwt/jwt/v4 v4.5.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
-	github.com/google/cel-go v0.31.0 // indirect
 	github.com/google/gnostic-models v0.7.3 // indirect
 	github.com/google/go-github/v56 v56.0.0 // indirect
 	github.com/google/go-github/v88 v88.0.0 // indirect
@@ -304,9 +304,9 @@ require (
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
 	github.com/gophercloud/gophercloud/v2 v2.16.0 // indirect
-	github.com/grafana/grafana-openapi-client-go v0.0.0-20261214112838-780461d5d123 // indirect
+	github.com/grafana/grafana-openapi-client-go v0.0.0-20261218130331-7b8a66d1106c // indirect
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4 // indirect
-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/hashicorp/errwrap v1.1.0 // indirect
 	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
 	github.com/hashicorp/go-hclog v1.6.3 // indirect
@@ -352,7 +352,7 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/nebius/gosdk v0.2.106 // indirect
+	github.com/nebius/gosdk v0.2.108 // indirect
 	github.com/ngrok/ngrok-api-go/v9 v9.0.0 // indirect
 	github.com/oapi-codegen/runtime v1.10.0 // indirect
 	github.com/oklog/ulid/v2 v2.1.2 // indirect
@@ -364,7 +364,7 @@ require (
 	github.com/oracle/oci-go-sdk/v65 v65.134.0 // indirect
 	github.com/ovh/okms-sdk-go v0.5.5 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
-	github.com/passbolt/go-passbolt v0.8.4 // indirect
+	github.com/passbolt/go-passbolt v0.8.5 // indirect
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
@@ -375,13 +375,13 @@ require (
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/ryanuber/go-glob v1.0.0 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
-	github.com/scaleway/scaleway-sdk-go v1.43.0 // indirect
+	github.com/scaleway/scaleway-sdk-go v1.44.0 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/sethvargo/go-password v0.4.0 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/sony/gobreaker/v2 v2.4.0 // indirect
-	github.com/spf13/cast v1.10.0 // indirect
+	github.com/spf13/cast v1.11.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.11.0 // indirect
 	github.com/tetratelabs/wabin v0.0.0-20230304001439-f6f874872834 // indirect
@@ -393,9 +393,9 @@ require (
 	github.com/uber/jaeger-client-go v2.30.0+incompatible // indirect
 	github.com/uber/jaeger-lib v2.4.1+incompatible // indirect
 	github.com/volcengine/volc-sdk-golang v1.0.262 // indirect
-	github.com/volcengine/volcengine-go-sdk v1.2.75 // indirect
+	github.com/volcengine/volcengine-go-sdk v1.2.76 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
-	github.com/yandex-cloud/go-genproto v0.150.0 // indirect
+	github.com/yandex-cloud/go-genproto v0.154.0 // indirect
 	github.com/yandex-cloud/go-sdk v0.58.0 // indirect
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	github.com/zalando/go-keyring v0.2.9 // indirect
@@ -416,7 +416,7 @@ require (
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
-	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef // indirect
+	golang.org/x/exp v0.0.0-20261218190411-d2ce13eaf1d9 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
@@ -437,14 +437,16 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	grpc.go4.org v0.0.0-20170609214715-11d0a25b4919 // indirect
-	k8s.io/apiserver v0.37.4 // indirect
-	k8s.io/component-base v0.37.4 // indirect
+	k8s.io/apiextensions-api v0.38.0 // indirect
+	k8s.io/apiserver v0.38.0 // indirect
+	k8s.io/component-base v0.38.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20261124193638-7c5f465a2be7 // indirect
-	k8s.io/streaming v0.37.4 // indirect
+	k8s.io/streaming v0.38.0 // indirect
 	sigs.k8s.io/apiserver-network-proxy/konnectivity-client v0.37.3 // indirect
 	sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
+	sigs.k8s.io/structured-merge-diff/v7 v7.0.1 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.8.0 // indirect
 )
 
