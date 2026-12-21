@@ -17,8 +17,10 @@ limitations under the License.
 package esutils
 
 import (
+	"crypto/x509"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -84,4 +86,31 @@ func TestCloneDefaultHTTPTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCloneDefaultHTTPTransportAgainstHTTP2Server(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	// Any use of the default transport adds h2 to its ALPN list.
+	req, err := http.NewRequest(http.MethodGet, srv.URL, http.NoBody)
+	require.NoError(t, err)
+	if resp, err := http.DefaultTransport.RoundTrip(req); err == nil {
+		resp.Body.Close()
+	}
+
+	transport, err := CloneDefaultHTTPTransport()
+	require.NoError(t, err)
+	require.NotContains(t, transport.TLSClientConfig.NextProtos, "h2")
+
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	transport.TLSClientConfig.RootCAs = pool
+	resp, err := (&http.Client{Transport: transport}).Get(srv.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "HTTP/1.1", resp.Proto)
 }
