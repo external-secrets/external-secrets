@@ -618,7 +618,7 @@ func (ibm *providerIBM) ValidateStore(store esv1.GenericStore) (admission.Warnin
 
 	if !missingContainerRef {
 		// catch undefined container auth profile
-		if containerRef.Profile == "" {
+		if containerRef.Profile == "" && containerRef.ProfileID == "" {
 			return nil, errors.New("container auth profile cannot be empty")
 		}
 
@@ -670,9 +670,8 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 	var err error
 	var secretsManager *sm.SecretsManagerV2
 	containerAuth := iStore.store.Auth.ContainerAuth
-	if !esutils.IsNil(containerAuth) && containerAuth.Profile != "" {
+	if !esutils.IsNil(containerAuth) && (containerAuth.Profile != "" || containerAuth.ProfileID != "") {
 		// container-based auth
-		containerAuthProfile := iStore.store.Auth.ContainerAuth.Profile
 		containerAuthToken := iStore.store.Auth.ContainerAuth.TokenLocation
 		containerAuthEndpoint := iStore.store.Auth.ContainerAuth.IAMEndpoint
 
@@ -685,11 +684,18 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 			containerAuthEndpoint = iamDefaultEndpoint
 		}
 
-		authenticator, err := core.NewContainerAuthenticatorBuilder().
-			SetIAMProfileName(containerAuthProfile).
+		builder := core.NewContainerAuthenticatorBuilder().
 			SetCRTokenFilename(containerAuthToken).
-			SetURL(containerAuthEndpoint).
-			Build()
+			SetURL(containerAuthEndpoint)
+
+		// a profile name is only resolved in the cluster's account, an ID works across accounts
+		if containerAuth.ProfileID != "" {
+			builder = builder.SetIAMProfileID(containerAuth.ProfileID)
+		} else {
+			builder = builder.SetIAMProfileName(containerAuth.Profile)
+		}
+
+		authenticator, err := builder.Build()
 		if err != nil {
 			return nil, fmt.Errorf(errIBMClient, err)
 		}
