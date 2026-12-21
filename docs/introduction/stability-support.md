@@ -14,6 +14,16 @@ During a minor version support time, we cover:
 - regular image rebuilds to update OS dependencies
 - regular go dependency updates
 
+The **Kubernetes Version** column is not a test result. When a release is cut, [`add_eso_version.sh`](https://github.com/external-secrets/external-secrets/blob/main/hack/api-docs/add_eso_version.sh) fills it from the minor version of the `k8s.io/client-go` dependency in `go.mod`, so it records the Kubernetes API version that release was built against. A dependency bump can move it ahead of the images our tests run on, so the column is sometimes newer than the version covered by CI.
+
+The versions we do run tests against are pinned in the repository, separately from this table:
+
+- unit and integration tests (envtest): `KUBERNETES_VERSION` in the [`Makefile`](https://github.com/external-secrets/external-secrets/blob/main/Makefile) and in [`ci.yml`](https://github.com/external-secrets/external-secrets/blob/main/.github/workflows/ci.yml)
+- end-to-end tests on kind: `KIND_IMG` in [`e2e/Makefile`](https://github.com/external-secrets/external-secrets/blob/main/e2e/Makefile) and `KIND_IMAGE` in [`e2e.yml`](https://github.com/external-secrets/external-secrets/blob/main/.github/workflows/e2e.yml)
+- end-to-end tests against the AWS managed cluster: `cluster_version` in [`terraform/aws/infrastructure/modules/cluster/main.tf`](https://github.com/external-secrets/external-secrets/blob/main/terraform/aws/infrastructure/modules/cluster/main.tf)
+
+To see which Kubernetes version a given release was tested on, read those values at that release's tag.
+
 We do not do test coverage for any other kubernetes version than the ones running on our test suites.
 
 | ESO Version | Kubernetes Version | Release Date | End of Life    |
