@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -94,15 +95,17 @@ func TestCloneDefaultHTTPTransportAgainstHTTP2Server(t *testing.T) {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
-	// Any use of the default transport adds h2 to its ALPN list.
-	req, err := http.NewRequest(http.MethodGet, srv.URL, http.NoBody)
-	require.NoError(t, err)
-	if resp, err := http.DefaultTransport.RoundTrip(req); err == nil {
-		resp.Body.Close()
+	// A plain clone offers h2 via ALPN unless HTTP/2 is disabled, e.g. by GODEBUG.
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	require.True(t, ok)
+	plain := defaultTransport.Clone()
+	if plain.TLSClientConfig == nil || !slices.Contains(plain.TLSClientConfig.NextProtos, "h2") {
+		t.Skip("default transport does not offer h2")
 	}
 
 	transport, err := CloneDefaultHTTPTransport()
 	require.NoError(t, err)
+	t.Cleanup(transport.CloseIdleConnections)
 	require.NotContains(t, transport.TLSClientConfig.NextProtos, "h2")
 
 	pool := x509.NewCertPool()

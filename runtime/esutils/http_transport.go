@@ -29,8 +29,8 @@ var ErrUnexpectedDefaultTransport = errors.New("unexpected default http transpor
 // It preserves default settings such as ProxyFromEnvironment and connection pooling.
 // ForceAttemptHTTP2 is disabled to match &http.Transport{}, which providers used before cloning
 // the default transport.
-// TLSClientConfig is reset: a used default transport offers h2 via ALPN, which
-// this HTTP/1.1-only clone cannot speak (#7324).
+// TLSClientConfig is reset: Clone copies the default transport's h2 ALPN offer,
+// which this HTTP/1.1-only clone cannot speak (#7324).
 // Returns ErrUnexpectedDefaultTransport if the global default transport is not an *http.Transport.
 func CloneDefaultHTTPTransport() (*http.Transport, error) {
 	t, ok := http.DefaultTransport.(*http.Transport)
