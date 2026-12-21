@@ -215,3 +215,22 @@ func TestResponseCacheConcurrentClientsShareOneCache(t *testing.T) {
 		}
 	}
 }
+
+func TestResponseCacheReleasedWhenDisabled(t *testing.T) {
+	server := newETagServer(t)
+	p := &Provider{}
+	store := newCachedStore(server.URL, "$.result.a", true)
+	cached := mustClient(t, p, store, "ns")
+	mustGetSecret(t, cached, "")
+
+	disabled := store.DeepCopy()
+	disabled.ResourceVersion = "2"
+	disabled.Spec.Provider.Webhook.Cache = nil
+	mustClient(t, p, disabled, "ns")
+
+	// A client created before the store opted out must not revalidate either.
+	mustGetSecret(t, cached, "")
+	if full, nm := server.full.Load(), server.notModified.Load(); full != 2 || nm != 0 {
+		t.Fatalf("got %d full and %d 304 responses after the cache was disabled, want 2 and 0", full, nm)
+	}
+}

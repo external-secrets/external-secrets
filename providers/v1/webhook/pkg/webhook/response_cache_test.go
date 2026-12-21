@@ -175,6 +175,17 @@ func TestExecuteRequestDoesNotShareResponses(t *testing.T) {
 	}
 }
 
+func TestResponseKeyPreservesHeaderBytes(t *testing.T) {
+	keyFor := func(auth string) responseKey {
+		req := httptest.NewRequest(http.MethodGet, "http://webhook.example/secret", http.NoBody)
+		req.Header.Set("Authorization", auth)
+		return responseKeyFor("ns", req)
+	}
+	if keyFor("Bearer \x80") == keyFor("Bearer \x81") {
+		t.Fatal("credentials that differ only in invalid UTF-8 bytes share a cache key")
+	}
+}
+
 func TestExecuteRequestBypassesCache(t *testing.T) {
 	t.Run("no cache", func(t *testing.T) {
 		b := newBackend(testETag, testBody)

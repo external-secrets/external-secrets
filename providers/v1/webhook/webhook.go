@@ -104,6 +104,8 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 	whClient.url = provider.URL
 	if cfg := store.GetSpec().Provider.Webhook.Cache; cfg != nil {
 		whClient.wh.Cache = p.responseCache(store, cfg)
+	} else {
+		p.dropResponseCache(store)
 	}
 
 	whClient.wh.HTTP, err = whClient.wh.GetHTTPClient(ctx, provider)
@@ -117,7 +119,7 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 // creating it on first use. A store update (UID or ResourceVersion) replaces it.
 // The lock makes concurrent clients of one store agree on a single cache.
 func (p *Provider) responseCache(store esv1.GenericStore, cfg *esv1.CacheConfig) *webhook.ResponseCache {
-	key := cache.Key{Name: store.GetName(), Namespace: store.GetNamespace(), Kind: store.GetKind()}
+	key := responseCacheKey(store)
 	version := fmt.Sprintf("%s/%s", store.GetUID(), store.GetObjectMeta().ResourceVersion)
 
 	p.mu.Lock()
@@ -139,6 +141,20 @@ func (p *Provider) responseCache(store esv1.GenericStore, cfg *esv1.CacheConfig)
 	shared := webhook.NewResponseCache(maxSize, ttl)
 	p.responseCaches.Add(version, key, shared)
 	return shared
+}
+
+// dropResponseCache releases the cache of a store that no longer opts in, so its
+// responses do not stay in memory until they expire.
+func (p *Provider) dropResponseCache(store esv1.GenericStore) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.responseCaches != nil {
+		p.responseCaches.Remove(responseCacheKey(store))
+	}
+}
+
+func responseCacheKey(store esv1.GenericStore) cache.Key {
+	return cache.Key{Name: store.GetName(), Namespace: store.GetNamespace(), Kind: store.GetKind()}
 }
 
 // ValidateStore validates the provider-specific store configuration.

@@ -19,9 +19,13 @@ package webhook
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"hash"
+	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,8 +33,16 @@ import (
 	lru "github.com/hashicorp/golang-lru"
 )
 
-// maxETagSize bounds the validators we are willing to remember and replay.
-const maxETagSize = 512
+const (
+	// maxETagSize bounds the validators we are willing to remember and replay.
+	maxETagSize = 512
+	// maxRedirects mirrors the net/http default redirect policy.
+	maxRedirects = 10
+
+	headerETag            = "ETag"
+	headerIfNoneMatch     = "If-None-Match"
+	headerIfModifiedSince = "If-Modified-Since"
+)
 
 // responseKey is the digest of everything besides the store that selects a response.
 type responseKey [sha256.Size]byte
@@ -67,7 +79,8 @@ func NewResponseCache(maxSize int, ttl time.Duration) *ResponseCache {
 	return &ResponseCache{entries: entries, ttl: ttl}
 }
 
-// get returns the validator and a private copy of the body stored under key.
+// get returns the validator and the stored body. The body is shared with the
+// cache and must not be modified; callers copy it before handing it out.
 func (c *ResponseCache) get(key responseKey) (string, []byte, bool) {
 	if c == nil {
 		return "", nil, false
@@ -83,7 +96,7 @@ func (c *ResponseCache) get(key responseKey) (string, []byte, bool) {
 		c.entries.Remove(key)
 		return "", nil, false
 	}
-	return e.etag, bytes.Clone(e.body), true
+	return e.etag, e.body, true
 }
 
 // Close releases cached bodies and timers when the store is evicted, including for clients still in flight.
@@ -135,23 +148,41 @@ func (c *ResponseCache) remove(key responseKey) {
 
 // responseKeyFor digests the namespace and the complete request, including the
 // rendered URL, host and every header (credentials included), so a response is
-// never shared across namespaces or credentials. Only the digest is kept.
-func responseKeyFor(namespace string, req *http.Request) (responseKey, error) {
-	id, err := json.Marshal(struct {
-		Namespace string
-		URL       string
-		Host      string
-		Header    http.Header
-	}{namespace, req.URL.String(), req.Host, req.Header})
-	if err != nil {
-		return responseKey{}, fmt.Errorf("failed to encode request identity: %w", err)
+// never shared across namespaces or credentials. Fields are hashed as raw bytes
+// with length prefixes: invalid UTF-8 in two credentials must not collide.
+// Only the digest is kept.
+func responseKeyFor(namespace string, req *http.Request) responseKey {
+	h := sha256.New()
+	writeField(h, namespace)
+	writeField(h, req.URL.String())
+	writeField(h, req.Host)
+	names := slices.Sorted(maps.Keys(req.Header))
+	writeLen(h, len(names))
+	for _, name := range names {
+		writeField(h, name)
+		writeLen(h, len(req.Header[name]))
+		for _, value := range req.Header[name] {
+			writeField(h, value)
+		}
 	}
-	return sha256.Sum256(id), nil
+	var key responseKey
+	h.Sum(key[:0])
+	return key
+}
+
+// writeField and writeLen ignore write errors: a hash.Hash never returns one.
+func writeField(h hash.Hash, s string) {
+	writeLen(h, len(s))
+	_, _ = io.WriteString(h, s)
+}
+
+func writeLen(h hash.Hash, n int) {
+	_, _ = fmt.Fprintf(h, "%d:", n)
 }
 
 // hasValidators reports whether the request already carries its own conditional headers.
 func hasValidators(h http.Header) bool {
-	return len(h.Values("If-None-Match")) > 0 || len(h.Values("If-Modified-Since")) > 0
+	return len(h.Values(headerIfNoneMatch)) > 0 || len(h.Values(headerIfModifiedSince)) > 0
 }
 
 // noStore reports whether the response forbids storing it.
@@ -189,4 +220,92 @@ func validETag(tag string) bool {
 // If-None-Match uses.
 func sameETag(a, b string) bool {
 	return strings.TrimPrefix(a, "W/") == strings.TrimPrefix(b, "W/")
+}
+
+// revalidation is the cache state of one eligible request.
+type revalidation struct {
+	key        responseKey
+	etag       string
+	snapshot   []byte
+	redirected bool
+}
+
+// cacheable reports whether req may be revalidated: a cache is set and req is a
+// body-less GET without validators or no-store of its own.
+func (w *Webhook) cacheable(req *http.Request, bodyless bool) bool {
+	return w.Cache != nil && bodyless && req.Method == http.MethodGet &&
+		!hasValidators(req.Header) && !noStore(req.Header)
+}
+
+// revalidate adds the cached validator to req, if there is one, and returns the
+// client to send req with.
+func (w *Webhook) revalidate(req *http.Request) (*revalidation, *http.Client) {
+	rv := &revalidation{key: responseKeyFor(w.Namespace, req)}
+	if etag, snapshot, ok := w.Cache.get(rv.key); ok {
+		rv.etag, rv.snapshot = etag, snapshot
+		req.Header.Set(headerIfNoneMatch, etag)
+	}
+	return rv, noValidatorRedirects(w.HTTP, &rv.redirected)
+}
+
+// notModified answers a 304 with a copy of the cached body. The 304 is accepted
+// only for a request that sent a cached validator and was not redirected.
+func (w *Webhook) notModified(rv *revalidation, h http.Header) ([]byte, error) {
+	if rv == nil || rv.etag == "" || rv.redirected {
+		return nil, errors.New("unsupported HTTP 304 Not Modified: webhook request has no matching operator-managed ETag")
+	}
+	if got := h.Get(headerETag); got != "" && !sameETag(got, rv.etag) {
+		w.Cache.remove(rv.key)
+		return nil, errors.New("unsupported HTTP 304 Not Modified: response ETag does not match the revalidated one")
+	}
+	if noStore(h) {
+		w.Cache.remove(rv.key)
+	}
+	if limit := maxResponseBodySize.Load(); int64(len(rv.snapshot)) > limit {
+		return nil, fmt.Errorf("response body exceeds %d bytes", limit)
+	}
+	return bytes.Clone(rv.snapshot), nil
+}
+
+// remember stores a fresh response for revalidation, or drops the entry when
+// the response cannot be revalidated.
+func (w *Webhook) remember(rv *revalidation, resp *http.Response, body []byte) {
+	if rv == nil {
+		return
+	}
+	// A validator that came through a redirect describes the redirect target,
+	// not the configured URL, so it must never be replayed against that URL.
+	etag := resp.Header.Get(headerETag)
+	if resp.StatusCode == http.StatusOK && !rv.redirected && validETag(etag) && !noStore(resp.Header) {
+		w.Cache.put(rv.key, etag, body)
+		return
+	}
+	w.Cache.remove(rv.key)
+}
+
+// forget drops the entry of a request whose resource no longer exists.
+func (w *Webhook) forget(rv *revalidation) {
+	if rv != nil {
+		w.Cache.remove(rv.key)
+	}
+}
+
+// noValidatorRedirects returns a client that follows redirects like base does,
+// but drops conditional headers from redirected requests and reports through
+// redirected that one happened.
+func noValidatorRedirects(base *http.Client, redirected *bool) *http.Client {
+	c := *base
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		*redirected = true
+		r.Header.Del(headerIfNoneMatch)
+		r.Header.Del(headerIfModifiedSince)
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(r, via)
+		}
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		return nil
+	}
+	return &c
 }

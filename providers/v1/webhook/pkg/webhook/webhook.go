@@ -305,25 +305,16 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 		}
 	}
 
+	return w.send(req, len(data) == 0)
+}
+
+// send performs req and maps its response. Eligible requests are revalidated
+// against the response cache.
+func (w *Webhook) send(req *http.Request, bodyless bool) ([]byte, error) {
 	client := w.HTTP
-	var (
-		key        responseKey
-		snapshot   []byte
-		sent       bool
-		redirected bool
-	)
-	// A webhook that already sets its own validators, sends a body or is not a
-	// GET is never revalidated or cached.
-	eligible := w.Cache != nil && method == http.MethodGet && len(data) == 0 && !hasValidators(req.Header) && !noStore(req.Header)
-	if eligible {
-		if key, err = responseKeyFor(w.Namespace, req); err != nil {
-			return nil, err
-		}
-		var etag string
-		if etag, snapshot, sent = w.Cache.get(key); sent {
-			req.Header.Set("If-None-Match", etag)
-		}
-		client = noValidatorRedirects(w.HTTP, &redirected)
+	var rv *revalidation
+	if w.cacheable(req, bodyless) {
+		rv, client = w.revalidate(req)
 	}
 
 	resp, err := client.Do(req)
@@ -334,36 +325,18 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	if resp.StatusCode == http.StatusNotFound {
-		if eligible {
-			w.Cache.remove(key)
-		}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		w.forget(rv)
 		return nil, esv1.NoSecretError{}
-	}
-
-	responseBodySize := maxResponseBodySize.Load()
-	if resp.StatusCode == http.StatusNotModified {
-		if !sent || redirected {
-			return nil, errors.New("unsupported HTTP 304 Not Modified: webhook request has no matching operator-managed ETag")
-		}
-		if got := resp.Header.Get("ETag"); got != "" && !sameETag(got, req.Header.Get("If-None-Match")) {
-			w.Cache.remove(key)
-			return nil, errors.New("unsupported HTTP 304 Not Modified: response ETag does not match the revalidated one")
-		}
-		if noStore(resp.Header) {
-			w.Cache.remove(key)
-		}
-		if int64(len(snapshot)) > responseBodySize {
-			return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
-		}
-		return snapshot, nil
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	case resp.StatusCode == http.StatusNotModified:
+		return w.notModified(rv, resp.Header)
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
 		return nil, fmt.Errorf("endpoint gave error %s", resp.Status)
 	}
 
 	// return response body
+	responseBodySize := maxResponseBodySize.Load()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, responseBodySize+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
@@ -371,40 +344,8 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	if int64(len(body)) > responseBodySize {
 		return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
 	}
-	if eligible {
-		// A validator that came through a redirect describes the redirect target,
-		// not the configured URL, so it must never be replayed against that URL.
-		etag := resp.Header.Get("ETag")
-		if resp.StatusCode == http.StatusOK && !redirected && validETag(etag) && !noStore(resp.Header) {
-			w.Cache.put(key, etag, body)
-		} else {
-			w.Cache.remove(key)
-		}
-	}
+	w.remember(rv, resp, body)
 	return body, nil
-}
-
-// maxRedirects mirrors the net/http default redirect policy.
-const maxRedirects = 10
-
-// noValidatorRedirects returns a client that follows redirects like base does,
-// but drops conditional headers from redirected requests and reports through
-// redirected that one happened.
-func noValidatorRedirects(base *http.Client, redirected *bool) *http.Client {
-	c := *base
-	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		*redirected = true
-		r.Header.Del("If-None-Match")
-		r.Header.Del("If-Modified-Since")
-		if base.CheckRedirect != nil {
-			return base.CheckRedirect(r, via)
-		}
-		if len(via) >= maxRedirects {
-			return fmt.Errorf("stopped after %d redirects", maxRedirects)
-		}
-		return nil
-	}
-	return &c
 }
 
 // ReqAddHeaders adds headers to an HTTP request based on provider configuration.

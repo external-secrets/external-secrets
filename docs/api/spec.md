@@ -2762,7 +2762,7 @@ Kubernetes meta/v1.Duration
 </td>
 <td>
 <em>(Optional)</em>
-<p>TTL is the time-to-live for cached secrets.
+<p>TTL is the time-to-live for cached entries.
 Format: duration string (e.g., &ldquo;5m&rdquo;, &ldquo;1h&rdquo;, &ldquo;30s&rdquo;)</p>
 </td>
 </tr>
@@ -2775,7 +2775,9 @@ int
 </td>
 <td>
 <em>(Optional)</em>
-<p>MaxSize is the maximum number of secrets to cache.
+<p>MaxSize is the maximum number of entries to cache. The 1Password SDK
+provider caches one entry per secret; the webhook provider caches one
+entry per response, which can contain several secrets.
 When the cache is full, least-recently-used entries are evicted.</p>
 </td>
 </tr>

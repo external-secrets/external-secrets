@@ -184,9 +184,15 @@ entries and with target templates. The controller can also recreate a deleted Se
 from revalidated responses. A backend error never falls back to cached data.
 
 The cache retains **full response bodies in memory**, including fields that `jsonPath`
-does not select. `maxSize` limits the number of entries per store, not their total bytes.
+does not select. All `ExternalSecrets` and namespaces using the store share its `maxSize`
+entries, one per distinct request, so set `maxSize` to at least the number of distinct
+requests the store serves. A smaller cache evicts entries before they can be reused.
+`maxSize` limits the number of entries, not their size: each entry can hold up to
+`--webhook-provider-max-response-size` bytes (10 MiB by default).
+
 Set `ttl` longer than the refresh interval to allow reuse. After expiry, eviction or
-an operator restart, the next request fetches the full response.
+an operator restart, the next request fetches the full response. Removing `cache` from
+the store releases its cached responses.
 
 Only GET requests without a body or user-supplied `If-None-Match` or `If-Modified-Since`
 headers are eligible. Redirects do not reuse cached responses. A `304` without a matching
