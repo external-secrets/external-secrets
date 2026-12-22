@@ -472,13 +472,13 @@ downgraded to remove their Stable status.
 
 #### Auditing out-of-tree provider middleware capabilities (out-of-tree providers)
 
-The audit issue author will ask provider representatives to run a
-`kubectl` command on each of their cluster to display the capabilities of
-their provider middleware and output the results including date. This will be enough to
-validate.
+ESO only provides a conformance test suite.
+As there can be many unknown out-of-tree providers, the ESO team will not audit
+the providers themselves. Even if they make themselves known in our table.
 
-If we believe the result was "faked" or alterated, the out-of-tree provider will be
-immediately moved to `Unmaintained` in PROVIDEROWNERS, for security reasons.
+If a question arrives for an out-of-tree provider, we will simply close the request
+asking the user to reach the out-of-tree provider's point of contact (or their
+kubernetes distribution support if applicable).
 
 ## Drawbacks
 
