@@ -105,7 +105,7 @@ This proposition combines the learning from the following projects:
 
 #### Definition: Provider Representative
 
-!!! NOTE
+!!! note
     The *Provider Representative* term is unique to this design document.
     The role is not new, it the member of a team `provider-<name>-reviewers`
     (officially named 'Reviewer, specialty track "Provider"') which is NOT a maintainer. 
@@ -168,7 +168,8 @@ While the code is not provided with any guarantees whatsoever, the term
 **Maintained** provider encompasses the following:
 
 1. the provider has its own team with at least one provider representative (2 is recommended);
-2. any provider representatives' are _active_ at helping ESO succeeed;
+2. any provider representatives' are _active_ at helping ESO succeeed
+   (for example, SDK bumps are done);
 
 If any of those requirements is not met, the provider will go to "Unmaintained".
 "Maintained" status can be restored upon representative request to maintainers (which
@@ -177,9 +178,12 @@ will review if the criteria are met)
 Lack of recent code changes does not impact the _maintained_ state of
 a provider.
 
-!!! NOTE
+!!! note
     ESO-owned reference providers such as `fake`, `crd`, `kubernetes` also have dedicated teams.
     They are maintained _solely_ by (permanent and ad-interim) maintainers by default.
+    For those ESO-owned reference providers, project maintainers may act as Provider Representatives
+    and count toward the representative requirement.
+    The "Maintained" criteria is always true for those.
 
 #### New definition: Inactivity (Provider representative inactivity)
 
@@ -311,11 +315,13 @@ The text file records, per provider family:
 - code location (url to current's branch's in-tree folder location for current architecture,
   url of provider source for new generation architecture);
 - provider representatives list;
-- Maintenance status (Maintained, Unmaintained, Deprecated);
-- Introduction date;
-- Compatibility with current version (by default Supported in v1, unless provider is explicitly Unmaintained/Deprecated);
+- Maintenance status (Maintained, Unmaintained);
+- Deprecation date (Filled when provider is recognized as _deprecated_);
+- Introduction date (Filled after provider merge, when editing the PROVIDEROWNERS for the new provider);
+- Minimum compatible ESO version ("v3.0" for our current architecture for example);
+- Maximum compatible ESO version (unset, unless if provider is deprecated);
 - Capabilities, unsupported features, flags, and feature gates (for in-tree providers only);
-- deprecation and removal dates where applicable.
+- Removal dates where applicable.
 
 #### CODEOWNERS drift fix 
 
@@ -344,9 +350,11 @@ Upon edition of the metadata file and on a monthly schedule, a "team membership 
 The "team membership test" guarantees:
 
 - All `provider-<name>-reviewers` team has at least 1 provider representative
-  for a `Maintained` provider (fails otherwise);
+  for a `Maintained` provider (fails otherwise) (for actual providers, this
+  excludes maintainer only providers like `fake`);
 - There is no drift between declared provider representatives in metadata file
-  and github teams (the test therefore needs to check team memberships).
+  and github teams (the test therefore needs to check team memberships and
+  know the maintainer list).
 
 (This means that the CI will fail until we actually added the new member
 into the team).
@@ -360,6 +368,12 @@ our contacts are still valid).
 Before every provider PR merge, provider changes will now require
 approval by a Provider Representative, verifying that the
 implementation is correct.
+
+!!! note
+    This means that unmaintained providers cannot have fixes until
+    someone decide to step up as reviewer and take ownership of the provider.
+    
+    This is intentional.
 
 When it is done, our eso-bot will add a label to the PR.
 
@@ -388,7 +402,16 @@ documentation, regenerating its metadata on such paged based on PROVIDEROWNERS.
 ### Code removal for unmaintained in-tree providers
 
 The maintainers can decide to remove the code of an unmaintained provider at any
-time. This will follow the deprecation guide.
+time, as the provider might become a security risk. The process is the following:
+
+- Call for help to look for new provider representative;
+- Wait for a month;
+- If no new provider representative, announce removal for next major release;
+- Remove unmaintained provider code, highlight as breaking change;
+- Adapt PROVIDEROWNERS to include removal date;
+- Release with increased major version.
+
+This process can be stopped any time by a maintainer or new provider representative.
 
 ### The regular audit
 
@@ -416,7 +439,9 @@ process to onboard them again.
 #### Auditing the dependencies
 
 The auditor will check if the provider has blocked/frozen/outdated deps.
-If it's the case, the audit will mention it, and counts for "Unmaintained" state.
+If it's the case, the audit will mention it, and counts as a risk towards being
+"Unmaintained" state (if an exception currently covers it) or counts as
+"Unmaintained" (if no exception covers the current state).
 
 #### Checking the "Deprecated" state: Is the code up to standards?
 
@@ -426,8 +451,12 @@ the differences in expectations in the audit.
 Do not move it immediately as Deprecated, the provider might still be
 in the 6 month grace period.
 
-If outside the grace period, move the provider to Deprecated by editing
-PROVIDEROWNERS.
+If outside the grace period, the auditor will edit PROVIDEROWNERS to Deprecate the provider,
+add deprecation logging into the controller, and write a design document explaining the
+rationale behind it. This process respects and is an implementation of our deprecation guide
+for the deprecated provider case. The PR will be reviewed by maintainers.
+Release notes will mention the deprecation at current release,
+and removal at the next major release.
 
 #### Auditing Provider capabilities (in-tree providers)
 
