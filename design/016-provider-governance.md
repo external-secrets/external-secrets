@@ -456,7 +456,7 @@ add deprecation logging into the controller, and write a design document explain
 rationale behind it. This process respects and is an implementation of our deprecation guide
 for the deprecated provider case. The PR will be reviewed by maintainers.
 Release notes will mention the deprecation at current release,
-and removal at the next major release.
+and removal at the next major release after a six-month period.
 
 #### Auditing Provider capabilities (in-tree providers)
 
