@@ -101,7 +101,7 @@ in one of two ways:
   namespaces that may use them. The provider middleware accepts that one
   audience and tells tenants apart on `RequestContext`.
 - **Outside the cluster**, a provider middleware run by someone else and reached
-  by namespaced `RuntimeConfig`s, for example with "HTTPS + ServiceAccount
+  by namespaced `RuntimeConfig`s, for example with "gRPC+TLS + ServiceAccount
   token". Its owner lists the audiences of the runtime configs it serves; any
   other is refused.
 

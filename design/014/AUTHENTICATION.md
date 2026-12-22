@@ -30,7 +30,7 @@ API.md:
 | **mTLS + token** (what the provider charts render) | `{enabled: true, issuer: Managed}` | `{clientCertificate: {}, serviceAccountToken: {}}` | certificate and token | yes | in-cluster provider middlewares |
 | **mTLS only** (the API default) | `{enabled: true, issuer: Managed}` | `{clientCertificate: {}}` | certificate | yes | the provider middleware serves one runtime config, or authorizes by certificate identity |
 | **mTLS + token, external PKI** | `{enabled: true, issuer: External, caRef}` | `{clientCertificate: {secretRef}, serviceAccountToken: {}}` | certificate and token | yes | the cluster already runs cert-manager or a corporate PKI |
-| **HTTPS + ServiceAccount token** (token only) | `{enabled: true, issuer: External, caBundle}` | `{serviceAccountToken: {}}` | token | yes | the provider middleware runs outside Kubernetes, behind TLS from a public or corporate CA, or the cluster has no workload certificates |
+| **gRPC+TLS + ServiceAccount token** (token only) | `{enabled: true, issuer: External, caBundle}` | `{serviceAccountToken: {}}` | token | yes | the provider middleware runs outside Kubernetes, behind TLS from a public or corporate CA, or the cluster has no workload certificates |
 | **IPC** | none (`endpoint.socket`) | none | the container boundary | yes | sidecar provider middlewares |
 | **HTTPS(dev)**, **HTTP(dev)** | `auth: {}` over TLS, or `enabled: false` | none | nothing | development only | local development; needs `--experimental-allow-insecure-provider-transport` and sets `Insecure=True` |
 
@@ -49,7 +49,7 @@ A runtime config that asks for something the flags do not allow gets
 | `--provider-allowed-auth` | `clientCertificate,serviceAccountToken` | the `auth` mechanisms runtime configs may use |
 | `--provider-require-service-account-token` | `false` | when `true`, every runtime config with an address must send a token, so "mTLS only" is refused |
 | `--provider-token-expiration` | `10m` | the lifetime the core requests for each token. 10 minutes is the shortest the TokenRequest API accepts, so the core refuses a lower value; the API server may still shorten it to its `--service-account-max-token-expiration` |
-| `--experimental-allow-insecure-provider-transport` | `false` | unchanged: allows the development compositions and sets `Insecure=True` |
+| `--experimental-allow-insecure-provider-transport` | `false` | unchanged: allows the development compositions, which set `Insecure=True`, and `protocol: http` |
 
 The ESO chart exposes them as values under `providerRuntime`.
 
@@ -441,7 +441,7 @@ core's ServiceAccount as subject.
 | Use cert-manager with an identity per runtime config | Use `issuer: External` with `caRef` and `clientCertificate.secretRef`, as API.md describes. |
 | Use SPIRE | Set `identity.source: SPIFFE` and mount the Workload API socket (spiffe-csi-driver); keep `issuer: Managed`. |
 | Not send a token | Leave `serviceAccountToken` out of `auth`: mTLS only. |
-| Run a provider middleware outside Kubernetes | Use "HTTPS + ServiceAccount token": `issuer: External` with the server's CA in `caBundle`, and issuer keys the provider middleware can reach. |
+| Run a provider middleware outside Kubernetes | Use "gRPC+TLS + ServiceAccount token": `issuer: External` with the server's CA in `caBundle`, and issuer keys the provider middleware can reach. |
 | Use a service mesh, a SPIFFE JWT-SVID or a token file | Not yet: each needs an API change ("Extending"). |
 
 cert-manager with a self-signed CA, for one provider middleware:

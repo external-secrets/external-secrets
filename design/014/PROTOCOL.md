@@ -7,7 +7,7 @@ means. It does not define how the bytes travel. That is the job of a
 **binding**, and each runtime config picks one with `spec.protocol`:
 
 - [PROTOCOL_GRPC.md](./PROTOCOL_GRPC.md): `protocol: grpc`, protobuf over HTTP/2, the default.
-- [PROTOCOL_HTTP.md](./PROTOCOL_HTTP.md): `protocol: http`, JSON over HTTP (reserved).
+- [PROTOCOL_HTTP.md](./PROTOCOL_HTTP.md): `protocol: http`, JSON over HTTP, for development only.
 
 Both bindings are generated from one protobuf file, so they carry exactly the
 same data. A binding never adds operations, fields or error meanings. The
@@ -1379,8 +1379,7 @@ What it takes, by the rules above:
 
 ### The wire protocol is extended
 
-Examples: implementing the reserved `protocol: http`; a new binding such as
-gRPC-Web; a new endpoint type such as vsock.
+Examples: a new binding such as gRPC-Web; a new endpoint type such as vsock.
 
 - **API.** A new value of `RuntimeConfig.spec.protocol`, or a new member of
   `spec.endpoint`, with CEL rules for the compositions it allows.

@@ -1,18 +1,35 @@
 # ESO ⇄ Provider Contract: HTTP Binding
 
 How the contract in [PROTOCOL.md](./PROTOCOL.md) travels as JSON over HTTP. A
-runtime config selects it with `spec.protocol: http`. It is reserved: until the core
-implements it, the runtime config controller sets `Ready=False` with reason
-`ProtocolNotSupported`. This document adds no meaning to the contract; where
-the two disagree, PROTOCOL.md is right.
+runtime config selects it with `spec.protocol: http`. **It is for development
+only**: without `--experimental-allow-insecure-provider-transport`, the runtime
+config controller sets `Ready=False` with reason `ProtocolNotSupported`. This
+document adds no meaning to the contract; where the two disagree, PROTOCOL.md
+is right.
 
 ## Why a second binding
 
-The audience is providers built without gRPC tooling: a small service in a
-language whose gRPC story is weak, a shell around an existing HTTP API, or a
-prototype someone wants to `curl`. Everything such a provider middleware needs is an HTTP
-server and a JSON library. The bar this binding must clear is that a provider middleware
-can implement it by hand, from this document alone, without generated code.
+The audience is someone developing or debugging a provider middleware who wants
+to see the calls, without gRPC tooling. Every call is a plain JSON `POST`, so a
+developer can:
+
+- log the calls the core sends, and read them as they are;
+- send the same calls by hand with `curl`, without the core, as in "Examples"
+  below;
+- answer them from a few lines of code in any language, to try the core
+  against a provider middleware that does not exist yet. All it takes is an
+  HTTP server and a JSON library: this document is enough to do it by hand,
+  without generated code.
+
+Production uses gRPC because JSON over HTTP is slower. That is the only reason
+for the flag: this binding changes the message layer and nothing else. With the
+flag, every composition in [API.md](./API.md) "Transport compositions" works
+over it, with the same TLS and authentication. `HTTP(dev)`, without either, is
+the simplest one to start with. The SDK serves both bindings on one listener,
+so a provider middleware built with it needs no change.
+
+Requests and responses contain secret values, base64-encoded but readable, so
+use test data.
 
 ## Choice: Connect's unary JSON protocol
 

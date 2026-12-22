@@ -1,9 +1,8 @@
 # ESO ⇄ Provider Contract: gRPC Binding
 
 How the contract in [PROTOCOL.md](./PROTOCOL.md) travels over gRPC. A runtime config
-selects it with `spec.protocol: grpc`, which is the default and the only
-protocol implemented in milestone 1. This document adds no meaning to the
-contract; where the two disagree, PROTOCOL.md is right.
+selects it with `spec.protocol: grpc`, which is the default. This document adds
+no meaning to the contract; where the two disagree, PROTOCOL.md is right.
 
 ## Summary
 
@@ -21,7 +20,7 @@ contract; where the two disagree, PROTOCOL.md is right.
 | deadline | native gRPC deadline (`grpc-timeout`) |
 | bearer token | metadata `authorization: Bearer <token>` |
 | message size limit (16 MiB) | receive and send limit on both sides (grpc-go: `MaxCallRecvMsgSize`/`MaxRecvMsgSize`; connect-go: `WithReadMaxBytes`/`WithSendMaxBytes`) |
-| HTTP version | HTTP/2 only: TLS with ALPN `h2`, h2c in the `HTTP(dev)` composition, or a Unix socket |
+| HTTP version | HTTP/2 only: TLS with ALPN `h2`, HTTP/2 without TLS (h2c) in the `HTTP(dev)` composition, or a Unix socket |
 
 ## Protobuf
 

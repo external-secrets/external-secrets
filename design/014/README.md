@@ -228,11 +228,12 @@ What must change before any of it merges:
   reuse the v1 provider spec types where they exist (for example the fake
   provider CR spec is `esv1.FakeProvider`), so `esoctl migrate store` is a
   mechanical transformation.
-- **D6. `v1` only.** This design assumes `v1beta1` is removed before it lands. A clean
-  `v2alpha1 SecretStore` without `spec.provider` is introduced only after the
-  `v1` clean subset (`providerConfig` + `runtimeRef`) is in use, exactly as the
-  #6245 authors concluded. No "compatibility mode" that serialises
-  `spec.provider` over the wire.
+- **D6. Migrate in `v1`, then a clean cut to `v2`.** This design assumes `v1beta1`
+  is removed before it lands. Users migrate inside `v1`, by moving to
+  `providerConfig` + `runtimeRef`. A `v2 SecretStore` that does not accept
+  `spec.provider` comes after that, and deprecates `v1` ([API.md](./API.md)
+  "Migration"). No "compatibility mode" that serialises `spec.provider` over
+  the wire.
 - **D7. The provider middleware process is a runtime.** The SDK caches backend clients
   per (provider CR UID, generation, credential namespace, whether an explicit
   namespace is allowed), checks the
@@ -252,8 +253,8 @@ What must change before any of it merges:
   that need their own CR status run their own small controller; that is
   optional.
 - **D8. Transport is composable per `RuntimeConfig`.** A runtime config composes an
-  `endpoint` (TCP `address` or Unix `socket` for IPC), a `protocol` (`grpc`;
-  `http` reserved), `tls` (on or off; the server certificate from the `Managed`
+  `endpoint` (TCP `address` or Unix `socket` for IPC), a `protocol` (`grpc`,
+  or `http` for development only), `tls` (on or off; the server certificate from the `Managed`
   issuer, the ESO signer, or an `External` one verified through
   `caBundle`/`caRef`) and `auth`, how the core proves itself (`clientCertificate`,
   which is what makes the TLS mutual, issued by the same `Managed` issuer or
@@ -352,14 +353,9 @@ What must change before any of it merges:
 
 ### Core (controller, signer, chart)
 
-- **Authentication.** Dial each runtime config with the core pod's certificate
-  from the ESO signer (`Managed`) or the referenced one (`External`), and a
-  ServiceAccount token whose audience names that runtime config; verify the
-  server against the signer's trust bundle or the runtime config's CA; refuse unauthenticated, unencrypted or
-  unverified network compositions unless
-  `--experimental-allow-insecure-provider-transport` is set, and report them
-  with `Insecure=True`. The ESO signer signs pod certificates and its CA key
-  never leaves the ESO namespace.
+- **Authentication.** Dial and verify each provider middleware the way its
+  runtime config says: [AUTHENTICATION.md](./AUTHENTICATION.md), and
+  [API.md](./API.md) "Transport compositions" for what is accepted.
 - **Authorization.** Namespace boundaries only, as today:
   `ClusterSecretStore.conditions`; the scope rules of `runtimeRef` and
   `providerConfig` (a `SecretStore` reaches a runtime config and a CR in its own namespace
@@ -427,7 +423,7 @@ What must change before any of it merges:
   PKI otherwise have no v2 path at all. The trade-offs (shared ServiceAccount,
   no per-provider cloud identity) are documented, and network deployments stay
   the default.
-- **N6.** A `v2alpha1 SecretStore` in milestone 1 (see D6).
+- **N6.** A `v2 SecretStore` in milestone 1 (see D6).
 - **N7.** Changing templating (#7213). Templating stays in the core; the wire
   contract carries rendered bytes for `PushSecret`.
 
@@ -446,10 +442,8 @@ What must change before any of it merges:
 - **Q3.** Where the SDK and proto eventually live. In-tree modules first (same
   review gates, same release), a separate `external-secrets/provider-sdk`
   repository once the contract reaches `v1`.
-- **Q4.** Whether cert-controller should be the issuer at all. Answered: no.
-  `Managed` uses pod certificates signed by the ESO signer, a stopgap until
-  Kubernetes ships built-in signers; cert-manager stays the `External` path
-  ([AUTHENTICATION.md](./AUTHENTICATION.md)).
+- **Q4.** Whether cert-controller should be the issuer at all. Answered: no,
+  see [AUTHENTICATION.md](./AUTHENTICATION.md).
 
 ## Relationship to other proposals
 
