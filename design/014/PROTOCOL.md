@@ -105,7 +105,9 @@ Every operation is unary: one request, then one response or one error.
   all of it cheaply, and not every provider middleware will. The core never
   depends on it: `VALID` makes a store `Ready`, and every later call still
   handles its own error codes. `Validate` runs on every store reconcile and
-  on `refreshInterval`, so it must stay cheap.
+  on `refreshInterval`, so it must stay cheap. These checks may
+  become a guarantee later: a conformance test for them would let ESO users
+  see which provider middlewares pass, and trust the ones that do.
 
   `Validate` is not `Check`. `Check` asks whether the provider middleware can
   serve calls at all; `Validate` asks whether this one configuration can
@@ -920,6 +922,11 @@ type CleanupResponse struct {
 type ProviderError struct {
 	Code ErrorCode // one of "Error and warning codes", e.g.
 	               // "ExplicitNamespaceNotAllowed", "Unauthorized"
+
+	// RequestId is the request id of the call that failed ("Call metadata"),
+	// echoed back. Optional: the core always knows the id it sent, and shows
+	// that one in status and events, never this one.
+	RequestId string
 }
 
 type ErrorCode string   // closed set: "Error and warning codes"

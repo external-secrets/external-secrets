@@ -296,6 +296,7 @@ message CleanupResponse {
 message ProviderError {
   string code = 1; // an error code from PROTOCOL.md "Error and warning codes"
   reserved 2, 3;   // were message and details: provider text stays in its logs
+  string request_id = 4; // optional; echoes x-eso-request-id
 }
 ```
 
