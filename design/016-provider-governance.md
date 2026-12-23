@@ -254,7 +254,8 @@ It signals the future removal of the provider.
     A provider can be _maintained_ and _deprecated_ (people are active but do not have the cycles to work on interface
     changes)
 
-To start the deprecation process, a maintainer will edit PROVIDERMETADATA to add the provider's deprecation information.
+To start the deprecation process, a maintainer will edit PROVIDERMETADATA to add the provider's deprecation information
+and add warning logs in the reconciler of such provider.
 The PR will be reviewed by maintainers.
 
 A release note will mention the deprecation for next release. 
