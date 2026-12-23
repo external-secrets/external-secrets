@@ -86,11 +86,21 @@ var _ = BeforeSuite(func() {
 	Expect(k8sClient).ToNot(BeNil())
 	Expect(err).ToNot(HaveOccurred())
 
+	// The reconciler gets the manager's client, as in production: only the cache serves its field index.
 	err = (&Reconciler{
-		Client:          k8sClient,
+		Client:          k8sManager.GetClient(),
 		Scheme:          k8sManager.GetScheme(),
 		Log:             ctrl.Log.WithName("controllers").WithName("ClusterExternalSecrets"),
 		RequeueInterval: time.Second,
+	}).SetupWithManager(ctx, k8sManager, controller.Options{
+		MaxConcurrentReconciles: 1,
+		RateLimiter:             ctrlcommon.BuildRateLimiter(),
+	})
+	Expect(err).ToNot(HaveOccurred())
+
+	err = (&LegacyNamespaceFinalizerReconciler{
+		Client: k8sManager.GetClient(),
+		Log:    ctrl.Log.WithName("controllers").WithName("LegacyNamespaceFinalizer"),
 	}).SetupWithManager(k8sManager, controller.Options{
 		MaxConcurrentReconciles: 1,
 		RateLimiter:             ctrlcommon.BuildRateLimiter(),

@@ -23,7 +23,7 @@ The sync state lives on the `ExternalSecret`'s status, so deleting and recreatin
 `ExternalSecret` resets it and triggers another one-time sync. Depending on the
 creation policy that sync may overwrite the operator-managed keys of an existing
 target Secret; `creationPolicy=None` does not update it, and `spec.target.immutable:
-true` prevents data rewrites.
+true` prevents rewrites of its data and metadata.
 
 !!! note "State is not persisted across ExternalSecret objects"
     ESO is stateless across `ExternalSecret` objects: it does not persist sync claims
@@ -90,6 +90,16 @@ so its data is never rewritten once the Secret exists (Kubernetes itself also bl
 edits to an immutable Secret's data). It does not affect whether a missing Secret is
 created or recreated, that is governed by `creationPolicy` and `refreshPolicy`. See the
 [behavior matrix](#behavior-matrix) for the full interaction.
+
+Once the Secret exists, ESO skips the whole template, not only the data. It does not
+apply the labels, annotations and finalizers from `spec.target.template.metadata` (or
+the `ExternalSecret`'s own labels and annotations when no template is set) to the
+existing Secret, even though Kubernetes would allow changing them. Changing them on the
+`ExternalSecret` afterwards does not reach the Secret, and the skipped update is not
+reported as an error: the `ExternalSecret` still reports `SecretSynced`. ESO still
+rewrites its own bookkeeping labels, annotations and owner reference (see
+[Normalizations](#normalizations)), and leaves other labels and annotations on the
+Secret as they are, including ones added to it directly.
 
 ## Deletion Policy
 DeletionPolicy defines what should happen if a given secret gets deleted **from the provider**.
@@ -179,9 +189,9 @@ Column meanings:
 
 Modifiers that cut across every row:
 
-- **`spec.target.immutable: true`**: once the target Secret exists, its data is never
-  rewritten, so "Reflect source change" and "Overwrite on ES re-create" become No. It
-  does not affect "Create if missing" or "Recreate if Secret deleted", a Secret that
+- **`spec.target.immutable: true`**: once the target Secret exists, its data and
+  metadata are never rewritten (see [Immutable target](#immutable-target)), so
+  "Reflect source change" and "Overwrite on ES re-create" become No. It does not affect "Create if missing" or "Recreate if Secret deleted", a Secret that
   does not exist has no data to protect, so it is created or recreated fresh.
 - **`refreshInterval: 0` with `Periodic`** behaves like `CreatedOnce`.
 - **`deletionPolicy`** (Retain, Delete, Merge) only acts when the provider returns no
@@ -205,7 +215,7 @@ An unset `spec.target.manifest` produces a Kubernetes Secret. Manifest values pr
 
     * Remove `b64enc` (or any manual base64) from `template.data`.
     * If `template.type` is set and differs from the live Secret's type, delete the Secret first. A Secret's type cannot change, so the update would be refused.
-    * Expect `target.immutable`, `template.metadata.finalizers` and `mergePolicy` to take effect.
+    * Expect `target.immutable`, `template.metadata.finalizers` and `mergePolicy` to take effect. With `target.immutable` set, the existing Secret is not templated again, so the other two only apply to a Secret created after the switch (see [Immutable target](#immutable-target)).
     * `templateFrom` may only target `Data`, `Labels` and `Annotations`; a nested `templateFrom` target `metadata.x` that a manifest accepted is not valid for a Secret.
 
 
