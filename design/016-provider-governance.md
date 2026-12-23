@@ -254,6 +254,15 @@ It signals the future removal of the provider.
     A provider can be _maintained_ and _deprecated_ (people are active but do not have the cycles to work on interface
     changes)
 
+To start the deprecation process, a maintainer will edit PROVIDEROWNERS to add the provider's deprecation information.
+The PR will be reviewed by maintainers.
+
+A release note will mention the deprecation for next release. 
+The change of PROVIDEROWNERS will also cause the documentation of the provider to be updated
+and deprecation status will be highly visible on the provider's landing page.
+
+No design document is necessary for a provider deprecation event.
+
 ##### Post-deprecation: Disabling the provider
 
 Any "Deprecated" provider may be disabed after 3 months of deprecation.
@@ -272,12 +281,10 @@ separate implementation design.
 
 ##### Post-disabling: Purging provider code
 
-If no change happens to make the provider more maintained,
-Providers' code will be purged 6 months after deprecation date if no support
-progress was made.
+If no change happens to make the provider more maintained, the deprecated providers' code will be purged.
+We will leave a minimum of 6 months after deprecation date before we purge the provider code.
 
-This will be joined by a release notes and a major bump
-of ESO version according to our deprecation policy.
+The removal will be granted a major release.
 
 #### Updated definition: "Stable" status for providers
 
@@ -451,12 +458,8 @@ the differences in expectations in the audit.
 Do not move it immediately as Deprecated, the provider might still be
 in the 6 month grace period.
 
-If outside the grace period, the auditor will edit PROVIDEROWNERS to Deprecate the provider,
-add deprecation logging into the controller, and write a design document explaining the
-rationale behind it. This process respects and is an implementation of our deprecation guide
-for the deprecated provider case. The PR will be reviewed by maintainers.
-Release notes will mention the deprecation at current release,
-and removal at the next major release after a six-month period.
+If outside the grace period, the auditor will follow the process outlined in this document,
+section "Updated definition: "Deprecated" status for providers"
 
 #### Auditing Provider capabilities (in-tree providers)
 
@@ -474,11 +477,14 @@ downgraded to remove their Stable status.
 
 ESO only provides a conformance test suite.
 As there can be many unknown out-of-tree providers, the ESO team will not audit
-the providers themselves. Even if they make themselves known in our table.
+the providers code or conformance status. Even if the provider is in our table.
 
-If a question arrives for an out-of-tree provider, we will simply close the request
+If a question arrives for an out-of-tree provider implementation, we will simply close the request
 asking the user to reach the out-of-tree provider's point of contact (or their
 kubernetes distribution support if applicable).
+
+We will accept PRs that change PROVIDEROWNERS metadata about conformance/version
+supportability, and request our provider representatives to intervene.
 
 ## Drawbacks
 
