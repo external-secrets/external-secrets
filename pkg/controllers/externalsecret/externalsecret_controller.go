@@ -605,11 +605,17 @@ func (r *Reconciler) reconcileGenericTarget(
 		return r.getRequeueResult(externalSecret), nil
 	}
 
-	dataMap, err := r.GetProviderSecretData(ctx, externalSecret)
+	// One session evaluates the rewrites and the templates, before anything is built.
+	evaluated, err := r.evaluate(ctx, externalSecret, r.manifestTemplates(externalSecret))
 	if err != nil {
-		r.markAsFailed(msgErrorGetSecretData, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
+		msg := msgErrorGetSecretData
+		if errors.Is(err, errTemplate) {
+			msg = msgErrorApplyManifestTemplate
+		}
+		r.markAsFailed(msg, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
 		return ctrl.Result{}, err
 	}
+	dataMap := evaluated.providerData
 
 	if len(dataMap) == 0 {
 		switch externalSecret.Spec.Target.DeletionPolicy {
@@ -642,10 +648,10 @@ func (r *Reconciler) reconcileGenericTarget(
 		}
 	}
 
-	// Render from the live metadata for every policy; only Merge policies retain live content.
-	obj, err := r.applyTemplateToManifest(ctx, externalSecret, dataMap, existing)
+	// Build from the live metadata for every policy; only Merge policies retain live content.
+	obj, err := r.buildManifest(externalSecret, existing, evaluated)
 	if err != nil {
-		// applyTemplateToManifest also applies ownership, so the same dead-end
+		// buildManifest also applies ownership, so the same dead-end
 		// conflicts the Secret lane reports can surface here. Retrying does not
 		// fix either, hence no returned error.
 		switch {
@@ -658,7 +664,7 @@ func (r *Reconciler) reconcileGenericTarget(
 		}
 
 		// template errors stay generic: rendering can echo secret values.
-		r.markAsFailed("could not apply template to manifest", err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
+		r.markAsFailed(msgErrorApplyManifestTemplate, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
 		return ctrl.Result{}, err
 	}
 
@@ -1238,7 +1244,7 @@ func isGenericTargetValid(existingTarget *unstructured.Unstructured, es *esv1.Ex
 		return false, nil
 	}
 
-	hash, err := genericTargetContentHash(existingTarget)
+	hash, err := target.ManifestContentHash(existingTarget)
 	if err != nil {
 		return false, fmt.Errorf("failed to hash target: %w", err)
 	}
@@ -1248,20 +1254,6 @@ func isGenericTargetValid(existingTarget *unstructured.Unstructured, es *esv1.Ex
 	}
 
 	return true, nil
-}
-
-// genericTargetContentHash computes a hash over the hashable content of an unstructured object.
-// It uses the "spec" field if present, otherwise falls back to "data".
-func genericTargetContentHash(obj *unstructured.Unstructured) (string, error) {
-	content := obj.Object
-	switch {
-	case content["spec"] != nil:
-		return esutils.ObjectHash(content["spec"]), nil
-	case content["data"] != nil:
-		return esutils.ObjectHash(content["data"]), nil
-	default:
-		return "", errors.New("generic target content does not have a spec or data field for content hashing")
-	}
 }
 
 // SetupWithManager returns a new controller builder that will be started by the provided Manager.

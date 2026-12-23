@@ -59,6 +59,9 @@ type evaluated struct {
 	data        map[string][]byte
 	labels      map[string]string
 	annotations map[string]string
+	// What the templates of a Manifest target wrote, in template order.
+	manifest render.TemplatedManifest
+	loaded   *templating.Loaded // names the template of a value that Build cannot place
 }
 
 // evaluate fetches the provider data of an ExternalSecret, then evaluates its rewrites and
@@ -116,8 +119,6 @@ func (r *Reconciler) evaluate(ctx context.Context, externalSecret *esv1.External
 	// One session evaluates the rewrites of every entry, then the templates. It closes before
 	// the deferred function above runs: the generator state is committed after the session,
 	// and a failing rewrite or template rolls the generated values back.
-	// shortcut: a Manifest target still renders in a session of its own, after the commit;
-	// step 10 of design 018 renders it in this one.
 	session := r.Renderer.Open(ctx)
 	defer session.Close()
 	providerData := make(map[string][]byte)
@@ -140,19 +141,34 @@ func (r *Reconciler) evaluate(ctx context.Context, externalSecret *esv1.External
 	if loadErr != nil {
 		return nil, fmt.Errorf("%w: %w", errTemplate, loadErr)
 	}
+	out.loaded = loaded
+	if err := r.renderTemplates(session, externalSecret, spec.Manifest, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// renderTemplates evaluates the templates that out holds over its provider data, and stores
+// in out what they wrote. A failure wraps errTemplate.
+func (r *Reconciler) renderTemplates(session render.Session, externalSecret *esv1.ExternalSecret, manifest bool, out *evaluated) (err error) {
+	templates := out.loaded.Templates()
 	// No template means no call, and a session without a call takes no slot.
-	if len(loaded.Templates()) == 0 {
-		return out, nil
+	if len(templates) == 0 {
+		return nil
 	}
 
 	log := r.Log.WithValues("ExternalSecret", client.ObjectKeyFromObject(externalSecret))
 	log.V(1).Info("template render started")
 	defer log.V(1).Info("template render finished")
-	out.data, out.labels, out.annotations, err = session.RenderSecret(out.providerData, loaded.Templates())
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errTemplate, loaded.Explain(err))
+	if manifest {
+		out.manifest, err = session.RenderManifest(out.providerData, templates)
+	} else {
+		out.data, out.labels, out.annotations, err = session.RenderSecret(out.providerData, templates)
 	}
-	return out, nil
+	if err != nil {
+		return fmt.Errorf("%w: %w", errTemplate, out.loaded.Explain(err))
+	}
+	return nil
 }
 
 // secretTemplates returns the template part of the spec of a Secret target, or nil when this

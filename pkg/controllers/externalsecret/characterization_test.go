@@ -35,6 +35,7 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/target"
 	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
+	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 )
 
 // The characterization tests record what templating writes today, case by case, so that a
@@ -438,7 +439,7 @@ func TestCharacterizeManifestTemplate(t *testing.T) {
 		target   string // YAML of spec.target
 		existing string // JSON of the live object, empty when it does not exist
 		want     string // JSON of the object without metadata.name, namespace, uid and resourceVersion
-		wantErr  bool
+		wantErr  string // what the controller may publish
 	}{
 		{
 			name:   "no template on a ConfigMap writes provider data under data",
@@ -518,7 +519,7 @@ template:
 				"data":{}}`,
 		},
 		{
-			name: "a number under metadata.labels drops every templated label",
+			name: "a number under metadata.labels becomes text, as under Labels",
 			target: `
 manifest: {apiVersion: v1, kind: ConfigMap}
 template:
@@ -526,7 +527,7 @@ template:
     - target: metadata.labels
       literal: "tier: 1\nname: {{ .user }}"
 `,
-			want: `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"labels":{},"annotations":{}},"data":{}}`,
+			want: `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"labels":{"tier":"1","name":"admin"},"annotations":{}},"data":{}}`,
 		},
 		{
 			name: "literal to a one-segment path replaces the field, and keeps YAML types",
@@ -631,7 +632,7 @@ template:
 				"data":{"config.yaml":"user=admin","cm-user":"admin","cm-host":"db.local","secret.conf":"pass=s3cr3t"}}`,
 		},
 		{
-			name: "the output of a ConfigMap item is evaluated a second time",
+			name: "a ConfigMap item renders once: template syntax in its output stays text",
 			target: `
 manifest: {apiVersion: v1, kind: ConfigMap}
 template:
@@ -641,7 +642,7 @@ template:
         items:
           - key: echo
 `,
-			want: `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"labels":{},"annotations":{}},"data":{"echo":"s3cr3t"}}`,
+			want: `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"labels":{},"annotations":{}},"data":{"echo":"{{ .pass }}"}}`,
 		},
 		{
 			name: "the literal of an entry runs before its ConfigMap",
@@ -658,7 +659,7 @@ template:
 			want: `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"labels":{},"annotations":{}},"data":{"shared":"from-configmap"}}`,
 		},
 		{
-			name: "a ConfigMap item to a path or to the labels writes nothing",
+			name: "a ConfigMap item to a path or to the labels goes under its key",
 			target: `
 manifest: {apiVersion: example.io/v1, kind: Provider}
 template:
@@ -674,7 +675,25 @@ template:
         items:
           - key: label
 `,
-			want: `{"apiVersion":"example.io/v1","kind":"Provider","metadata":{"labels":{},"annotations":{}},"spec":{}}`,
+			want: `{"apiVersion":"example.io/v1","kind":"Provider","metadata":{"labels":{"label":"admin"},"annotations":{}},
+				"spec":{"config":{"config.yaml":"user=admin"}}}`,
+		},
+		{
+			name: "Labels and metadata.labels are two spellings of one field",
+			target: `
+manifest: {apiVersion: v1, kind: ConfigMap}
+template:
+  templateFrom:
+    - target: Labels
+      configMap: {name: tpl, items: [{key: label}]}
+      literal: "first: {{ .user }}"
+    - target: metadata.labels
+      valuesDecodingStrategy: Base64
+      configMap: {name: tpl, items: [{key: encoded}]}
+      literal: "second: {{ .encoded }}"
+`,
+			want: `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"labels":{"first":"admin","label":"admin","second":"hello","encoded":"hello"},
+				"annotations":{}},"data":{}}`,
 		},
 		{
 			name: "a template cannot change the identity, and other metadata is ignored",
@@ -692,19 +711,19 @@ template:
 		{
 			name:    "a missing key fails",
 			target:  "manifest: {apiVersion: v1, kind: ConfigMap}\ntemplate:\n  data:\n    key: \"{{ .missing }}\"\n",
-			wantErr: true,
+			wantErr: `template execution failed at spec.target.template.data["key"]`,
 		},
 		{
 			name:    "a literal that is no YAML fails",
 			target:  "manifest: {apiVersion: v1, kind: ConfigMap}\ntemplate:\n  templateFrom:\n    - target: spec\n      literal: \"a: b: c\"\n",
-			wantErr: true,
+			wantErr: "the rendered output is not the YAML that its target needs at spec.target.template.templateFrom[0].literal",
 		},
 		{
 			name: "a path through a field that holds a string fails",
 			target: "creationPolicy: Merge\nmanifest: {apiVersion: example.io/v1, kind: Provider}\ntemplate:\n  templateFrom:\n" +
 				"    - target: spec.type.name\n      literal: \"a: b\"\n",
 			existing: liveProvider,
-			wantErr:  true,
+			wantErr:  "the target cannot hold a rendered value at spec.target.template.templateFrom[0].literal",
 		},
 	}
 
@@ -718,8 +737,9 @@ template:
 			}
 
 			obj, err := characterizationReconciler().applyTemplateToManifest(context.Background(), es, characterizationData, existing)
-			if tt.wantErr {
+			if tt.wantErr != "" {
 				require.Error(t, err)
+				assert.Equal(t, tt.wantErr, ctrlutil.SafeMessage(err))
 				return
 			}
 			require.NoError(t, err)

@@ -74,6 +74,11 @@ func (s *countingSession) RenderSecret(data map[string][]byte, templates []rende
 	return s.Session.RenderSecret(data, templates)
 }
 
+func (s *countingSession) RenderManifest(data map[string][]byte, templates []render.Template) (render.TemplatedManifest, error) {
+	s.call()
+	return s.Session.RenderManifest(data, templates)
+}
+
 func (s *countingSession) Close() {
 	s.renderer.closed++
 	s.Session.Close()
@@ -155,7 +160,7 @@ func TestProviderDataIsFetchedBeforeAnyRewrite(t *testing.T) {
 	}
 }
 
-// TestTemplatesRenderInTheSessionOfTheRewrites checks what one reconcile of a Secret target
+// TestTemplatesRenderInTheSessionOfTheRewrites checks what one reconcile of a target
 // evaluates: the rewrites and the templates in one session, and nothing that it does not need.
 func TestTemplatesRenderInTheSessionOfTheRewrites(t *testing.T) {
 	scheme := runtime.NewScheme()
@@ -198,6 +203,17 @@ func TestTemplatesRenderInTheSessionOfTheRewrites(t *testing.T) {
 			want: evaluated{
 				providerData: map[string][]byte{"user": []byte("s3cr3t-admin")},
 				data:         map[string][]byte{"k": []byte("S3CR3T-ADMIN")}, labels: map[string]string{"l": "12"}, annotations: map[string]string{},
+			},
+			wantCalls: 2,
+		},
+		"a Manifest target renders in the session of the rewrites too": {
+			dataFrom: generated,
+			target: esv1.ExternalSecretTarget{
+				Manifest: &esv1.ManifestReference{APIVersion: "v1", Kind: "ConfigMap"}, Template: inline("{{ .user | upper }}"),
+			},
+			want: evaluated{
+				providerData: map[string][]byte{"user": []byte("s3cr3t-admin")},
+				manifest:     render.TemplatedManifest{{Target: "Data", Key: "k", Value: "S3CR3T-ADMIN"}},
 			},
 			wantCalls: 2,
 		},
@@ -260,7 +276,11 @@ func TestTemplatesRenderInTheSessionOfTheRewrites(t *testing.T) {
 				existing.UID = "uid"
 			}
 
-			got, err := r.evaluate(t.Context(), es, r.secretTemplates(es, existing))
+			spec := r.secretTemplates(es, existing)
+			if tt.target.Manifest != nil {
+				spec = r.manifestTemplates(es)
+			}
+			got, err := r.evaluate(t.Context(), es, spec)
 			if tt.wantErr != "" {
 				require.ErrorIs(t, err, errTemplate)
 				assert.Equal(t, tt.wantErr, ctrlutil.SafeMessage(err))
@@ -269,6 +289,7 @@ func TestTemplatesRenderInTheSessionOfTheRewrites(t *testing.T) {
 				}
 			} else {
 				require.NoError(t, err)
+				got.loaded = nil // not a result: it only names a failing template
 				assert.Equal(t, &tt.want, got)
 			}
 			assert.Equal(t, tt.wantCalls, renderer.calls, "calls on a session")

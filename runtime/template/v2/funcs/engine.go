@@ -372,7 +372,8 @@ func holdsText(target string) bool {
 	case "data", "labels", "annotations", "":
 		return true
 	}
-	return false
+	// The two paths that spell the labels and the annotations. A path keeps its letter case.
+	return target == "metadata.labels" || target == "metadata.annotations"
 }
 
 func manifestValue(t render.Template, out []byte) (json.RawMessage, tpldiag.Code) {

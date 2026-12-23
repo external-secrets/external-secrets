@@ -23,7 +23,6 @@ import (
 	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 )
@@ -42,8 +41,7 @@ func TestTemplateRenderDebugLogs(t *testing.T) {
 		context.Background(), es, &v1.Secret{}, map[string][]byte{"password": []byte("supersecret")},
 	))
 	es.Spec.Target.Template.Data["key"] = "{{ .missing }}"
-	obj := &unstructured.Unstructured{Object: map[string]any{"data": map[string]any{}}}
-	_, err := r.renderTemplatedManifest(context.Background(), es, obj, nil)
+	_, err := r.applyTemplateToManifest(context.Background(), es, nil, nil)
 	require.Error(t, err)
 
 	require.Len(t, lines, 4)

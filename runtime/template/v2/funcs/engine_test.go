@@ -238,6 +238,9 @@ func TestRenderManifest(t *testing.T) {
 		{Text: "{{ .port }}", Target: "spec.port", Key: "p", TemplateAs: render.Values},
 		{Text: "{{ .port }}", Target: "Data", Key: "p", TemplateAs: render.Values},
 		{Text: "port: {{ .port }}", Target: "labels", TemplateAs: render.KeysAndValues},
+		{Text: "port: {{ .port }}", Target: "metadata.labels", TemplateAs: render.KeysAndValues},
+		{Text: "{{ .port }}", Target: "metadata.annotations", Key: "p", TemplateAs: render.Values},
+		{Text: "port: {{ .port }}", Target: "Metadata.Labels", TemplateAs: render.KeysAndValues},
 	}
 
 	values, err := Engine{}.RenderManifest(t.Context(), data, templates)
@@ -250,7 +253,10 @@ func TestRenderManifest(t *testing.T) {
 		{Target: "spec.port", Key: "p", Value: int64(8080)},
 		{Target: "Data", Key: "p", Value: "8080"},
 		{Target: "labels", Value: map[string]any{"port": "8080"}},
-	}, manifest, "a path keeps the YAML type, and the data, labels and annotations hold text")
+		{Target: "metadata.labels", Value: map[string]any{"port": "8080"}},
+		{Target: "metadata.annotations", Key: "p", Value: "8080"},
+		{Target: "Metadata.Labels", Value: map[string]any{"port": int64(8080)}},
+	}, manifest, "a path keeps the YAML type, and the data, labels and annotations hold text under both their spellings")
 
 	_, err = DecodeManifest(templates[:1], values)
 	_, code := failure(t, err)

@@ -141,8 +141,8 @@ func TestLoadReturnsTheTemplatesInApplyOrder(t *testing.T) {
 
 	manifest, err := Load(t.Context(), sources(), Spec{Template: fullTemplate(), Namespace: "team-a", Path: root, Manifest: true})
 	require.NoError(t, err)
-	assert.Equal(t, append([]render.Template{literal0, configMapA, configMapB, secretS}, rest...), manifest.Templates(),
-		"a Manifest target runs the literal of an entry first")
+	assert.Equal(t, append([]render.Template{literal0, configMapA, configMapB, secretS}, rest[:4]...), manifest.Templates(),
+		"a Manifest target runs the literal of an entry first, and copies its inline labels and annotations without rendering them")
 }
 
 func TestLoadWithoutTemplate(t *testing.T) {

@@ -45,7 +45,9 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/esmetrics"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/target"
 	ctrlmetrics "github.com/external-secrets/external-secrets/pkg/controllers/metrics"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 )
 
@@ -166,7 +168,7 @@ annotations:
 			require.NoError(t, err)
 			assert.Equal(t, esv1.LabelManagedValue, result.GetLabels()[esv1.LabelManaged])
 			assert.Empty(t, result.GetLabels()[esv1.LabelOwner])
-			hash, err := genericTargetContentHash(result)
+			hash, err := target.ManifestContentHash(result)
 			require.NoError(t, err)
 			assert.Equal(t, hash, result.GetAnnotations()[esv1.AnnotationDataHash])
 
@@ -740,59 +742,21 @@ func TestGetTargetName(t *testing.T) {
 	}
 }
 
-func TestCreateSimpleManifest(t *testing.T) {
-	tests := []struct {
-		name     string
-		kind     string
-		dataMap  map[string][]byte
-		validate func(t *testing.T, obj *unstructured.Unstructured)
-	}{
-		{
-			name: "ConfigMap with data",
-			kind: "ConfigMap",
-			dataMap: map[string][]byte{
-				"key1": []byte("value1"),
-				"key2": []byte("value2"),
-			},
-			validate: func(t *testing.T, obj *unstructured.Unstructured) {
-				// Directly access the data field
-				data, ok := obj.Object["data"].(map[string]string)
-				require.True(t, ok, "data should be map[string]string")
-				assert.Equal(t, "value1", data["key1"])
-				assert.Equal(t, "value2", data["key2"])
-			},
-		},
-		{
-			name: "Custom resource with spec.data",
-			kind: "CustomResource",
-			dataMap: map[string][]byte{
-				"config": []byte("my-config"),
-			},
-			validate: func(t *testing.T, obj *unstructured.Unstructured) {
-				spec, ok := obj.Object["spec"].(map[string]any)
-				require.True(t, ok, "spec should be map[string]interface{}")
-				data, ok := spec["data"].(map[string]string)
-				require.True(t, ok, "spec.data should be map[string]string")
-				assert.Equal(t, "my-config", data["config"])
-			},
-		},
+// applyTemplateToManifest runs what a reconcile runs for a Manifest target once it holds the
+// provider data: Load, the render in a session, then the build.
+func (r *Reconciler) applyTemplateToManifest(ctx context.Context, es *esv1.ExternalSecret, dataMap map[string][]byte, existing *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	spec := r.manifestTemplates(es)
+	loaded, err := templating.Load(ctx, templating.KubeReader{Client: r.Client}, *spec)
+	if err != nil {
+		return nil, err
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := &Reconciler{Renderer: testRenderer}
-			obj := &unstructured.Unstructured{
-				Object: make(map[string]any),
-			}
-			obj.SetKind(tt.kind)
-
-			result := r.createSimpleManifest(obj, tt.dataMap)
-			assert.NotNil(t, result)
-			if tt.validate != nil {
-				tt.validate(t, result)
-			}
-		})
+	session := r.Renderer.Open(ctx)
+	defer session.Close()
+	out := &evaluated{providerData: dataMap, loaded: loaded}
+	if err := r.renderTemplates(session, es, spec.Manifest, out); err != nil {
+		return nil, err
 	}
+	return r.buildManifest(es, existing, out)
 }
 
 func TestApplyTemplateToManifest_SimpleConfigMap(t *testing.T) {
@@ -1482,7 +1446,7 @@ func TestGenericTargetContentHash(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hash, err := genericTargetContentHash(tt.obj)
+			hash, err := target.ManifestContentHash(tt.obj)
 			if tt.wantErr {
 				assert.Error(t, err)
 				assert.Empty(t, hash)
@@ -1501,7 +1465,7 @@ func TestGenericTargetContentHash(t *testing.T) {
 				"data": map[string]any{"b": "2"},
 			},
 		}
-		hash, err := genericTargetContentHash(obj)
+		hash, err := target.ManifestContentHash(obj)
 		require.NoError(t, err)
 		assert.Equal(t, esutils.ObjectHash(specData), hash)
 	})

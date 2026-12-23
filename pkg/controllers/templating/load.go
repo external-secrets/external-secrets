@@ -289,8 +289,12 @@ func Load(ctx context.Context, reader SourceReader, spec Spec) (*Loaded, error) 
 		}
 	}
 	inline(tpl.Data, "data", esv1.TemplateTargetData)
-	inline(tpl.Metadata.Labels, "metadata.labels", esv1.TemplateTargetLabels)
-	inline(tpl.Metadata.Annotations, "metadata.annotations", esv1.TemplateTargetAnnotations)
+	// A Manifest target copies its inline labels and annotations as the spec holds them. It
+	// always did, and rendering them would change objects that users have today.
+	if !spec.Manifest {
+		inline(tpl.Metadata.Labels, "metadata.labels", esv1.TemplateTargetLabels)
+		inline(tpl.Metadata.Annotations, "metadata.annotations", esv1.TemplateTargetAnnotations)
+	}
 
 	once := &onceReader{SourceReader: reader, configMaps: map[types.NamespacedName]*corev1.ConfigMap{}, secrets: map[types.NamespacedName]*corev1.Secret{}}
 	for i, source := range loaded.sources {
