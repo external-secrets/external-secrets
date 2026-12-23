@@ -122,6 +122,13 @@ test: generate envtest ## Run tests
 	    go test -tags $(PROVIDER) work -v -race -coverprofile cover.out
 	@$(OK) go test unit-tests
 
+.PHONY: test.sandbox
+test.sandbox: template.wasm ## Run hostile templates against the wasm renderer (too heavy under -race for "make test")
+	@$(INFO) go test hostile templates
+	@./hack/template-wasm.sh esosandboxtest engine_sandboxtest.wasm
+	go -C runtime test -tags esosandboxtest -count=1 -run '^TestHostile' ./template/v2/wasm/
+	@$(OK) go test hostile templates
+
 .PHONY: test.e2e
 test.e2e: generate ## Run e2e tests
 	@$(INFO) go test e2e-tests
@@ -165,7 +172,7 @@ provider-replaces.check: ## Ensure cross-provider dependencies use local replace
 go-directive.check: ## Ensure go directives stay at a .0 patch so consumers are not forced to bump
 	@./hack/check-go-directive.sh
 
-lint: golangci-lint provider-replaces.check go-directive.check bare-http-transport.check ## Run golangci-lint (set LINT_TARGET to run on specific module, LINT_JOBS for parallel jobs)
+lint: golangci-lint template.wasm provider-replaces.check go-directive.check bare-http-transport.check ## Run golangci-lint (set LINT_TARGET to run on specific module, LINT_JOBS for parallel jobs)
 	@if [ -n "$(LINT_TARGET)" ]; then \
 		$(INFO) Running golangci-lint on $(LINT_TARGET); \
 		(cd $(LINT_TARGET) && $(GOLANGCI_LINT) run ./...) || exit 1; \
@@ -206,9 +213,14 @@ bare-http-transport.check: ## Forbid bare http.Transport literals that bypass HT
 	@./hack/check-bare-http-transport.sh
 	@$(OK) bare http.Transport check
 
-generate: controller-gen ## Generate code and crds
+generate: controller-gen template.wasm ## Generate code and crds
 	@CONTROLLER_GEN=$(CONTROLLER_GEN) ./hack/crd.generate.sh $(BUNDLE_DIR) $(CRD_DIR)
 	@$(OK) Finished generating deepcopy and crds
+
+.PHONY: template.wasm
+template.wasm: ## Build the sandbox program that the wasm template renderer embeds
+	@./hack/template-wasm.sh
+	@$(OK) Finished building the template sandbox program
 
 # ====================================================================================
 # Local Utility

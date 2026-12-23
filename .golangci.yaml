@@ -83,6 +83,7 @@ linters:
             - github.com/spf13/cast
             - github.com/spf13/pflag
             - github.com/stretchr/testify
+            - github.com/tetratelabs/wazero
             - golang.org/x/crypto
             - k8s.io/api
             - k8s.io/apiextensions-apiserver

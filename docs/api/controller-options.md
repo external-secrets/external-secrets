@@ -46,6 +46,10 @@ reconciler.
 | `--tls-ciphers`                               | string   |         | comma separated list of tls ciphers allowed for the metrics server. This does not apply to TLS 1.3 as the ciphers are selected automatically. Insecure suites are rejected. Available suites: https://pkg.go.dev/crypto/tls#CipherSuites |
 | `--tls-min-version`                           | string   | Go default | minimum version of TLS supported for the metrics server (`1.2` or `1.3`).                                                                                       |
 | `--tls-curve-preferences`                     | strings  |         | comma separated list of TLS key exchange curves allowed for the metrics server. Use names like X25519, CurveP256, CurveP384, CurveP521, or a decimal CurveID. If omitted, Go defaults are used. |
+| `--template-renderer`                         | string   | inline  | Where the controller evaluates templates, rewrites and key filters: `wasm` or `inline`. See [Renderers](../guides/templating.md#renderers). |
+| `--template-render-timeout`                   | duration | 10s     | Time limit of one evaluation of templates, rewrites or key filters. Zero disables the limit. |
+| `--template-max-concurrent-renders`           | int      | 1       | Number of evaluations that the `wasm` renderer runs at the same time. |
+| `--template-render-memory`                    | int      | 32      | Memory in MiB of one sandbox of the `wasm` renderer, from 16 to 4096. |
 
 ### Debug-level logging
 

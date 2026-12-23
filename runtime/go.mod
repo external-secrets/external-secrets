@@ -19,6 +19,7 @@ require (
 	github.com/spf13/cast v1.10.0
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
+	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/crypto v0.62.0
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4

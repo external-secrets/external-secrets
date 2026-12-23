@@ -287,6 +287,35 @@ created at the provider.
 {% include 'template-v2-push-secret.yaml' %}
 ```
 
+## Renderers
+
+The controller evaluates three things that a spec can contain: templates, `rewrite` entries, and the key filters of a PushSecret. A renderer decides where that evaluation runs. The controller flag `--template-renderer` selects it.
+
+| Renderer | Where it evaluates | What it enforces |
+|---|---|---|
+| `inline` (default) | In the controller itself. | It checks the time limit between two templates. It cannot stop a template that is running, and it cannot limit the memory a template uses. |
+| `wasm` | In a WebAssembly sandbox inside the controller process. Each evaluation gets its own sandbox, which is destroyed afterwards. | It stops the evaluation at the time limit, even in the middle of a template, and it limits its memory. The sandbox has no network and no file system. |
+
+One evaluation is the templates of one target, or the rewrites of one `dataFrom` entry, or the key filters and rewrites of one PushSecret store.
+
+Three flags set the limits:
+
+| Flag | Default | What it limits |
+|---|---|---|
+| `--template-render-timeout` | `10s` | The time of one evaluation. With `wasm`, the time an evaluation waits for its turn does not count. Zero disables the limit. |
+| `--template-max-concurrent-renders` | `1` | The number of evaluations that `wasm` runs at the same time. `inline` ignores it. |
+| `--template-render-memory` | `32` | The memory of one `wasm` sandbox in MiB, from 16 to 4096. `inline` ignores it. |
+
+With `wasm`, evaluation uses at most `--template-max-concurrent-renders` × `--template-render-memory` of the controller's memory. If you raise `--concurrent`, raise `--template-max-concurrent-renders` with it: otherwise the reconciles wait for each other.
+
+Every template renders the same on both renderers, with these exceptions for `wasm`:
+
+- **It is slower.** Every evaluation starts a sandbox, and WebAssembly runs slower than the controller's own code. On architectures other than amd64 and arm64 it is much slower, because the sandbox program is interpreted there.
+- **A large input can reach the memory limit.** Parsing a large YAML or JSON document, for example with `fromYaml` or `fromJson`, takes many times its size. The evaluation then fails with `evaluation exceeded its memory limit (--template-render-memory)`.
+- **The local time zone comes from the `TZ` variable only.** The sandbox cannot read `/etc/localtime`. A controller without `TZ` renders local times in UTC.
+
+When an evaluation fails, the status condition and the Event name the reason, for example `template execution failed` or `evaluation exceeded its time budget (--template-render-timeout)`. They do not show the template's own error text, because that text can quote secret data.
+
 ## Helper functions
 
 !!! info inline end

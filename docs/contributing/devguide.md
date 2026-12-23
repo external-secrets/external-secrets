@@ -35,6 +35,13 @@ make test
 make lint
 ```
 
+The `wasm` template renderer embeds a WebAssembly program that git does not hold. `make build`, `make test` and `make lint` build it first. Before a plain `go build`, run `make template.wasm` once.
+
+The tests that run hostile templates against that renderer are too slow for `make test`. Run them when you change `runtime/template`:
+```console
+make test.sandbox
+```
+
 Build the documentation:
 ```shell
 make docs

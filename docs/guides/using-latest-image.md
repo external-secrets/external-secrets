@@ -29,6 +29,7 @@ helm install external-secrets external-secrets/external-secrets -f values.yaml
 ```shell
 docker build -f Dockerfile.standalone -t my-org/external-secrets:latest .
 ```
+The Dockerfile also builds the WebAssembly program that the binary embeds for its `wasm` template renderer. To build the binary without Docker, use `make build`: a plain `go build` fails until `make template.wasm` has run.
 1. Apply the `bundle.yaml`
 ```shell
 kubectl apply -f deploy/crds/bundle.yaml --server-side

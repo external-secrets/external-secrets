@@ -33,7 +33,6 @@ import (
 
 	"github.com/google/uuid"
 	bcrypt_lib "golang.org/x/crypto/bcrypt"
-	"golang.org/x/crypto/scrypt"
 )
 
 func sha512sum(input string) string {
@@ -142,7 +141,7 @@ func derivePassword(counter uint32, passwordType, password, user, site string) s
 	buffer.WriteString(user)
 
 	salt := buffer.Bytes()
-	key, err := scrypt.Key([]byte(password), salt, 32768, 8, 2, 64)
+	key, err := ScryptKey([]byte(password), salt)
 	if err != nil {
 		return fmt.Sprintf("failed to derive password: %s", err)
 	}
@@ -172,14 +171,9 @@ func generatePrivateKey(typ string) string {
 	var err error
 	switch typ {
 	case "", "rsa":
-		priv, err = rsa.GenerateKey(rand.Reader, 4096)
+		priv, err = GenerateRSAKey(4096)
 	case "dsa":
-		key := new(dsa.PrivateKey)
-		if err = dsa.GenerateParameters(&key.Parameters, rand.Reader, dsa.L2048N256); err != nil {
-			return fmt.Sprintf("failed to generate dsa params: %s", err)
-		}
-		err = dsa.GenerateKey(key, rand.Reader)
-		priv = key
+		priv, err = GenerateDSAKey()
 	case "ecdsa":
 		priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	case "ed25519":
@@ -193,6 +187,13 @@ func generatePrivateKey(typ string) string {
 
 	return string(pem.EncodeToMemory(pemBlockForKey(priv)))
 }
+
+// ScryptKeyBytes is the size of the key that ScryptKey derives.
+const ScryptKeyBytes = 64
+
+// HostResultBytes is the room the sandbox program gives the controller for a generated key.
+// The largest is an RSA key of 4096 bits: its PKCS #1 form takes about 2350 bytes.
+const HostResultBytes = 4096
 
 type DSAKeyFormat struct {
 	Version       int
@@ -329,7 +330,7 @@ func generateCertificateAuthority(
 	cn string,
 	daysValid int,
 ) (certificate, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	priv, err := GenerateRSAKey(2048)
 	if err != nil {
 		return certificate{}, errors.New("failed to generate RSA key")
 	}
@@ -376,7 +377,7 @@ func generateSelfSignedCertificate(
 	alternateDNS []interface{},
 	daysValid int,
 ) (certificate, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	priv, err := GenerateRSAKey(2048)
 	if err != nil {
 		return certificate{}, errors.New("failed to generate RSA key")
 	}
@@ -423,7 +424,7 @@ func generateSignedCertificate(
 	daysValid int,
 	ca certificate,
 ) (certificate, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	priv, err := GenerateRSAKey(2048)
 	if err != nil {
 		return certificate{}, errors.New("failed to generate RSA key")
 	}

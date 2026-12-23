@@ -11,6 +11,8 @@ ENV CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH}
 WORKDIR /app
 COPY . /app/
 RUN go mod download
+# The wasm template renderer embeds this program, and git does not hold it.
+RUN ./hack/template-wasm.sh
 RUN go build -o external-secrets main.go
 
 # Pinned release: gcr.io/distroless/static-debian13:latest (Distroless static; Debian 13)

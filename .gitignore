@@ -11,6 +11,9 @@ cover.out
 go.work
 go.work.sum
 
+# the sandbox program of the wasm template renderer, built by hack/template-wasm.sh
+runtime/template/v2/wasm/*.wasm
+
 # ignore vim swp
 *.swp
 
