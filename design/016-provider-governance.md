@@ -254,11 +254,11 @@ It signals the future removal of the provider.
     A provider can be _maintained_ and _deprecated_ (people are active but do not have the cycles to work on interface
     changes)
 
-To start the deprecation process, a maintainer will edit PROVIDEROWNERS to add the provider's deprecation information.
+To start the deprecation process, a maintainer will edit PROVIDERMETADATA to add the provider's deprecation information.
 The PR will be reviewed by maintainers.
 
 A release note will mention the deprecation for next release. 
-The change of PROVIDEROWNERS will also cause the documentation of the provider to be updated
+The change of PROVIDERMETADATA will also cause the documentation of the provider to be updated
 and deprecation status will be highly visible on the provider's landing page.
 
 No design document is necessary for a provider deprecation event.
@@ -311,7 +311,7 @@ We currently hold two places for representatives of a provider:
 - The `provider-<name>-reviewers` team may contain more names.
 
 In the future, a (machine-readable) registry (text file) will exist in our project
-current active branch to record provider's metadata: PROVIDEROWNERS.
+current active branch to record provider's metadata: PROVIDERMETADATA.
 This will serve as _unique source of truth_ for provider metadata.
 
 The text file records, per provider family:
@@ -324,7 +324,7 @@ The text file records, per provider family:
 - provider representatives list;
 - Maintenance status (Maintained, Unmaintained);
 - Deprecation date (Filled when provider is recognized as _deprecated_);
-- Introduction date (Filled after provider merge, when editing the PROVIDEROWNERS for the new provider);
+- Introduction date (Filled after provider merge, when editing the PROVIDERMETADATA for the new provider);
 - Minimum compatible ESO version ("v3.0" for our current architecture for example);
 - Maximum compatible ESO version (unset, unless if provider is deprecated);
 - Capabilities, unsupported features, flags, and feature gates (for in-tree providers only);
@@ -337,7 +337,7 @@ The text file records, per provider family:
 Upon edition of the metadata file and on a monthly schedule, a "CODEOWNERS drift test"
 (in CI) will run.
 
-This compares the CODEOWNERS file with a generated output from the PROVIDEROWNERS.
+This compares the CODEOWNERS file with a generated output from the PROVIDERMETADATA.
 If there is a difference, the test fails and highlights a problem with our CODEOWNERS.
 
 #### `provider-<name>-reviewers` team first review
@@ -390,7 +390,7 @@ security, architecture, compatibility, and quality goals.
 
 This partially solves the piling up of PRs.
 
-### Stripping the "Provider Stability and Support" page
+### "Provider Stability and Support" page changes
 
 While this page is at the top level, it is quite hidden inside from the
 user's perspective.
@@ -398,11 +398,20 @@ user's perspective.
 A user who wants to configure a provider will look at the provider's page,
 not at the "Provider Stability and Support".
 
-Instead, we should therefore start each provider page with a standardized metadata
+Instead, we will therefore start each provider page with a standardized metadata
 note, explaining the provider status.
 
 This means introducing a documentation generator, editing each provider's
-documentation, regenerating its metadata on such paged based on PROVIDEROWNERS.
+documentation, regenerating its metadata on such paged based on PROVIDERMETADATA.
+
+The "Provider Stability and Support" gets updated:
+
+- We remove the table "Provider Stability and Support Level" as it is now
+  duplicate with providers' documentation;
+- We update the table "Provider Feature Support" to ensure each provider is accurate:
+  - The features are generated from PROVIDERSMETADATA
+  - The first column containing the provider name will add a link to the provider's
+    documentation page.
 
 ## The governance
 
@@ -415,7 +424,7 @@ time, as the provider might become a security risk. The process is the following
 - Wait for a month;
 - If no new provider representative, announce removal for next major release;
 - Remove unmaintained provider code, highlight as breaking change;
-- Adapt PROVIDEROWNERS to include removal date;
+- Adapt PROVIDERMETADATA to include removal date;
 - Release with increased major version.
 
 This process can be stopped any time by a maintainer or new provider representative.
@@ -464,7 +473,7 @@ section "Updated definition: "Deprecated" status for providers"
 #### Auditing Provider capabilities (in-tree providers)
 
 The auditor will compare the code declared capabilities (or from the API)
-with what's declared in the PROVIDEROWNERS file.
+with what's declared in the PROVIDERMETADATA file.
 
 Any drift is reported to the audit issue.
 
@@ -483,7 +492,7 @@ If a question arrives for an out-of-tree provider implementation, we will simply
 asking the user to reach the out-of-tree provider's point of contact (or their
 kubernetes distribution support if applicable).
 
-We will accept PRs that change PROVIDEROWNERS metadata about conformance/version
+We will accept PRs that change PROVIDERMETADATA metadata about conformance/version
 supportability, and request our provider representatives to intervene.
 
 ## Drawbacks
@@ -497,7 +506,7 @@ those drawbacks are acceptable.
 
 ## Acceptance Criteria
 
-- We have added the PROVIDEROWNERS file
+- We have added the PROVIDERMETADATA file
 - We have added CI jobs
 - We have added generators
 - We have audited current `provider-<name>-reviewers`
