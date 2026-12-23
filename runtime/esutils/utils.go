@@ -547,8 +547,8 @@ func NetworkValidate(endpoint string, timeout time.Duration) error {
 		port = "443"
 	}
 
-	url := fmt.Sprintf("%v:%v", host, port)
-	conn, err := net.DialTimeout("tcp", url, timeout)
+	address := net.JoinHostPort(host, port)
+	conn, err := net.DialTimeout("tcp", address, timeout)
 	if err != nil {
 		return fmt.Errorf("error accessing external store: %w", err)
 	}

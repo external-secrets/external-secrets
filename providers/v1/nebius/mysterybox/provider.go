@@ -88,9 +88,12 @@ type Provider struct {
 	mysteryboxClientsCacheMutex sync.Mutex
 }
 
-// Capabilities returns the capabilities of the secret store, indicating it is read-only.
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+	}
 }
 
 // NewClient creates and returns a new SecretsClient for the specified SecretStore and namespace context.

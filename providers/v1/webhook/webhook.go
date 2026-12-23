@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -55,9 +56,16 @@ type WebHook struct {
 	url       string
 }
 
-// Capabilities return the provider-supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadWrite
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityPushSecret,
+		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
+		esv1.CapabilityValidate,
+	}
 }
 
 // NewClient creates a new WebHook client for accessing secrets.
@@ -117,7 +125,7 @@ func (w *WebHook) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRem
 
 	escapedData := map[string]map[string]string{
 		"remoteRef": {
-			"remoteKey": remoteRef.GetRemoteKey(),
+			"remoteKey": url.QueryEscape(remoteRef.GetRemoteKey()),
 		},
 	}
 

@@ -10,6 +10,11 @@ Features, bugs and any issues regarding the documentation should be filed as
 [GitHub Issue](https://github.com/external-secrets/external-secrets/issues) in
 our repository.
 
+Every pull request must be linked to a triaged issue, so open the issue before
+you start working on a change. New issues get the `triage/pending-triage` label;
+an issue is triaged once a maintainer has removed it. Wait for triage before
+starting the work.
+
 ## Issues and pull requests labels
 
 We have [our github labels](https://github.com/external-secrets/external-secrets/labels) to help classify the issues and pull requests.
@@ -47,7 +52,7 @@ The use of the right semantics helps the maintaining team to classify your PR ef
 
 Merging a pull request only happens when:
 
-* there is ideally an issue that documents the problem or feature in depth.
+* it is linked to a triaged issue that documents the problem or feature in depth.
 * code has a reasonable amount of test coverage
 * tests pass
 * At least one review approves the change
@@ -57,6 +62,8 @@ We're using the pull request `assignee` feature to track who is responsible
 for the lifecycle of the PR: review, merging, ping on inactivity, close.
 We close pull requests or issues if there is no response from the author for
 a period of time. Feel free to reopen if you want to get back on it.
+
+Pull requests that are not linked to a triaged issue are closed on sight.
 
 Pull requests are also closed automatically on open or reopen if their
 description has dropped a section from `.github/pull_request_template.md`.
@@ -113,12 +120,15 @@ These tests are time intensive (~20-45min) and must be triggered manually by
 a maintainer when a particular provider or authentication mechanism was changed:
 
 ```
-/ok-to-test-managed sha=xxxxxx provider=aws
+/ok-to-test-managed sha=<full_commit_hash> provider=aws
 # or
-/ok-to-test-managed sha=xxxxxx provider=gcp
+/ok-to-test-managed sha=<full_commit_hash> provider=gcp
 # or
-/ok-to-test-managed sha=xxxxxx provider=azure
+/ok-to-test-managed sha=<full_commit_hash> provider=azure
 ```
+
+`sha` must be the full commit hash of the current head of the PR. That exact commit
+is the one checked out and tested; a command without it, or with any other commit, is rejected.
 
 Both tests can run in parallel. Once started they add a dynamic GitHub check `integration-managed-(gcp|aws|azure)` to the PR that triggered the test.
 
