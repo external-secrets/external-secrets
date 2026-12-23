@@ -19,47 +19,45 @@ package client
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/google/uuid"
 	api "github.com/yandex-cloud/go-genproto/yandex/cloud/lockbox/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
-
-	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
 )
 
 // Fake implementation of LockboxClient.
 type fakeLockboxClient struct {
 	fakeLockboxServer *FakeLockboxServer
+	authorizedKey     *iamkey.Key
 }
 
-// NewFakeLockboxClient creates a new fake LockboxClient.
-func NewFakeLockboxClient(fakeLockboxServer *FakeLockboxServer) LockboxClient {
-	return &fakeLockboxClient{fakeLockboxServer}
+// NewFakeLockboxClient creates a new fake LockboxClient acting on behalf of the given authorized key.
+func NewFakeLockboxClient(fakeLockboxServer *FakeLockboxServer, authorizedKey *iamkey.Key) LockboxClient {
+	return &fakeLockboxClient{fakeLockboxServer, authorizedKey}
 }
 
-func (c *fakeLockboxClient) GetPayloadEntries(_ context.Context, iamToken, secretID, versionID string) ([]*api.Payload_Entry, error) {
-	return c.fakeLockboxServer.getEntries(iamToken, secretID, versionID)
+func (c *fakeLockboxClient) GetPayloadEntries(_ context.Context, secretID, versionID string) ([]*api.Payload_Entry, error) {
+	return c.fakeLockboxServer.getEntries(c.authorizedKey, secretID, versionID)
 }
 
-func (c *fakeLockboxClient) GetExPayload(_ context.Context, iamToken, folderID, name, versionID string) (map[string][]byte, error) {
-	return c.fakeLockboxServer.getExPayload(iamToken, folderID, name, versionID)
+func (c *fakeLockboxClient) GetExPayload(_ context.Context, folderID, name, versionID string) (map[string][]byte, error) {
+	return c.fakeLockboxServer.getExPayload(c.authorizedKey, folderID, name, versionID)
+}
+
+func (c *fakeLockboxClient) Close(_ context.Context) error {
+	return nil
 }
 
 // FakeLockboxServer fakes Yandex Lockbox service backend.
 type FakeLockboxServer struct {
 	secretMap        map[secretKey]secretValue               // secret specific data
 	versionMap       map[versionKey]versionValue             // version specific data
-	tokenMap         map[tokenKey]tokenValue                 // token specific data
 	folderAndNameMap map[folderAndNameKey]folderAndNameValue // folderAndName specific data
 
-	tokenExpirationDuration time.Duration
-	clock                   clock.Clock
-	logger                  logr.Logger
+	logger logr.Logger
 }
 
 type secretKey struct {
@@ -88,24 +86,12 @@ type folderAndNameValue struct {
 	secretID string
 }
 
-type tokenKey struct {
-	token string
-}
-
-type tokenValue struct {
-	authorizedKey *iamkey.Key
-	expiresAt     time.Time
-}
-
 // NewFakeLockboxServer creates a new FakeLockboxServer.
-func NewFakeLockboxServer(clock clock.Clock, tokenExpirationDuration time.Duration) *FakeLockboxServer {
+func NewFakeLockboxServer() *FakeLockboxServer {
 	return &FakeLockboxServer{
-		secretMap:               make(map[secretKey]secretValue),
-		versionMap:              make(map[versionKey]versionValue),
-		tokenMap:                make(map[tokenKey]tokenValue),
-		folderAndNameMap:        make(map[folderAndNameKey]folderAndNameValue),
-		tokenExpirationDuration: tokenExpirationDuration,
-		clock:                   clock,
+		secretMap:        make(map[secretKey]secretValue),
+		versionMap:       make(map[versionKey]versionValue),
+		folderAndNameMap: make(map[folderAndNameKey]folderAndNameValue),
 	}
 }
 
@@ -136,37 +122,21 @@ func (s *FakeLockboxServer) AddVersion(secretID string, entries ...*api.Payload_
 	return versionID
 }
 
-// NewIamToken creates a new IAM token for the given authorized key.
-// The token is valid for the duration configured in FakeLockboxServer.
-func (s *FakeLockboxServer) NewIamToken(authorizedKey *iamkey.Key) *ydxcommon.IamToken {
-	token := uuid.NewString()
-	expiresAt := s.clock.CurrentTime().Add(s.tokenExpirationDuration)
-	s.tokenMap[tokenKey{token}] = tokenValue{authorizedKey, expiresAt}
-	return &ydxcommon.IamToken{Token: token, ExpiresAt: expiresAt}
-}
-
-func (s *FakeLockboxServer) getEntries(iamToken, secretID, versionID string) ([]*api.Payload_Entry, error) {
+func (s *FakeLockboxServer) getEntries(authorizedKey *iamkey.Key, secretID, versionID string) ([]*api.Payload_Entry, error) {
 	if _, ok := s.secretMap[secretKey{secretID}]; !ok {
 		return nil, errors.New("secret not found")
 	}
 	if _, ok := s.versionMap[versionKey{secretID, versionID}]; !ok {
 		return nil, errors.New("version not found")
 	}
-	if _, ok := s.tokenMap[tokenKey{iamToken}]; !ok {
-		return nil, errors.New("unauthenticated")
-	}
-
-	if s.tokenMap[tokenKey{iamToken}].expiresAt.Before(s.clock.CurrentTime()) {
-		return nil, errors.New("iam token expired")
-	}
-	if !cmp.Equal(s.tokenMap[tokenKey{iamToken}].authorizedKey, s.secretMap[secretKey{secretID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
+	if !cmp.Equal(authorizedKey, s.secretMap[secretKey{secretID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
 		return nil, errors.New("permission denied")
 	}
 
 	return s.versionMap[versionKey{secretID, versionID}].entries, nil
 }
 
-func (s *FakeLockboxServer) getExPayload(iamToken, folderID, name, versionID string) (map[string][]byte, error) {
+func (s *FakeLockboxServer) getExPayload(authorizedKey *iamkey.Key, folderID, name, versionID string) (map[string][]byte, error) {
 	if _, ok := s.folderAndNameMap[folderAndNameKey{folderID, name}]; !ok {
 		return nil, errors.New("secret not found")
 	}
@@ -174,11 +144,7 @@ func (s *FakeLockboxServer) getExPayload(iamToken, folderID, name, versionID str
 	if _, ok := s.versionMap[versionKey{secretID, versionID}]; !ok {
 		return nil, errors.New("version not found")
 	}
-
-	if s.tokenMap[tokenKey{iamToken}].expiresAt.Before(s.clock.CurrentTime()) {
-		return nil, errors.New("iam token expired")
-	}
-	if !cmp.Equal(s.tokenMap[tokenKey{iamToken}].authorizedKey, s.secretMap[secretKey{secretID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
+	if !cmp.Equal(authorizedKey, s.secretMap[secretKey{secretID}].expectedAuthorizedKey, cmpopts.IgnoreUnexported(iamkey.Key{})) {
 		return nil, errors.New("permission denied")
 	}
 	entries := s.versionMap[versionKey{secretID, versionID}].entries

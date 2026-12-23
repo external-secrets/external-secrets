@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// Package iamtokencreator obtains Yandex Cloud IAM tokens through workload identity federation.
 package iamtokencreator
 
 import (
@@ -29,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yandex-cloud/go-sdk/v2/credentials"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -36,36 +38,29 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
 	"github.com/external-secrets/external-secrets/runtime/oidc"
 )
 
 const defaultTokenExchangeURL = "https://auth.yandex.cloud/oauth/token"
 
-var _ Creator = (*WorkloadIdentity)(nil)
+var _ credentials.NonExchangeableCredentials = (*WorkloadIdentity)(nil)
 
 // WorkloadIdentity exchanges a Kubernetes service account token for an IAM token.
+// The SDK calls IAMToken again once the previous token expires.
 type WorkloadIdentity struct {
-	clock        clock.Clock
-	client       *http.Client
-	key          workloadIdentityKey
-	subjectToken string
+	kube           kclient.Client
+	client         *http.Client
+	serviceAccount types.NamespacedName
+	audiences      []string
+	cloudSA        string
+	endpoint       string
 }
 
-type workloadIdentityKey struct {
-	kubernetesSA types.NamespacedName
-	cloudSA      string
-	audiences    string
-	endpoint     string
-}
-
-// NewWorkloadIdentity requests a Kubernetes service account token for the store's identity.
+// NewWorkloadIdentity creates credentials for the store's identity.
 func NewWorkloadIdentity(
-	ctx context.Context,
 	kube kclient.Client,
 	store esv1.GenericStore,
 	auth *esv1.YandexWorkloadIdentity,
-	clk clock.Clock,
 	transport http.RoundTripper,
 ) (*WorkloadIdentity, error) {
 	endpoint, err := tokenExchangeURL(auth.TokenExchangeEndpoint)
@@ -76,17 +71,14 @@ func NewWorkloadIdentity(
 	if err != nil {
 		return nil, err
 	}
-	subjectToken, err := requestServiceAccountToken(ctx, kube, serviceAccount, auth.ServiceAccountRef.Audiences)
-	if err != nil {
-		return nil, err
-	}
-	key := workloadIdentityKey{
-		kubernetesSA: serviceAccount,
-		cloudSA:      auth.IAMServiceAccountID,
-		audiences:    fmt.Sprintf("%q", auth.ServiceAccountRef.Audiences),
-		endpoint:     endpoint,
-	}
-	return &WorkloadIdentity{clock: clk, client: newTokenExchangeClient(transport), key: key, subjectToken: subjectToken}, nil
+	return &WorkloadIdentity{
+		kube:           kube,
+		client:         newTokenExchangeClient(transport),
+		serviceAccount: serviceAccount,
+		audiences:      auth.ServiceAccountRef.Audiences,
+		cloudSA:        auth.IAMServiceAccountID,
+		endpoint:       endpoint,
+	}, nil
 }
 
 // ValidateWorkloadIdentity checks the identity fields and the service account namespace for the store kind.
@@ -105,21 +97,28 @@ func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkload
 	return err
 }
 
-// CacheKey identifies both service accounts, the audiences, and the exchange endpoint.
-func (c *WorkloadIdentity) CacheKey() CacheKey {
-	return c.key
+// YandexCloudAPICredentials marks WorkloadIdentity as SDK credentials.
+func (*WorkloadIdentity) YandexCloudAPICredentials() {}
+
+// IAMToken requests a fresh Kubernetes service account token and exchanges it for an IAM token.
+func (c *WorkloadIdentity) IAMToken(ctx context.Context) (*credentials.CredentialsToken, error) {
+	subjectToken, err := requestServiceAccountToken(ctx, c.kube, c.serviceAccount, c.audiences)
+	if err != nil {
+		return nil, err
+	}
+	return c.exchange(ctx, subjectToken)
 }
 
-// Create exchanges the Kubernetes JWT as specified by https://yandex.cloud/en/docs/iam/operations/wlif/setup-wlif.
-func (c *WorkloadIdentity) Create(ctx context.Context) (*Token, error) {
+// exchange exchanges the Kubernetes JWT as specified by https://yandex.cloud/en/docs/iam/operations/wlif/setup-wlif.
+func (c *WorkloadIdentity) exchange(ctx context.Context, subjectToken string) (*credentials.CredentialsToken, error) {
 	form := url.Values{
 		"grant_type":           {"urn:ietf:params:oauth:grant-type:token-exchange"},
 		"subject_token_type":   {"urn:ietf:params:oauth:token-type:id_token"},
 		"requested_token_type": {"urn:ietf:params:oauth:token-type:access_token"},
-		"subject_token":        {c.subjectToken},
-		"audience":             {c.key.cloudSA},
+		"subject_token":        {subjectToken},
+		"audience":             {c.cloudSA},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.key.endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +142,10 @@ func (c *WorkloadIdentity) Create(ctx context.Context) (*Token, error) {
 		}
 		return nil, errors.New(message)
 	}
-	return c.parseTokenExchangeResponse(resp.Body)
+	return parseTokenExchangeResponse(resp.Body)
 }
 
-func (c *WorkloadIdentity) parseTokenExchangeResponse(body io.Reader) (*Token, error) {
+func parseTokenExchangeResponse(body io.Reader) (*credentials.CredentialsToken, error) {
 	var result struct {
 		AccessToken string `json:"access_token"`
 		TokenType   string `json:"token_type"`
@@ -159,12 +158,7 @@ func (c *WorkloadIdentity) parseTokenExchangeResponse(body io.Reader) (*Token, e
 		result.ExpiresIn <= 0 || result.ExpiresIn > math.MaxInt64/int64(time.Second) {
 		return nil, errors.New("invalid token or lifetime in Yandex IAM token exchange response")
 	}
-	return &Token{Token: result.AccessToken, ExpiresAt: c.clock.CurrentTime().Round(0).Add(time.Duration(result.ExpiresIn) * time.Second)}, nil
-}
-
-func (k workloadIdentityKey) String() string {
-	return fmt.Sprintf("workload identity: Kubernetes service account %s, audiences %s, Yandex Cloud service account %s",
-		k.kubernetesSA, k.audiences, k.cloudSA)
+	return &credentials.CredentialsToken{Token: result.AccessToken, ExpiresAt: time.Now().Round(0).Add(time.Duration(result.ExpiresIn) * time.Second)}, nil
 }
 
 func serviceAccountName(store esv1.GenericStore, ref esmeta.ServiceAccountSelector) (types.NamespacedName, error) {

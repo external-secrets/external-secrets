@@ -24,9 +24,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 	authv1 "k8s.io/api/authentication/v1"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -35,7 +33,6 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
@@ -51,6 +48,7 @@ func TestWorkloadIdentityToken(t *testing.T) {
 		ServiceAccountRef:   esmeta.ServiceAccountSelector{Name: "reader", Audiences: []string{"eso"}},
 	}
 	allowed := true
+	tokenRequests := 0
 	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
 		SubResourceCreate: func(_ context.Context, _ kclient.Client, sub string, sa, body kclient.Object, _ ...kclient.SubResourceCreateOption) error {
 			require.Equal(t, "token", sub)
@@ -62,19 +60,18 @@ func TestWorkloadIdentityToken(t *testing.T) {
 			if !allowed {
 				return errors.New("forbidden")
 			}
-			req.Status.Token = "jwt+test"
+			tokenRequests++
+			req.Status.Token = fmt.Sprintf("jwt+test-%d", tokenRequests)
 			return nil
 		},
 	}).Build()
-	now := clock.NewFakeClock()
 	exchanges := 0
-	tokens := newIAMTokenCache(logr.Discard(), now)
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, wantEndpoint, req.URL.String())
 		require.Equal(t, http.MethodPost, req.Method)
 		require.Equal(t, "application/x-www-form-urlencoded", req.Header.Get("Content-Type"))
 		require.NoError(t, req.ParseForm())
-		require.Equal(t, "jwt+test", req.PostForm.Get("subject_token"))
+		require.Equal(t, fmt.Sprintf("jwt+test-%d", tokenRequests), req.PostForm.Get("subject_token"))
 		require.Equal(t, auth.IAMServiceAccountID, req.PostForm.Get("audience"))
 		require.Equal(t, "urn:ietf:params:oauth:grant-type:token-exchange", req.PostForm.Get("grant_type"))
 		require.Equal(t, "urn:ietf:params:oauth:token-type:id_token", req.PostForm.Get("subject_token_type"))
@@ -83,39 +80,29 @@ func TestWorkloadIdentityToken(t *testing.T) {
 		body := fmt.Sprintf(`{"access_token":"iam-%d","token_type":"Bearer","expires_in":3600}`, exchanges)
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	workloadIdentityToken := func() (*IamToken, error) {
-		creator, err := iamtokencreator.NewWorkloadIdentity(t.Context(), kube, store, auth, now, transport)
-		if err != nil {
-			return nil, err
-		}
-		return tokens.getOrCreate(t.Context(), creator)
-	}
+	creds, err := iamtokencreator.NewWorkloadIdentity(kube, store, auth, transport)
+	require.NoError(t, err)
 	get := func(want string) {
 		t.Helper()
-		token, err := workloadIdentityToken()
+		token, err := creds.IAMToken(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, want, token.Token)
 	}
+	// The SDK keeps one credentials value per store and calls IAMToken on every refresh,
+	// so each call must mint a fresh Kubernetes token instead of reusing an expired one.
 	get("iam-1")
-	get("iam-1")
+	get("iam-2")
 	allowed = false
-	_, err := workloadIdentityToken()
+	_, err = creds.IAMToken(t.Context())
 	require.ErrorContains(t, err, "forbidden")
 	allowed = true
-	now.AddDuration(time.Hour)
-	get("iam-2")
-	auth.ServiceAccountRef.Audiences = []string{"other"}
 	get("iam-3")
-	store.Name = "another-store"
-	get("iam-3")
-	auth.ServiceAccountRef.Name = "writer"
-	get("iam-4")
-	auth.IAMServiceAccountID = "other-cloud-sa"
-	get("iam-5")
+
 	wantEndpoint = "https://kz.auth.yandex.cloud:443/oauth/token"
 	auth.TokenExchangeEndpoint = "kz.auth.yandex.cloud:443"
-	get("iam-6")
-	get("iam-6")
+	creds, err = iamtokencreator.NewWorkloadIdentity(kube, store, auth, transport)
+	require.NoError(t, err)
+	get("iam-4")
 }
 
 func TestWorkloadIdentityValidation(t *testing.T) {
