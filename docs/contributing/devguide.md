@@ -13,7 +13,8 @@ _Note: many of the `make` commands use [yq](https://github.com/mikefarah/yq), ve
 Our helm chart is tested using `helm-unittest`. You will need it to run tests locally if you modify the helm chart.
 Run `make helm` to install the same pinned Helm 4 binary used by CI in `bin/`, replacing any existing binary
 with a different version. Helm chart make targets use that binary. `helm-unittest` installs from a signed release
-with a pinned signing-key fingerprint (requires `curl` and `gpg`). `make helm.schema.update` uses `helm-values-schema-json`, which does not publish provenance files, so its
+with a pinned signing-key fingerprint (requires `curl` and `gpg`). The key is cached in `bin/`, so `make helm.test`
+needs no network once Helm and the plugin are installed. `make helm.schema.update` uses `helm-values-schema-json`, which does not publish provenance files, so its
 installation explicitly skips signature verification.
 
 ```shell

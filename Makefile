@@ -265,13 +265,15 @@ helm.schema.plugin: helm
 HELM_UNITTEST_PLUGIN_VER := 1.2.1
 HELM_UNITTEST_SIGNED_URL := https://github.com/helm-unittest/helm-unittest/releases/download/v$(HELM_UNITTEST_PLUGIN_VER)/unittest-$(HELM_UNITTEST_PLUGIN_VER).tgz
 # Pin the release signing key, not just the URL from which it is fetched.
+# The key is cached in bin/ to verify offline; its fingerprint is checked on every run.
 HELM_UNITTEST_KEY_FINGERPRINT := 853008CD0B0A5A2DA04FF8A5616AD47F65B54AC7
 helm.unittest.plugin: helm
 	@v=$$($(HELM) plugin list | awk '$$1=="unittest"{print $$2}'); \
-	keyring=$$(mktemp); trap 'rm -f "$$keyring"' EXIT; \
-	curl -fsSL https://raw.githubusercontent.com/helm-unittest/helm-unittest/v$(HELM_UNITTEST_PLUGIN_VER)/public-key.asc | gpg --dearmor > "$$keyring"; \
-	fingerprints=$$(gpg --show-keys --with-colons "$$keyring" | awk -F: '$$1=="fpr"{print $$10}'); \
-	test "$$fingerprints" = "$(HELM_UNITTEST_KEY_FINGERPRINT)"; \
+	keyring="$(LOCALBIN)/helm-unittest.gpg"; \
+	fpr() { gpg --show-keys --with-colons "$$keyring" 2>/dev/null | awk -F: '$$1=="fpr"{print $$10}'; }; \
+	[ "$$(fpr)" = "$(HELM_UNITTEST_KEY_FINGERPRINT)" ] || \
+		curl -fsSL https://raw.githubusercontent.com/helm-unittest/helm-unittest/v$(HELM_UNITTEST_PLUGIN_VER)/public-key.asc | gpg --dearmor > "$$keyring"; \
+	test "$$(fpr)" = "$(HELM_UNITTEST_KEY_FINGERPRINT)"; \
 	data_home=$$($(HELM) env | awk -F= '$$1=="HELM_DATA_HOME"{gsub(/"/, "", $$2); print $$2}'); \
 	if [ "$$v" = "$(HELM_UNITTEST_PLUGIN_VER)" ] && \
 		$(HELM) plugin verify "$$data_home/plugins/unittest-$(HELM_UNITTEST_PLUGIN_VER).tgz" --keyring "$$keyring" >/dev/null 2>&1; then \
