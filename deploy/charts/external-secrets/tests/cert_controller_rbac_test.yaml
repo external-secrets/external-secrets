@@ -186,6 +186,61 @@ tests:
                 - "get"
                 - "update"
                 - "patch"
+  - it: should keep metrics auth reviews in the ClusterRole and the Role in the release namespace with scopedRBAC
+    release:
+      namespace: eso
+    set:
+      scopedRBAC: true
+      scopedNamespace: tenant
+      certController:
+        metrics:
+          listen:
+            auth:
+              enabled: true
+            secure:
+              enabled: true
+    asserts:
+      - hasDocuments:
+          count: 4
+      - documentSelector:
+          path: kind
+          value: ClusterRole
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - "authentication.k8s.io"
+            resources:
+              - "tokenreviews"
+            verbs:
+              - "create"
+      - documentSelector:
+          path: kind
+          value: ClusterRole
+        contains:
+          path: rules
+          content:
+            apiGroups:
+              - "authorization.k8s.io"
+            resources:
+              - "subjectaccessreviews"
+            verbs:
+              - "create"
+      - documentSelector:
+          path: kind
+          value: Role
+        equal:
+          path: metadata.namespace
+          value: eso
+      - documentSelector:
+          path: kind
+          value: Role
+        notContains:
+          path: rules
+          content:
+            resources:
+              - "tokenreviews"
+          any: true
   - it: should not render RBAC when cert-manager is used for the webhook
     set:
       webhook:
