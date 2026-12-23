@@ -87,6 +87,16 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 // execute runs one parsed template and says why it failed, if it did.
+func (e Engine) newTemplate() *template.Template {
+	return template.New("t").Option("missingkey=error").Funcs(tplFuncs).Delims(e.LeftDelim, e.RightDelim)
+}
+
+// namesTemplates says whether a template may define or call a named template. The three
+// actions that do are spelled with these words, so a text without them cannot.
+func namesTemplates(text string) bool {
+	return strings.Contains(text, "define") || strings.Contains(text, "template") || strings.Contains(text, "block")
+}
+
 func execute(t *template.Template, data any) ([]byte, tpldiag.Code) {
 	out, err := ExecuteTemplate(t, data)
 	switch {
@@ -266,6 +276,9 @@ func (e Engine) run(ctx context.Context, providerData map[string][]byte, templat
 		data[k] = string(v)
 	}
 
+	// Giving a template its functions costs far more than parsing a short one, so the
+	// templates of one render share one table of functions: see BenchmarkRender.
+	var shared *template.Template
 	parsed := make(map[string]*template.Template)
 	total := 0
 	for i, t := range templates {
@@ -275,9 +288,19 @@ func (e Engine) run(ctx context.Context, providerData map[string][]byte, templat
 		}
 		tmpl, ok := parsed[t.Text]
 		if !ok {
+			// Templates that share their functions share their named templates too. One that
+			// may define or call a named template therefore keeps a table of its own.
+			switch {
+			case namesTemplates(t.Text):
+				tmpl = e.newTemplate()
+			case shared == nil:
+				shared = e.newTemplate()
+				tmpl = shared
+			default:
+				tmpl = shared.New("t")
+			}
 			var err error
-			tmpl, err = template.New("t").Option("missingkey=error").Funcs(tplFuncs).Delims(e.LeftDelim, e.RightDelim).Parse(t.Text)
-			if err != nil {
+			if tmpl, err = tmpl.Parse(t.Text); err != nil {
 				return fail(i, tpldiag.Parse)
 			}
 			parsed[t.Text] = tmpl

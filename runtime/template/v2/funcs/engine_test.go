@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"text/template"
@@ -112,6 +113,37 @@ func TestRenderTotalLimit(t *testing.T) {
 	index, code := failure(t, err)
 	assert.Equal(t, 3, index)
 	assert.Equal(t, tpldiag.OutputLimit, code)
+}
+
+// TestRenderKeepsNamedTemplatesApart checks that the templates of one render share their
+// functions and nothing else: a named template stays with the template that defines it.
+func TestRenderKeepsNamedTemplatesApart(t *testing.T) {
+	values := func(key, text string) render.Template {
+		return render.Template{Text: text, Target: render.TargetData, Key: key, TemplateAs: render.Values}
+	}
+	user := map[string][]byte{"user": []byte("admin")}
+	a := values("a", `{{ define "helper" }}from a{{ end }}{{ template "helper" }}`)
+	b := values("b", `{{ define "helper" }}from b{{ end }}{{ template "helper" }}`)
+	plain := values("plain", "{{ .user }}")
+
+	data, _, _, err := Engine{}.RenderSecret(t.Context(), user, []render.Template{
+		plain, a, values("upper", "{{ .user | upper }}"), b,
+		values("block", `{{ block "helper" . }}from the block{{ end }}`), values("empty", ""), a,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, render.TemplatedData{
+		"plain": []byte("admin"), "a": []byte("from a"), "upper": []byte("ADMIN"), "b": []byte("from b"),
+		"block": []byte("from the block"), "empty": nil,
+	}, data)
+
+	// No template can call what another one defines, whichever comes first.
+	caller := values("caller", `{{ template "helper" }}`)
+	for _, templates := range [][]render.Template{{a, plain, caller}, {caller, a}} {
+		_, _, _, err = Engine{}.RenderSecret(t.Context(), user, templates)
+		index, code := failure(t, err)
+		assert.Equal(t, slices.Index(templates, caller), index)
+		assert.Equal(t, tpldiag.Execute, code)
+	}
 }
 
 // TestRenderBoundsWhatYAMLAliasesExpandTo checks the outputs that the engine parses as YAML: a

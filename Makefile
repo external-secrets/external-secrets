@@ -129,6 +129,15 @@ test.sandbox: template.wasm ## Run hostile templates against the wasm renderer (
 	go -C runtime test -tags esosandboxtest -count=1 -run '^TestHostile' ./template/v2/wasm/
 	@$(OK) go test hostile templates
 
+# BENCH selects the benchmarks to run, as a regular expression.
+BENCH ?= .
+
+.PHONY: bench.template
+bench.template: template.wasm ## Benchmark the template renderers, without the race detector of "make test" (set BENCH to select benchmarks)
+	@$(INFO) go test template benchmarks
+	go -C runtime test -count=1 -run '^$$' -bench '$(value BENCH)' -benchmem ./template/v2/wasm/
+	@$(OK) go test template benchmarks
+
 .PHONY: test.e2e
 test.e2e: generate ## Run e2e tests
 	@$(INFO) go test e2e-tests

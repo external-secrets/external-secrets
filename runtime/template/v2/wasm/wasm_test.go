@@ -48,7 +48,7 @@ var compiled = sync.OnceValues(func() (*Renderer, error) {
 
 // limited returns a renderer with its own slots and limits, on the sandbox program that
 // compiled built. Without a memory size it has the one of compiled.
-func limited(t *testing.T, options Options) *Renderer {
+func limited(t testing.TB, options Options) *Renderer {
 	t.Helper()
 	shared, err := compiled()
 	require.NoError(t, err)

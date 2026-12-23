@@ -42,6 +42,12 @@ The tests that run hostile templates against that renderer are too slow for `mak
 make test.sandbox
 ```
 
+`make test` runs under the race detector, so it cannot measure the renderers. Their benchmarks have their own target. Set `BENCH` to a regular expression to run only some of them:
+```console
+make bench.template
+make bench.template BENCH='Render/wasm'
+```
+
 Build the documentation:
 ```shell
 make docs
