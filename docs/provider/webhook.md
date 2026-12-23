@@ -165,6 +165,39 @@ data:
 Custom certificate authorities configured with `caBundle` or `caProvider` are used with
 NTLM authentication as well.
 
+### ETag revalidation
+
+If your endpoint returns an `ETag`, set `spec.provider.webhook.cache: {}` on a
+`SecretStore` or `ClusterSecretStore` to enable conditional GETs. Caching is disabled
+by default. To override the defaults, set these fields under `webhook`:
+
+```yaml
+cache:
+  ttl: 5m
+  maxSize: 100
+```
+
+The provider still contacts the endpoint on every refresh. It sends `If-None-Match`
+when it has a matching cached response. A `304 Not Modified` reuses the cached body;
+a `200 OK` supplies the latest value. This works with multiple `data` and `dataFrom.extract`
+entries and with target templates. The controller can also recreate a deleted Secret
+from revalidated responses. A backend error never falls back to cached data.
+
+The cache retains **full response bodies in memory**, including fields that `jsonPath`
+does not select. All `ExternalSecrets` and namespaces using the store share its `maxSize`
+entries, one per distinct request, so set `maxSize` to at least the number of distinct
+requests the store serves. A smaller cache evicts entries before they can be reused.
+`maxSize` limits the number of entries, not their size: each entry can hold up to
+`--webhook-provider-max-response-size` bytes (10 MiB by default).
+
+Set `ttl` longer than the refresh interval to allow reuse. After expiry, eviction or
+an operator restart, the next request fetches the full response. Removing `cache` from
+the store releases its cached responses.
+
+Only GET requests without a body or user-supplied `If-None-Match` or `If-Modified-Since`
+headers are eligible. Redirects do not reuse cached responses. A `304` without a matching
+operator-managed validator is an error, including for webhook generators.
+
 ### HTTP response limit
 
 Successful response bodies are limited to 10 MiB. A larger response fails reconciliation

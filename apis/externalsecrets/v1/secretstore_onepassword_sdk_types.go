@@ -40,13 +40,14 @@ type IntegrationInfo struct {
 
 // CacheConfig configures client-side caching for read operations.
 type CacheConfig struct {
-	// TTL is the time-to-live for cached secrets.
+	// TTL is the time-to-live for cached entries.
 	// Format: duration string (e.g., "5m", "1h", "30s")
 	// +kubebuilder:default="5m"
 	// +optional
 	TTL metav1.Duration `json:"ttl,omitempty"`
 
-	// MaxSize is the maximum number of secrets to cache.
+	// MaxSize is the maximum number of entries to cache. For the webhook
+	// provider, an entry is one response, which can contain several secrets.
 	// When the cache is full, least-recently-used entries are evicted.
 	// +kubebuilder:default=100
 	// +kubebuilder:validation:Minimum=1

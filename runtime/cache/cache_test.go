@@ -168,3 +168,17 @@ func TestCacheEvict(t *testing.T) {
 	c.Add("", Key{Name: "bar"}, client{})
 	assert.True(t, cleanupCalled)
 }
+
+func TestCacheRemove(t *testing.T) {
+	var cleaned []client
+	c := Must(1, func(value client) {
+		cleaned = append(cleaned, value)
+	})
+	c.Add("v1", cacheKey, client{id: 1})
+
+	c.Remove(cacheKey)
+	c.Remove(Key{Name: "does not exist"})
+
+	assert.False(t, c.Contains(cacheKey))
+	assert.Equal(t, []client{{id: 1}}, cleaned)
+}

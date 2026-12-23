@@ -44,10 +44,13 @@ import (
 // Webhook implements functionality to interact with webhook endpoints
 // to retrieve and push secrets.
 type Webhook struct {
-	Kube          client.Client
-	Namespace     string
-	StoreKind     string
-	HTTP          *http.Client
+	Kube      client.Client
+	Namespace string
+	StoreKind string
+	HTTP      *http.Client
+	// Cache, when set, lets body-less GETs be revalidated with If-None-Match
+	// and answered from memory on 304. It must belong to this one store.
+	Cache         *ResponseCache
 	EnforceLabels bool
 	ClusterScoped bool
 }
@@ -273,7 +276,9 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 		body = rendered.Bytes()
 	}
 
-	if _, err := w.executeRequest(ctx, provider, body, url, method, rawData); err != nil {
+	push := *w
+	push.Cache = nil
+	if _, err := push.executeRequest(ctx, provider, body, url, method, rawData); err != nil {
 		return fmt.Errorf("failed to push webhook data: %w", err)
 	}
 
@@ -300,7 +305,19 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 		}
 	}
 
-	resp, err := w.HTTP.Do(req)
+	return w.send(req, len(data) == 0)
+}
+
+// send performs req and maps its response. Eligible requests are revalidated
+// against the response cache.
+func (w *Webhook) send(req *http.Request, bodyless bool) ([]byte, error) {
+	client := w.HTTP
+	var rv *revalidation
+	if w.cacheable(req, bodyless) {
+		rv, client = w.revalidate(req)
+	}
+
+	resp, err := client.Do(req)
 	metrics.ObserveAPICall(ProviderWebhook, CallWebhookHTTPReq, err)
 	if err != nil {
 		return nil, fmt.Errorf("failed to call endpoint: %w", err)
@@ -308,15 +325,13 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	if resp.StatusCode == 404 {
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		w.forget(rv)
 		return nil, esv1.NoSecretError{}
-	}
-
-	if resp.StatusCode == http.StatusNotModified {
-		return nil, esv1.NotModifiedError{}
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	case resp.StatusCode == http.StatusNotModified:
+		return w.notModified(rv, resp.Header)
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
 		return nil, fmt.Errorf("endpoint gave error %s", resp.Status)
 	}
 
@@ -329,6 +344,7 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	if int64(len(body)) > responseBodySize {
 		return nil, fmt.Errorf("response body exceeds %d bytes", responseBodySize)
 	}
+	w.remember(rv, resp, body)
 	return body, nil
 }
 
