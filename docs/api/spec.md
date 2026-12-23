@@ -15091,6 +15091,24 @@ WebhookCAProvider
 <p>The provider for the CA bundle to use to validate webhook server certificate.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>serviceAccountRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#ServiceAccountSelector">
+External Secrets meta/v1.ServiceAccountSelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>The service account to use for Kubernetes token exchange before making the webhook call.
+With a namespaced SecretStore the namespace must be empty or match the namespace of the
+SecretStore; an explicit namespace that differs is rejected. With a ClusterSecretStore an
+explicit namespace selects the namespace of the service account, and it defaults to the
+namespace of the ExternalSecret that references the store.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="external-secrets.io/v1.WebhookResult">WebhookResult
@@ -21828,6 +21846,22 @@ WebhookCAProvider
 <p>The provider for the CA bundle to use to validate webhook server certificate.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>serviceAccountRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#ServiceAccountSelector">
+External Secrets meta/v1.ServiceAccountSelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>The service account to use for Kubernetes token exchange before making the webhook call.
+The service account must be in the same namespace as the object that references the
+generator; an explicit namespace that differs is rejected.</p>
+</td>
+</tr>
 </table>
 </td>
 </tr>
@@ -22144,6 +22178,22 @@ WebhookCAProvider
 <td>
 <em>(Optional)</em>
 <p>The provider for the CA bundle to use to validate webhook server certificate.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>serviceAccountRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#ServiceAccountSelector">
+External Secrets meta/v1.ServiceAccountSelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>The service account to use for Kubernetes token exchange before making the webhook call.
+The service account must be in the same namespace as the object that references the
+generator; an explicit namespace that differs is rejected.</p>
 </td>
 </tr>
 </tbody>

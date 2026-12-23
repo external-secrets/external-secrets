@@ -165,6 +165,58 @@ data:
 Custom certificate authorities configured with `caBundle` or `caProvider` are used with
 NTLM authentication as well.
 
+#### Service account tokens
+
+Set `serviceAccountRef` to request a short-lived Kubernetes service account token. The
+token is available to URL, header, and body templates as
+{% raw %}`{{ .serviceAccount.token }}`{% endraw %}.
+
+Service account token fetching is disabled by default. Start the controller with
+`--unsafe-allow-webhook-service-account-token-fetching` to enable it for webhook
+SecretStores and Webhook generators. Helm installations can set
+`extraArgs.unsafe-allow-webhook-service-account-token-fetching` to `true`. A user who can
+create a webhook SecretStore can send tokens from `external-secrets.io/type: webhook` 
+labeled service accounts to any external endpoint.
+
+The referenced ServiceAccount must have the label
+`external-secrets.io/type: webhook`. A `SecretStore` can reference a ServiceAccount only
+in its own namespace. A `ClusterSecretStore` uses the consuming `ExternalSecret` namespace
+when `serviceAccountRef.namespace` is omitted. Set it to use one fixed namespace instead.
+
+```yaml
+{% raw %}
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: webhook-backend
+spec:
+  provider:
+    webhook:
+      serviceAccountRef:
+        name: workload
+        audiences:
+          - api.example.com
+      method: POST
+      url: https://api.example.com/token
+      headers:
+        Content-Type: application/json
+      body: |
+        {"oidcToken":"{{ .serviceAccount.token }}"}
+      result:
+        jsonPath: "$.token"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workload
+  labels:
+    external-secrets.io/type: webhook
+{% endraw %}
+```
+
+The controller needs `create` permission for `serviceaccounts/token`. The Helm chart grants
+this permission when `rbac.serviceAccountTokenCreate` is enabled.
+
 ### HTTP response limit
 
 Successful response bodies are limited to 10 MiB. A larger response fails reconciliation
@@ -225,6 +277,11 @@ spec:
         name: <name of secret or configmap>
         namespace: <namespace> # Only used in ClusterSecretStores
         key: <key inside secret>
+      serviceAccountRef:
+        name: <name of service account>
+        namespace: <namespace> # Optional fixed namespace for ClusterSecretStores
+        audiences:
+          - <audience>
 ```
 
 ### Webhook as generators

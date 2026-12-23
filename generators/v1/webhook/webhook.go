@@ -30,26 +30,43 @@ import (
 )
 
 // Webhook represents a generator that calls external webhooks to generate secrets.
-// A single instance serves every Generate call, so it must not hold per-call state.
-type Webhook struct{}
+// A single instance serves every Generate call, so it must not hold per-call state;
+// the func fields below are construction-time hooks, never written during a call.
+type Webhook struct {
+	fetchServiceAccountToken             webhook.ServiceAccountTokenFetcher
+	serviceAccountTokenFetchingIsEnabled func() bool
+}
 
 // Generate creates secrets by making webhook calls to external services.
 func (w *Webhook) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kclient client.Client, ns string) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	provider, err := parseSpec(jsonSpec.Raw)
+	spec, err := parseSpec(jsonSpec.Raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse provider spec: %w", err)
 	}
 	wh := webhook.Webhook{
-		EnforceLabels: true,
-		ClusterScoped: false,
-		Namespace:     ns,
-		Kube:          kclient,
+		Kube:                                 kclient,
+		Namespace:                            ns,
+		EnforceLabels:                        true,
+		ClusterScoped:                        false,
+		FetchServiceAccountTokenFn:           w.fetchServiceAccountToken,
+		ServiceAccountTokenFetchingEnabledFn: w.serviceAccountTokenFetchingIsEnabled,
 	}
-	wh.HTTP, err = wh.GetHTTPClient(ctx, provider)
+	wh.HTTP, err = wh.GetHTTPClient(ctx, spec)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to prepare provider http client: %w", err)
 	}
-	data, err := wh.GetSecretMap(ctx, provider, nil)
+	if spec.ServiceAccountRef != nil {
+		ref := *spec.ServiceAccountRef
+		if ref.Namespace != nil && *ref.Namespace != ns {
+			return nil, nil, fmt.Errorf("serviceAccountRef.namespace %q must match the namespace %q of the referencing object", *ref.Namespace, ns)
+		}
+		token, err := wh.FetchServiceAccountToken(ctx, ref, ns)
+		if err != nil {
+			return nil, nil, err
+		}
+		wh.SetServiceAccountToken(token)
+	}
+	data, err := wh.GetSecretMap(ctx, spec, nil)
 	return data, nil, err
 }
 
