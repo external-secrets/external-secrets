@@ -67,6 +67,12 @@ type WebhookProvider struct {
 	// +optional
 	CAProvider *WebhookCAProvider `json:"caProvider,omitempty"`
 
+	// The service account to use for Kubernetes token exchange before making the webhook call.
+	// With a namespaced SecretStore the namespace must be empty or match the namespace of the
+	// SecretStore; an explicit namespace that differs is rejected. With a ClusterSecretStore an
+	// explicit namespace selects the namespace of the service account, and it defaults to the
+	// namespace of the ExternalSecret that references the store.
+	// +optional
 	ServiceAccountRef *esmeta.ServiceAccountSelector `json:"serviceAccountRef,omitempty"`
 }
 

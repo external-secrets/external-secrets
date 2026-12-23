@@ -68,7 +68,7 @@ type WebhookSpec struct {
 
 	// The service account to use for Kubernetes token exchange before making the webhook call.
 	// The service account must be in the same namespace as the object that references the
-	// generator.
+	// generator; an explicit namespace that differs is rejected.
 	// +optional
 	ServiceAccountRef *esmeta.ServiceAccountSelector `json:"serviceAccountRef,omitempty"`
 }

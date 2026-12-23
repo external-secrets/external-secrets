@@ -15101,6 +15101,12 @@ External Secrets meta/v1.ServiceAccountSelector
 </em>
 </td>
 <td>
+<em>(Optional)</em>
+<p>The service account to use for Kubernetes token exchange before making the webhook call.
+With a namespaced SecretStore the namespace must be empty or match the namespace of the
+SecretStore; an explicit namespace that differs is rejected. With a ClusterSecretStore an
+explicit namespace selects the namespace of the service account, and it defaults to the
+namespace of the ExternalSecret that references the store.</p>
 </td>
 </tr>
 </tbody>
@@ -21853,7 +21859,7 @@ External Secrets meta/v1.ServiceAccountSelector
 <em>(Optional)</em>
 <p>The service account to use for Kubernetes token exchange before making the webhook call.
 The service account must be in the same namespace as the object that references the
-generator.</p>
+generator; an explicit namespace that differs is rejected.</p>
 </td>
 </tr>
 </table>
@@ -22187,7 +22193,7 @@ External Secrets meta/v1.ServiceAccountSelector
 <em>(Optional)</em>
 <p>The service account to use for Kubernetes token exchange before making the webhook call.
 The service account must be in the same namespace as the object that references the
-generator.</p>
+generator; an explicit namespace that differs is rejected.</p>
 </td>
 </tr>
 </tbody>
