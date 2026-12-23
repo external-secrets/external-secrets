@@ -24,8 +24,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The wasm renderer is not built here: compiling its sandbox program takes seconds, and its
-// own package tests it.
+// The defaults build the wasm renderer once, which compiles its sandbox program: the default
+// memory must hold that program. Its own package tests the rest.
 func TestNewRendererRefusesWhatItCannotBuild(t *testing.T) {
 	defer func(renderer string, timeout time.Duration, slots int) {
 		templateRenderer, templateRenderTimeout, templateMaxConcurrentRenders = renderer, timeout, slots

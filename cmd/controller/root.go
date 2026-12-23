@@ -435,16 +435,20 @@ func init() {
 		BoolVar(&allowGenericTargets, "unsafe-allow-generic-targets", false, "Enable support for creating generic resources (ConfigMaps, Custom Resources). WARNING: Using generic resources, please sure all policies are correctly configured.")
 	rootCmd.Flags().StringVar(&templateLeftDelimiter, "template-left-delimiter", "{{", "templating left delimiter")
 	rootCmd.Flags().StringVar(&templateRightDelimiter, "template-right-delimiter", "}}", "templating right delimiter")
-	rootCmd.Flags().StringVar(&templateRenderer, "template-renderer", "inline",
+	rootCmd.Flags().StringVar(&templateRenderer, "template-renderer", "wasm",
 		"Where the controller evaluates templates, rewrites and key filters. "+
 			"wasm: in a WebAssembly sandbox, which enforces the time and memory limits. "+
 			"inline: in the controller itself, which is faster and only checks the time limit between two templates")
 	rootCmd.Flags().DurationVar(&templateRenderTimeout, "template-render-timeout", 10*time.Second,
 		"Time limit of one evaluation of templates, rewrites or key filters. Zero disables the limit")
-	rootCmd.Flags().IntVar(&templateMaxConcurrentRenders, "template-max-concurrent-renders", 1,
-		"Number of evaluations that the wasm renderer runs at the same time")
-	rootCmd.Flags().IntVar(&templateRenderMemory, "template-render-memory", 32,
-		"Memory in MiB of one sandbox of the wasm renderer, from 16 to 4096")
+	// 2: the ExternalSecret and the PushSecret controllers each run --concurrent workers, 1 by
+	// default, and a worker holds one session at a time. It does not follow --concurrent,
+	// because it also bounds the memory that all sandboxes take together.
+	rootCmd.Flags().IntVar(&templateMaxConcurrentRenders, "template-max-concurrent-renders", 2,
+		"Number of evaluations that the wasm renderer runs at the same time. Workers wait for each other below twice --concurrent")
+	// 64: the benchmark's largest ordinary need is 39.5 MiB, to parse 1 MiB with fromYaml.
+	rootCmd.Flags().IntVar(&templateRenderMemory, "template-render-memory", 64,
+		"Most memory in MiB that one sandbox of the wasm renderer can take, from 16 to 4096")
 	fs := feature.Features()
 	for _, f := range fs {
 		rootCmd.Flags().AddFlagSet(f.Flags)

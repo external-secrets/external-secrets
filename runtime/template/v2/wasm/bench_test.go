@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
@@ -264,6 +265,24 @@ func BenchmarkParseInTemplate(b *testing.B) {
 	}
 }
 
+// BenchmarkDataSize is one template on an object whose provider data grows: values of 64 KiB,
+// 1 MiB to 16 MiB in total. A sandbox receives all the data of its object, whatever the
+// templates read.
+func BenchmarkDataSize(b *testing.B) {
+	templates := []render.Template{{Text: "{{ len .k0000 }}", Target: render.TargetData, Key: "k", TemplateAs: render.Values}}
+	for _, r := range benchRenderers(b) {
+		for _, mib := range []int{1, 4, 8, 16} {
+			data := make(map[string][]byte, mib*16)
+			for i := range mib * 16 {
+				data[fmt.Sprintf("k%04d", i)] = []byte(strings.Repeat("x", 64<<10))
+			}
+			b.Run(fmt.Sprintf("%s/%dMiB", r.name, mib), func(b *testing.B) {
+				benchSession(b, r.renderer, func(s render.Session) error { return benchSecretData.render(s, data, templates) })
+			})
+		}
+	}
+}
+
 // BenchmarkNew is what a controller pays once for the wasm renderer: the time to compile the
 // sandbox program, and the memory that the compiled program keeps (kept-MiB, on Linux).
 func BenchmarkNew(b *testing.B) {
@@ -297,6 +316,43 @@ func residentBytes() int {
 		return 0
 	}
 	return resident * os.Getpagesize()
+}
+
+// BenchmarkDefaults is what the default flags of the controller add to its memory. One
+// operation starts the wasm renderer with 2 slots of 64 MiB, then two workers run 200 sessions
+// of 100 templates each. The metrics count from what the process held before: start-MiB is the
+// most it held while the renderer started, peak-MiB the most it ever held, and end-MiB what it
+// holds at the end. Run it alone, on Linux, with `make bench.template BENCH=Defaults`.
+func BenchmarkDefaults(b *testing.B) {
+	// status returns a line of /proc/self/status in MiB: VmRSS is now, VmHWM is the peak.
+	status := func(name string) float64 {
+		text, _ := os.ReadFile("/proc/self/status")
+		_, line, _ := strings.Cut(string(text), name+":")
+		var kb float64
+		_, _ = fmt.Sscan(line, &kb)
+		return kb / 1024
+	}
+	data, templates := benchData(100), benchTemplates(100, render.TargetData, render.Values)
+	before := status("VmRSS")
+	for b.Loop() {
+		renderer := limited(b, Options{Slots: 2, MemoryMiB: 64})
+		b.ReportMetric(status("VmHWM")-before, "start-MiB")
+		var workers sync.WaitGroup
+		for range 2 {
+			workers.Go(func() {
+				for range 200 {
+					s := renderer.Open(b.Context())
+					if err := benchSecretData.render(s, data, templates); err != nil {
+						b.Error(err)
+					}
+					s.Close()
+				}
+			})
+		}
+		workers.Wait()
+	}
+	b.ReportMetric(status("VmHWM")-before, "peak-MiB")
+	b.ReportMetric(status("VmRSS")-before, "end-MiB")
 }
 
 // BenchmarkSlots is the wasm renderer when every processor asks for a session at once: it
