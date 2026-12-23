@@ -16,6 +16,11 @@ spec:
           # Path where the UserPass authentication backend is mounted
           path: "userpass"
           username: "username"
+          # Or read the username from a Secret instead (exactly one of
+          # username / usernameRef must be set):
+          # usernameRef:
+          #   name: "my-secret"
+          #   key: "username"
           secretRef:
             name: "my-secret"
             key: "password"

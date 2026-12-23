@@ -229,6 +229,7 @@ type VaultKubernetesAuth struct {
 
 // VaultLdapAuth authenticates with Vault using the LDAP authentication method,
 // with the username and password stored in a Kubernetes Secret resource.
+// +kubebuilder:validation:ExactlyOneOf=username;usernameRef
 type VaultLdapAuth struct {
 	// Path where the LDAP authentication backend is mounted
 	// in Vault, e.g: "ldap"
@@ -236,8 +237,19 @@ type VaultLdapAuth struct {
 	Path string `json:"path"`
 
 	// Username is an LDAP username used to authenticate using the LDAP Vault
-	// authentication method
-	Username string `json:"username"`
+	// authentication method. Exactly one of `username` or `usernameRef`
+	// must be set.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Username string `json:"username,omitempty"`
+
+	// UsernameRef is a reference to a key in a Secret resource containing
+	// the LDAP username used to authenticate with Vault using the LDAP
+	// authentication method. Exactly one of `username` or `usernameRef`
+	// must be set. The `key` field must be specified and denotes which
+	// entry within the Secret resource is used as the username.
+	// +optional
+	UsernameRef *esmeta.SecretKeySelector `json:"usernameRef,omitempty"`
 
 	// SecretRef to a key in a Secret resource containing password for the LDAP
 	// user used to authenticate with Vault using the LDAP authentication
@@ -384,6 +396,7 @@ type VaultIamAuth struct {
 
 // VaultUserPassAuth authenticates with Vault using UserPass authentication method,
 // with the username and password stored in a Kubernetes Secret resource.
+// +kubebuilder:validation:ExactlyOneOf=username;usernameRef
 type VaultUserPassAuth struct {
 	// Path where the UserPassword authentication backend is mounted
 	// in Vault, e.g: "userpass"
@@ -391,8 +404,19 @@ type VaultUserPassAuth struct {
 	Path string `json:"path"`
 
 	// Username is a username used to authenticate using the UserPass Vault
-	// authentication method
-	Username string `json:"username"`
+	// authentication method. Exactly one of `username` or `usernameRef`
+	// must be set.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Username string `json:"username,omitempty"`
+
+	// UsernameRef is a reference to a key in a Secret resource containing
+	// the username used to authenticate with Vault using the UserPass
+	// authentication method. Exactly one of `username` or `usernameRef`
+	// must be set. The `key` field must be specified and denotes which
+	// entry within the Secret resource is used as the username.
+	// +optional
+	UsernameRef *esmeta.SecretKeySelector `json:"usernameRef,omitempty"`
 
 	// SecretRef to a key in a Secret resource containing password for the
 	// user used to authenticate with Vault using the UserPass authentication

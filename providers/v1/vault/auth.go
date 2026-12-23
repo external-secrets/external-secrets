@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	vault "github.com/hashicorp/vault/api"
@@ -32,6 +33,7 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	vaultiamauth "github.com/external-secrets/external-secrets/providers/v1/vault/iamauth"
 	vaultutil "github.com/external-secrets/external-secrets/providers/v1/vault/util"
+	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
 )
 
@@ -258,4 +260,22 @@ func (c *client) useAuthNamespace(_ context.Context) func() {
 	return func() {
 		// no-op
 	}
+}
+
+// resolveUsername returns the username for userPass/ldap auth, either the
+// inline value or the value referenced by usernameRef. Exactly one of the
+// two is enforced by CRD validation; if both are set the inline value wins,
+// matching AppRole roleId/roleRef handling.
+func (c *client) resolveUsername(ctx context.Context, username string, usernameRef *esmeta.SecretKeySelector, errMsg string) (string, error) {
+	if username != "" {
+		return strings.TrimSpace(username), nil
+	}
+	if usernameRef != nil {
+		ref, err := resolvers.SecretKeyRef(ctx, c.kube, c.storeKind, c.namespace, usernameRef)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(ref), nil
+	}
+	return "", errors.New(errMsg)
 }
