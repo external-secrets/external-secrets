@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"sync"
@@ -242,6 +243,11 @@ func (vms *VaultManagementService) GetSecret(ctx context.Context, ref esv1.Exter
 		Stage:      secrets.GetSecretBundleByNameStageEnum(ref.Version),
 	})
 	if err != nil {
+		// OCI answers 404 NotAuthorizedOrNotFound both when the secret is missing and when
+		// access to it is denied. We treat it as a missing secret so that deletionPolicy works.
+		if isNotFoundErr(err) {
+			return nil, fmt.Errorf("%w: %w", esv1.NoSecretErr, sanitizeOCISDKErr(err))
+		}
 		return nil, sanitizeOCISDKErr(err)
 	}
 
@@ -277,7 +283,7 @@ func decodeBundle(sec secrets.GetSecretBundleByNameResponse) ([]byte, error) {
 func (vms *VaultManagementService) GetSecretMap(ctx context.Context, ref esv1.ExternalSecretDataRemoteRef) (map[string][]byte, error) {
 	data, err := vms.GetSecret(ctx, ref)
 	if err != nil {
-		return nil, sanitizeOCISDKErr(err)
+		return nil, err
 	}
 	kv := make(map[string]string)
 	err = json.Unmarshal(data, &kv)
@@ -397,7 +403,7 @@ func getSecretBundleCode(err error) int {
 	if err != nil {
 		// If we got a 404 service error, try to create the secret.
 
-		if serviceErr, ok := err.(common.ServiceError); ok && serviceErr.GetHTTPStatusCode() == 404 {
+		if isNotFoundErr(err) {
 			return SecretNotFound
 		}
 		return SecretAPIError
@@ -419,6 +425,12 @@ func (vms *VaultManagementService) filteredSummaryResult(ctx context.Context, se
 		secret, err := vms.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{
 			Key: *summary.SecretName,
 		})
+		if errors.Is(err, esv1.NoSecretErr) {
+			// The secret was listed but reading it returned 404: it was deleted since the list,
+			// or read access to it is denied. Do not report the whole find as missing, as that
+			// would apply deletionPolicy to a target that still has readable matching secrets.
+			return nil, fmt.Errorf("secret %s was listed but could not be read: %s", *summary.SecretName, err.Error())
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -733,6 +745,12 @@ func (vms *VaultManagementService) configureRetryPolicy(
 	})
 
 	return err
+}
+
+// isNotFoundErr reports whether err is an OCI service error with HTTP status 404.
+func isNotFoundErr(err error) bool {
+	var serviceErr common.ServiceError
+	return errors.As(err, &serviceErr) && serviceErr.GetHTTPStatusCode() == http.StatusNotFound
 }
 
 func sanitizeOCISDKErr(err error) error {
