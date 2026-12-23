@@ -2,6 +2,9 @@
 
 External Secrets Operator can integrate with simple web apis by specifying the endpoint
 
+For endpoints with literal IPv6 addresses, enclose the address in brackets, for
+example `https://[2001:db8::1]:8443/secrets`.
+
 ### Example
 
 First, create a SecretStore with a webhook backend.  We'll use a static user/password `test`:
@@ -179,6 +182,7 @@ installations can pass the flag through
 Generic WebHook provider uses the templating engine to generate the API call.  It can be used in the url, headers, body and result.jsonPath fields.
 
 The provider inserts the secret to be retrieved in the object named `remoteRef`.
+In the `url`, the values of `remoteRef` are URL-escaped, whether the request reads, pushes or deletes a secret.
 
 In addition, secrets can be added as named objects, for example to use in authorization headers.
 Each secret has a `name` property which determines the name of the object in the templating engine.

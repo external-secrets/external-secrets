@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,8 +100,8 @@ func defaultRESTCfg() *rest.Config {
 
 func TestProviderCapabilities(t *testing.T) {
 	p := &Provider{}
-	if got := p.Capabilities(); got != esv1.SecretStoreReadOnly {
-		t.Fatalf("Capabilities() = %v, want %v", got, esv1.SecretStoreReadOnly)
+	if got := p.Capabilities(nil); slices.Contains(got, esv1.CapabilityPushSecret) {
+		t.Fatalf("Capabilities() = %v, want no %v", got, esv1.CapabilityPushSecret)
 	}
 }
 

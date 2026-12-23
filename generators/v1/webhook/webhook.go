@@ -40,6 +40,8 @@ const (
 )
 
 // Webhook represents a generator that calls external webhooks to generate secrets.
+// A single instance serves every Generate call, so it must not hold per-call state;
+// the func fields below are construction-time hooks, never written during a call.
 type Webhook struct {
 	fetchServiceAccountToken             serviceAccountTokenFetcher
 	serviceAccountTokenFetchingIsEnabled func() bool
