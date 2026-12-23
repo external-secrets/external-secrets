@@ -27,10 +27,12 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 	"github.com/external-secrets/external-secrets/runtime/decoding"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
@@ -42,7 +44,27 @@ import (
 )
 
 // GetProviderSecretData returns the provider's secret data with the provided ExternalSecret.
-func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *esv1.ExternalSecret) (providerData map[string][]byte, err error) {
+func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *esv1.ExternalSecret) (map[string][]byte, error) {
+	out, err := r.evaluate(ctx, externalSecret, nil)
+	if err != nil {
+		return nil, err
+	}
+	return out.providerData, nil
+}
+
+// evaluated is what one reconcile fetched and evaluated for its target.
+type evaluated struct {
+	providerData map[string][]byte // what the providers returned, after the rewrites
+	// What the templates wrote. All three are nil when no template rendered.
+	data        map[string][]byte
+	labels      map[string]string
+	annotations map[string]string
+}
+
+// evaluate fetches the provider data of an ExternalSecret, then evaluates its rewrites and
+// the templates of spec in one session. A nil spec renders no template. A failure to load or
+// to render a template wraps errTemplate.
+func (r *Reconciler) evaluate(ctx context.Context, externalSecret *esv1.ExternalSecret, spec *templating.Spec) (out *evaluated, err error) {
 	// We MUST NOT create multiple instances of a provider client (mostly due to limitations with GCP)
 	// Clientmanager keeps track of the client instances
 	// that are created during the fetching process and closes clients
@@ -83,13 +105,22 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 		return nil, err
 	}
 
-	// One session evaluates the rewrites of every entry. It closes before the deferred
-	// function above runs: the generator state is committed after the session.
-	// shortcut: the templates still render in a session of their own, after the commit;
-	// steps 7 and 10 of design 018 render them in this one.
+	// The template texts are read before the session opens: a session waits for no API call.
+	// A failure counts only once templates must render, further down.
+	var loaded *templating.Loaded
+	var loadErr error
+	if spec != nil {
+		loaded, loadErr = templating.Load(ctx, templating.KubeReader{Client: r.Client}, *spec)
+	}
+
+	// One session evaluates the rewrites of every entry, then the templates. It closes before
+	// the deferred function above runs: the generator state is committed after the session,
+	// and a failing rewrite or template rolls the generated values back.
+	// shortcut: a Manifest target still renders in a session of its own, after the commit;
+	// step 10 of design 018 renders it in this one.
 	session := r.Renderer.Open(ctx)
 	defer session.Close()
-	providerData = make(map[string][]byte)
+	providerData := make(map[string][]byte)
 	for _, entry := range entries {
 		remoteRef := externalSecret.Spec.DataFrom[entry.index]
 		secretMap, err := r.rewrite(session, remoteRef, entry.secretMap)
@@ -98,7 +129,46 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 		}
 		providerData = esutils.MergeByteMap(providerData, secretMap)
 	}
-	return esutils.MergeByteMap(providerData, data), nil
+	out = &evaluated{providerData: esutils.MergeByteMap(providerData, data)}
+
+	// Without provider data, deletionPolicy Delete and Retain end the reconcile before any
+	// template renders, so a template that fails then must not keep the target alive.
+	policy := externalSecret.Spec.Target.DeletionPolicy
+	if spec == nil || (len(out.providerData) == 0 && (policy == esv1.DeletionPolicyDelete || policy == esv1.DeletionPolicyRetain)) {
+		return out, nil
+	}
+	if loadErr != nil {
+		return nil, fmt.Errorf("%w: %w", errTemplate, loadErr)
+	}
+	// No template means no call, and a session without a call takes no slot.
+	if len(loaded.Templates()) == 0 {
+		return out, nil
+	}
+
+	log := r.Log.WithValues("ExternalSecret", client.ObjectKeyFromObject(externalSecret))
+	log.V(1).Info("template render started")
+	defer log.V(1).Info("template render finished")
+	out.data, out.labels, out.annotations, err = session.RenderSecret(out.providerData, loaded.Templates())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errTemplate, loaded.Explain(err))
+	}
+	return out, nil
+}
+
+// secretTemplates returns the template part of the spec of a Secret target, or nil when this
+// reconcile writes nothing that a template could change.
+func (r *Reconciler) secretTemplates(es *esv1.ExternalSecret, existingSecret *v1.Secret) *templating.Spec {
+	exists := existingSecret.UID != ""
+	switch {
+	case es.Spec.Target.CreationPolicy == esv1.CreatePolicyNone, // no Secret is written
+		es.Spec.Target.CreationPolicy == esv1.CreatePolicyMerge && !exists, // nothing to merge into
+		es.Spec.Target.Immutable && exists:                                 // an immutable Secret keeps its content
+		return nil
+	}
+	return &templating.Spec{
+		Template: es.Spec.Target.Template, Namespace: es.Namespace, Path: "spec.target.template",
+		LeftDelim: r.TemplateLeftDelimiter, RightDelim: r.TemplateRightDelimiter,
+	}
 }
 
 // fetchedEntry is what one dataFrom entry returned, as the provider or the generator gave it.

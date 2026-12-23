@@ -18,16 +18,20 @@ package externalsecret
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
 
@@ -63,6 +67,11 @@ func (s *countingSession) RewriteKeys(keys []string, rewrites []render.KeyRewrit
 func (s *countingSession) MergeSecretMap(secretMap map[string][]byte, merge render.MergeRewrite) (render.MergedSecretMap, error) {
 	s.call()
 	return s.Session.MergeSecretMap(secretMap, merge)
+}
+
+func (s *countingSession) RenderSecret(data map[string][]byte, templates []render.Template) (render.TemplatedData, render.TemplatedLabels, render.TemplatedAnnotations, error) {
+	s.call()
+	return s.Session.RenderSecret(data, templates)
 }
 
 func (s *countingSession) Close() {
@@ -142,6 +151,129 @@ func TestProviderDataIsFetchedBeforeAnyRewrite(t *testing.T) {
 			assert.Equal(t, tt.wantUsed, renderer.used, "sessions that evaluated something")
 			assert.Equal(t, tt.wantCalls, renderer.calls, "calls on a session")
 			assert.LessOrEqual(t, renderer.closed, 1, "at most one session is opened and closed")
+		})
+	}
+}
+
+// TestTemplatesRenderInTheSessionOfTheRewrites checks what one reconcile of a Secret target
+// evaluates: the rewrites and the templates in one session, and nothing that it does not need.
+func TestTemplatesRenderInTheSessionOfTheRewrites(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, genv1alpha1.AddToScheme(scheme))
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	gen := &genv1alpha1.Fake{Spec: genv1alpha1.FakeSpec{Data: map[string]string{"db-user": "s3cr3t-admin"}}}
+	gen.SetName("gen")
+	gen.SetNamespace("team-a")
+	kube := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(gen).Build()
+
+	generated := []esv1.ExternalSecretDataFromRemoteRef{{
+		SourceRef: &esv1.StoreGeneratorSourceRef{GeneratorRef: &esv1.GeneratorRef{
+			APIVersion: genv1alpha1.SchemeGroupVersion.String(), Kind: "Fake", Name: "gen",
+		}},
+		Rewrite: []esv1.ExternalSecretRewrite{{Regexp: &esv1.ExternalSecretRewriteRegexp{Source: "^db-", Target: ""}}},
+	}}
+	inline := func(text string) *esv1.ExternalSecretTemplate {
+		return &esv1.ExternalSecretTemplate{
+			EngineVersion: esv1.TemplateEngineV2,
+			Data:          map[string]string{"k": text},
+			Metadata:      esv1.ExternalSecretTemplateMetadata{Labels: map[string]string{"l": "{{ .user | len }}"}},
+		}
+	}
+	fromMissingConfigMap := &esv1.ExternalSecretTemplate{
+		EngineVersion: esv1.TemplateEngineV2,
+		TemplateFrom:  []esv1.TemplateFrom{{ConfigMap: &esv1.TemplateRef{Name: "missing", Items: []esv1.TemplateRefItem{{Key: "k"}}}}},
+	}
+
+	for name, tt := range map[string]struct {
+		dataFrom  []esv1.ExternalSecretDataFromRemoteRef
+		target    esv1.ExternalSecretTarget
+		exists    bool // the target Secret
+		want      evaluated
+		wantErr   string // what the controller may publish
+		wantCalls int
+	}{
+		"one session evaluates the rewrites, then the templates": {
+			dataFrom: generated,
+			target:   esv1.ExternalSecretTarget{Template: inline("{{ .user | upper }}")},
+			want: evaluated{
+				providerData: map[string][]byte{"user": []byte("s3cr3t-admin")},
+				data:         map[string][]byte{"k": []byte("S3CR3T-ADMIN")}, labels: map[string]string{"l": "12"}, annotations: map[string]string{},
+			},
+			wantCalls: 2,
+		},
+		"an object without template and without rewrite calls no session": {
+			want: evaluated{providerData: map[string][]byte{}},
+		},
+		"a template that does not parse names its place in the spec and what the parser said": {
+			dataFrom:  generated,
+			target:    esv1.ExternalSecretTarget{Template: inline("{{ .user | nope }}")},
+			wantErr:   `template parsing failed at spec.target.template.data["k"]: function "nope" not defined`,
+			wantCalls: 2,
+		},
+		"a template that fails shows its place and nothing of what it read": {
+			dataFrom:  generated,
+			target:    esv1.ExternalSecretTarget{Template: inline("{{ .user | mustFromJson }}")},
+			wantErr:   `template execution failed at spec.target.template.data["k"]`,
+			wantCalls: 2,
+		},
+		"a source that cannot be read fails before the templates render": {
+			dataFrom:  generated,
+			target:    esv1.ExternalSecretTarget{Template: fromMissingConfigMap},
+			wantErr:   "Kubernetes object not found at spec.target.template.templateFrom[0].configMap.items[0]",
+			wantCalls: 1,
+		},
+		"without provider data, deletionPolicy Delete decides before any template": {
+			target: esv1.ExternalSecretTarget{Template: fromMissingConfigMap, DeletionPolicy: esv1.DeletionPolicyDelete},
+			want:   evaluated{providerData: map[string][]byte{}},
+		},
+		"without provider data, deletionPolicy Merge still renders": {
+			target:  esv1.ExternalSecretTarget{Template: fromMissingConfigMap, DeletionPolicy: esv1.DeletionPolicyMerge},
+			wantErr: "Kubernetes object not found at spec.target.template.templateFrom[0].configMap.items[0]",
+		},
+		"creationPolicy None writes nothing, so it renders nothing": {
+			dataFrom:  generated,
+			target:    esv1.ExternalSecretTarget{Template: inline("{{ nope }}"), CreationPolicy: esv1.CreatePolicyNone},
+			want:      evaluated{providerData: map[string][]byte{"user": []byte("s3cr3t-admin")}},
+			wantCalls: 1,
+		},
+		"creationPolicy Merge without a Secret to merge into renders nothing": {
+			dataFrom:  generated,
+			target:    esv1.ExternalSecretTarget{Template: inline("{{ nope }}"), CreationPolicy: esv1.CreatePolicyMerge},
+			want:      evaluated{providerData: map[string][]byte{"user": []byte("s3cr3t-admin")}},
+			wantCalls: 1,
+		},
+		"an immutable Secret that exists renders nothing": {
+			dataFrom:  generated,
+			target:    esv1.ExternalSecretTarget{Template: inline("{{ nope }}"), Immutable: true},
+			exists:    true,
+			want:      evaluated{providerData: map[string][]byte{"user": []byte("s3cr3t-admin")}},
+			wantCalls: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			renderer := &countingRenderer{Renderer: testRenderer}
+			r := &Reconciler{Renderer: renderer, Client: kube, Scheme: scheme, Log: logr.Discard()}
+			es := &esv1.ExternalSecret{Spec: esv1.ExternalSecretSpec{DataFrom: tt.dataFrom, Target: tt.target}}
+			es.SetNamespace("team-a")
+			existing := &v1.Secret{}
+			if tt.exists {
+				existing.UID = "uid"
+			}
+
+			got, err := r.evaluate(t.Context(), es, r.secretTemplates(es, existing))
+			if tt.wantErr != "" {
+				require.ErrorIs(t, err, errTemplate)
+				assert.Equal(t, tt.wantErr, ctrlutil.SafeMessage(err))
+				for _, format := range []string{"%v", "%+v", "%#v"} {
+					assert.NotContains(t, fmt.Sprintf(format, err), "s3cr3t", format)
+				}
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, &tt.want, got)
+			}
+			assert.Equal(t, tt.wantCalls, renderer.calls, "calls on a session")
+			assert.LessOrEqual(t, renderer.used, 1, "one session evaluates everything")
+			assert.Equal(t, 1, renderer.closed, "the session is closed when evaluate returns")
 		})
 	}
 }

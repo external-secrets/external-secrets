@@ -22,6 +22,8 @@ import (
 	"crypto/sha3"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
@@ -177,6 +179,14 @@ func (p *Parser) MergeMap(tplMap map[string]string, target string) error {
 		return fmt.Errorf(errExecTpl, err)
 	}
 	return nil
+}
+
+// GetManagedDataKeys returns the data keys of a Secret that the given field owner manages.
+func GetManagedDataKeys(obj metav1.Object, fieldOwner string) ([]string, error) {
+	return getManagedFieldKeys(obj, fieldOwner, func(fields map[string]any) []string {
+		dataFields, _ := fields["f:data"].(map[string]any)
+		return slices.Collect(maps.Keys(dataFields))
+	})
 }
 
 // GetManagedAnnotationKeys returns the keys of the annotations managed by the given field owner.

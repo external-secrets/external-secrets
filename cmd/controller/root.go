@@ -264,6 +264,8 @@ var rootCmd = &cobra.Command{
 			EnableGeneratorState:               enableGeneratorState,
 			AllowGenericTargets:                allowGenericTargets,
 			Renderer:                           renderer,
+			TemplateLeftDelimiter:              templateLeftDelimiter,
+			TemplateRightDelimiter:             templateRightDelimiter,
 		}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 			setupLog.Error(err, errCreateController, "controller", "ExternalSecret")
 			os.Exit(1)

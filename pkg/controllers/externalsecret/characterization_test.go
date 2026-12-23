@@ -33,6 +33,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/target"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 )
 
 // The characterization tests record what templating writes today, case by case, so that a
@@ -379,25 +381,50 @@ template:
 				secret = tt.existing.DeepCopy()
 			}
 
+			// The old path and the new one run side by side until the old one goes.
 			err := characterizationReconciler().ApplyTemplate(context.Background(), es, secret, characterizationData)
+			built, buildErr := characterizationBuildSecret(t, es, tt.existing)
 			if tt.wantErr {
 				require.Error(t, err)
+				require.Error(t, buildErr)
 				return
 			}
 			require.NoError(t, err)
+			require.NoError(t, buildErr)
 
-			data := map[string]string{}
-			for k, v := range secret.Data {
-				data[k] = string(v)
+			for path, secret := range map[string]*v1.Secret{"ApplyTemplate": secret, "BuildSecret": built} {
+				data := map[string]string{}
+				for k, v := range secret.Data {
+					data[k] = string(v)
+				}
+				got, err := json.Marshal(map[string]any{
+					"type": secret.Type, "data": data, "finalizers": secret.Finalizers,
+					"labels": withoutESOKeys(secret.Labels), "annotations": withoutESOKeys(secret.Annotations),
+				})
+				require.NoError(t, err)
+				assert.JSONEq(t, withDefaults(t, tt.want, `{"type":"","finalizers":null}`), string(got), path)
 			}
-			got, err := json.Marshal(map[string]any{
-				"type": secret.Type, "data": data, "finalizers": secret.Finalizers,
-				"labels": withoutESOKeys(secret.Labels), "annotations": withoutESOKeys(secret.Annotations),
-			})
-			require.NoError(t, err)
-			assert.JSONEq(t, withDefaults(t, tt.want, `{"type":"","finalizers":null}`), string(got))
 		})
 	}
+}
+
+// characterizationBuildSecret runs the three calls that replace ApplyTemplate in a reconcile:
+// Load, RenderSecret and BuildSecret.
+func characterizationBuildSecret(t *testing.T, es *esv1.ExternalSecret, existing *v1.Secret) (*v1.Secret, error) {
+	t.Helper()
+	r := characterizationReconciler()
+	loaded, err := templating.Load(t.Context(), templating.KubeReader{Client: r.Client},
+		templating.Spec{Template: es.Spec.Target.Template, Namespace: es.Namespace, Path: "spec.target.template"})
+	if err != nil {
+		return nil, err
+	}
+	session := r.Renderer.Open(t.Context())
+	defer session.Close()
+	data, labels, annotations, err := session.RenderSecret(characterizationData, loaded.Templates())
+	if err != nil {
+		return nil, loaded.Explain(err)
+	}
+	return target.BuildSecret(r.Scheme, es, existing, characterizationData, data, labels, annotations)
 }
 
 func TestCharacterizeManifestTemplate(t *testing.T) {

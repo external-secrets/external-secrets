@@ -296,7 +296,11 @@ The controller evaluates three things that a spec can contain: templates, `rewri
 | `inline` (default) | In the controller itself. | It checks the time limit between two templates. It cannot stop a template that is running, and it cannot limit the memory a template uses. |
 | `wasm` | In a WebAssembly sandbox inside the controller process. Each evaluation gets its own sandbox, which is destroyed afterwards. | It stops the evaluation at the time limit, even in the middle of a template, and it limits its memory. The sandbox has no network and no file system. |
 
-One evaluation is the templates of one target, or the rewrites of all `dataFrom` entries of one ExternalSecret, or the key filters and rewrites of one PushSecret store.
+One evaluation is:
+
+- the rewrites and the templates of one ExternalSecret that writes a Secret;
+- the rewrites of one ExternalSecret that writes another kind of object (`spec.target.manifest`), and separately its templates;
+- the templates of one source Secret of a PushSecret, and separately the key filters and rewrites of one of its stores.
 
 Three flags set the limits:
 
@@ -315,6 +319,14 @@ Every template renders the same on both renderers, with these exceptions for `wa
 - **The local time zone comes from the `TZ` variable only.** The sandbox cannot read `/etc/localtime`. A controller without `TZ` renders local times in UTC.
 
 When an evaluation fails, the status condition and the Event name the reason, for example `template execution failed` or `evaluation exceeded its time budget (--template-render-timeout)`. They do not show the template's own error text, because that text can quote secret data.
+
+For an ExternalSecret that writes a Secret, they also name the template that failed by its place in the spec. When that template is written in the spec and does not parse, they add what the parser said:
+
+```
+could not render template: template parsing failed at spec.target.template.data["config.yaml"]: function "foo" not defined
+```
+
+A template that a ConfigMap or a Secret holds gets its place only, for example `spec.target.template.templateFrom[0].configMap.items[1]`. So does every template that parses and then fails.
 
 ## Helper functions
 

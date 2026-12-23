@@ -62,7 +62,7 @@ func TestMarkAsFailedKeepsUnsafeErrorsOutOfCondition(t *testing.T) {
 		},
 		{
 			name: "template render error",
-			err:  fmt.Errorf(errApplyTemplate, fmt.Errorf("executing template: bad value %s", secretValue)),
+			err:  fmt.Errorf("could not apply template: %w", fmt.Errorf("executing template: bad value %s", secretValue)),
 		},
 		{
 			name: "provider error wrapping a marked error",
@@ -96,7 +96,7 @@ func TestMarkAsFailedKeepsUnsafeErrorsOutOfCondition(t *testing.T) {
 
 func TestMarkAsFailedDetailsSafeErrors(t *testing.T) {
 	r, es, counter := markAsFailedFixture()
-	err := ctrlutil.Safe(fmt.Errorf(errUpdate, "my-secret", ErrSecretImmutable))
+	err := ctrlutil.Safe(fmt.Errorf("unable to update secret %s: %w", "my-secret", ErrSecretImmutable))
 
 	r.markAsFailed(msgErrorUpdateImmutable, err, es, counter, esv1.ConditionReasonSecretImmutable)
 
