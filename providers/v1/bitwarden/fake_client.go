@@ -25,6 +25,7 @@ import (
 type FakeClient struct {
 	getSecretCallArguments []string
 	getSecretReturnsOnCall map[int]*SecretResponse
+	getSecretErrorsOnCall  map[int]error
 	getSecretCalledN       int
 
 	deleteSecretCallArguments [][]string
@@ -53,8 +54,23 @@ func (c *FakeClient) GetSecretReturnsOnCallN(call int, ret *SecretResponse) {
 	c.getSecretReturnsOnCall[call] = ret
 }
 
+// GetSecretErrorsOnCallN sets up the mock to return an error for GetSecret on the Nth call.
+func (c *FakeClient) GetSecretErrorsOnCallN(call int, err error) {
+	if c.getSecretErrorsOnCall == nil {
+		c.getSecretErrorsOnCall = make(map[int]error)
+	}
+
+	c.getSecretErrorsOnCall[call] = err
+}
+
 // GetSecret retrieves a secret from the mock client.
 func (c *FakeClient) GetSecret(_ context.Context, id string) (*SecretResponse, error) {
+	if err, ok := c.getSecretErrorsOnCall[c.getSecretCalledN]; ok {
+		c.getSecretCallArguments = append(c.getSecretCallArguments, id)
+		c.getSecretCalledN++
+		return nil, err
+	}
+
 	ret, ok := c.getSecretReturnsOnCall[c.getSecretCalledN]
 	if !ok {
 		return nil, fmt.Errorf("get secret no canned responses set for call %d", c.getSecretCalledN)

@@ -18,6 +18,7 @@ package bitwarden
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -363,6 +364,59 @@ func TestProviderGetSecret(t *testing.T) {
 					})
 
 					c.GetSecretReturnsOnCallN(0, &SecretResponse{
+						ID:             remoteID,
+						Key:            "key",
+						Note:           "note",
+						OrganizationID: "org",
+						Value:          "value",
+						ProjectID:      &projectID,
+					})
+				},
+			},
+			args: args{
+				ctx: context.Background(),
+				ref: esv1.ExternalSecretDataRemoteRef{
+					Key: testKey,
+				},
+			},
+			want: []byte("value"),
+		},
+		{
+			name: "get secret by name ignores a same-named candidate in another project that fails to fetch",
+			fields: fields{
+				kube: func() client.Client {
+					return fake.NewFakeClient()
+				},
+				namespace: "default",
+				store: &esv1.SecretStore{
+					Spec: esv1.SecretStoreSpec{
+						Provider: &esv1.SecretStoreProvider{
+							BitwardenSecretsManager: &esv1.BitwardenSecretsManagerProvider{
+								OrganizationID: "orgid",
+								ProjectID:      projectID,
+							},
+						},
+					},
+				},
+				mock: func(c *FakeClient) {
+					c.ListSecretReturnsOnCallN(0, &SecretIdentifiersResponse{
+						Data: []SecretIdentifierResponse{
+							{
+								ID:             "other-project-id",
+								Key:            testKey,
+								OrganizationID: "orgid",
+							},
+							{
+								ID:             remoteID,
+								Key:            testKey,
+								OrganizationID: "orgid",
+							},
+						},
+					})
+
+					c.GetSecretErrorsOnCallN(0, errors.New("error sending request for url"))
+
+					c.GetSecretReturnsOnCallN(1, &SecretResponse{
 						ID:             remoteID,
 						Key:            "key",
 						Note:           "note",
