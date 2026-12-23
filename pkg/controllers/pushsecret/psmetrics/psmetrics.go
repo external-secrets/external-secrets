@@ -87,30 +87,30 @@ func UpdatePushSecretCondition(ps *esapi.PushSecret, condition *esapi.PushSecret
 			// delete any existing metrics with status True (regardless of other labels)
 			baseLabels["condition"] = string(esapi.PushSecretReady)
 			baseLabels["status"] = string(v1.ConditionTrue)
-			pushSecretCondition.DeletePartialMatch(baseLabels)
+			ctrlmetrics.DeleteConditionSeries(pushSecretCondition, baseLabels)
 			delete(baseLabels, "condition")
 			delete(baseLabels, "status")
 
 			// Set the metric with current labels
-			pushSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			ctrlmetrics.SetConditionSeries(pushSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 				map[string]string{
 					"condition": string(esapi.PushSecretReady),
 					"status":    string(v1.ConditionTrue),
-				})).Set(0)
+				}), 0)
 		case v1.ConditionTrue:
 			// delete any existing metrics with status False (regardless of other labels)
 			baseLabels["condition"] = string(esapi.PushSecretReady)
 			baseLabels["status"] = string(v1.ConditionFalse)
-			pushSecretCondition.DeletePartialMatch(baseLabels)
+			ctrlmetrics.DeleteConditionSeries(pushSecretCondition, baseLabels)
 			delete(baseLabels, "condition")
 			delete(baseLabels, "status")
 
 			// finally, set the metric with current labels
-			pushSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			ctrlmetrics.SetConditionSeries(pushSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 				map[string]string{
 					"condition": string(esapi.PushSecretReady),
 					"status":    string(v1.ConditionFalse),
-				})).Set(0)
+				}), 0)
 		case v1.ConditionUnknown:
 			break
 		default:
@@ -121,11 +121,11 @@ func UpdatePushSecretCondition(ps *esapi.PushSecret, condition *esapi.PushSecret
 		break
 	}
 
-	pushSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+	ctrlmetrics.SetConditionSeries(pushSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
-		})).Set(value)
+		}), value)
 }
 
 // GetGaugeVec returns a GaugeVec for the given metric key.

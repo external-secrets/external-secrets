@@ -487,6 +487,20 @@
         "fullnameOverride": {
             "type": "string"
         },
+        "generatorStatePolicy": {
+            "type": "object",
+            "properties": {
+                "additionalUsernames": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "create": {
+                    "type": "boolean"
+                }
+            }
+        },
         "genericTargets": {
             "type": "object",
             "properties": {

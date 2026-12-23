@@ -101,10 +101,7 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 			return nil, errors.New("failed to append caBundle")
 		}
 
-		ssConfig.TLSClientConfig = &tls.Config{
-			RootCAs:    caCertPool,
-			MinVersion: tls.VersionTLS12,
-		}
+		ssConfig.TLSClientConfig = &tls.Config{RootCAs: caCertPool}
 	}
 
 	secretServer, err := server.New(ssConfig)
