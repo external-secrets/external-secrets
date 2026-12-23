@@ -21,7 +21,7 @@ import (
 )
 
 // GrafanaSpec controls the behavior of the grafana generator.
-// +kubebuilder:validation:XValidation:rule="has(self.url) != has(self.urlFrom)",message="exactly one of url or urlFrom must be set"
+// +kubebuilder:validation:ExactlyOneOf=url;urlFrom
 type GrafanaSpec struct {
 	// URL is the URL of the Grafana instance.
 	// Exactly one of url or urlFrom must be set.
@@ -30,6 +30,7 @@ type GrafanaSpec struct {
 	// URLFrom selects a Secret key that contains the Grafana instance URL.
 	// Exactly one of url or urlFrom must be set.
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="has(self.name) && has(self.key)",message="urlFrom requires both name and key"
 	URLFrom *SecretKeySelector `json:"urlFrom,omitempty"`
 	// Auth is the authentication configuration to authenticate
 	// against the Grafana instance.
