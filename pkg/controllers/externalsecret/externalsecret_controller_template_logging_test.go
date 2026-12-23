@@ -25,6 +25,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 )
 
 func TestTemplateRenderDebugLogs(t *testing.T) {
@@ -37,11 +38,14 @@ func TestTemplateRenderDebugLogs(t *testing.T) {
 		}}},
 	}
 
-	require.NoError(t, r.ApplyTemplate(
-		context.Background(), es, &v1.Secret{}, map[string][]byte{"password": []byte("supersecret")},
-	))
+	loaded, err := templating.Load(t.Context(), templating.KubeReader{}, *r.secretTemplates(es, &v1.Secret{}))
+	require.NoError(t, err)
+	session := r.Renderer.Open(t.Context())
+	defer session.Close()
+	out := &evaluated{providerData: map[string][]byte{"password": []byte("supersecret")}, loaded: loaded}
+	require.NoError(t, r.renderTemplates(session, es, false, out))
 	es.Spec.Target.Template.Data["key"] = "{{ .missing }}"
-	_, err := r.applyTemplateToManifest(context.Background(), es, nil, nil)
+	_, err = r.applyTemplateToManifest(context.Background(), es, nil, nil)
 	require.Error(t, err)
 
 	require.Len(t, lines, 4)

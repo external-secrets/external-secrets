@@ -24,10 +24,13 @@ import (
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/target"
 	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/validatingclient"
+	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 )
 
 // The ExternalSecret's annotations reach a Secret that keeps its type, so the rule has to
@@ -58,12 +61,13 @@ func TestValidatingClientRejectsRetainedTypeWithExternalSecretAnnotation(t *test
 		Data:      map[string][]byte{},
 	}
 
-	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, nil))
-	err := validatingclient.New(r.Client).Update(context.Background(), secret, secretIdentity("default", "test-secret"))
+	built, err := target.BuildSecret(r.Scheme, es, secret, nil, nil, nil, nil)
+	require.NoError(t, err)
+	err = validatingclient.New(r.Client).Update(context.Background(), built, secretIdentity("default", "test-secret"))
 	require.ErrorIs(t, err, validatingclient.ErrServiceAccountTokenSecret)
 }
 
-func TestApplyTemplateRejectsPathStyleTemplateFromTarget(t *testing.T) {
+func TestSecretTemplateRejectsPathStyleTemplateFromTarget(t *testing.T) {
 	tests := []struct {
 		name   string
 		target string
@@ -104,26 +108,23 @@ func TestApplyTemplateRejectsPathStyleTemplateFromTarget(t *testing.T) {
 				},
 			}
 
-			secret := &v1.Secret{
-				Name: "test-secret", Namespace: "default",
-			}
+			// Load refuses the target before anything renders, so no Secret is built.
+			_, err := r.evaluate(context.Background(), es, r.secretTemplates(es, &v1.Secret{}))
 
-			err := r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{})
-
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "is not allowed when targeting a Secret")
-			assert.NotEqual(t, v1.SecretTypeServiceAccountToken, secret.Type)
-			assert.NotContains(t, secret.Annotations, v1.ServiceAccountNameKey)
+			require.ErrorIs(t, err, errTemplate)
+			assert.Equal(t, "the kind of target does not accept this template target at spec.target.template.templateFrom[0].target", ctrlutil.SafeMessage(err))
 		})
 	}
 }
 
-func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
-	literal := "irrelevant"
+// A privileged Secret is refused on the object that is about to be written, whichever part
+// of the template made it privileged.
+func TestValidatingClientRejectsPrivilegedTemplate(t *testing.T) {
+	literal := v1.ServiceAccountNameKey + ": kube-system-admin-sa"
 	tests := []struct {
 		name     string
 		template *esv1.ExternalSecretTemplate
-		wantErr  string
+		wantErr  error
 	}{
 		{
 			name: "service account token type with a service account annotation",
@@ -136,7 +137,7 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 					},
 				},
 			},
-			wantErr: `template.type="kubernetes.io/service-account-token" with annotation "kubernetes.io/service-account.name" is not allowed`,
+			wantErr: validatingclient.ErrServiceAccountTokenSecret,
 		},
 		{
 			name: "service account token type with a templateFrom annotations target",
@@ -147,7 +148,7 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 					{Literal: &literal, Target: esv1.TemplateTargetAnnotations},
 				},
 			},
-			wantErr: `template.type="kubernetes.io/service-account-token" with templateFrom target="Annotations" is not allowed`,
+			wantErr: validatingclient.ErrServiceAccountTokenSecret,
 		},
 		{
 			name: "bootstrap token type",
@@ -155,17 +156,13 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 				EngineVersion: esv1.TemplateEngineV2,
 				Type:          v1.SecretTypeBootstrapToken,
 			},
-			wantErr: `template.type="bootstrap.kubernetes.io/token" is not allowed`,
+			wantErr: validatingclient.ErrBootstrapTokenSecret,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_ = esv1.AddToScheme(scheme.Scheme)
-			r := &Reconciler{
-				Renderer: testRenderer,
-				Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
-				Scheme:   scheme.Scheme,
-			}
+			kube := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 			es := &esv1.ExternalSecret{
 				Name: "test-es", Namespace: "default",
@@ -177,27 +174,17 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 				},
 			}
 
-			secret := &v1.Secret{
-				Name: "test-secret", Namespace: "default",
-			}
+			built, err := characterizationBuildSecret(t, es, nil)
+			require.NoError(t, err)
+			err = validatingclient.New(kube).Create(context.Background(), built, secretIdentity("default", "test-secret"))
 
-			err := r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{})
-
-			require.EqualError(t, err, tt.wantErr)
-			assert.Empty(t, secret.Type)
-			assert.NotContains(t, secret.Annotations, v1.ServiceAccountNameKey)
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Error(t, kube.Get(context.Background(), client.ObjectKeyFromObject(built), &v1.Secret{}), "nothing is written")
 		})
 	}
 }
 
-func TestApplyTemplateAllowsWellKnownTemplateFromTargets(t *testing.T) {
-	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{
-		Renderer: testRenderer,
-		Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
-		Scheme:   scheme.Scheme,
-	}
-
+func TestSecretTemplateAllowsWellKnownTemplateFromTargets(t *testing.T) {
 	dataLiteral := "greeting: hello"
 	annotationLiteral := "team: platform"
 	es := &esv1.ExternalSecret{
@@ -216,11 +203,8 @@ func TestApplyTemplateAllowsWellKnownTemplateFromTargets(t *testing.T) {
 		},
 	}
 
-	secret := &v1.Secret{
-		Name: "test-secret", Namespace: "default",
-	}
-
-	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, map[string][]byte{}))
+	secret, err := characterizationBuildSecret(t, es, nil)
+	require.NoError(t, err)
 	assert.Equal(t, []byte("hello"), secret.Data["greeting"])
 	assert.Equal(t, "platform", secret.Annotations["team"])
 }

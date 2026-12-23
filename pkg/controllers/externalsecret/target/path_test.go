@@ -14,384 +14,49 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package template
+package target
 
 import (
-	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
 
-// execute runs Execute in a session of the inline renderer.
-func execute(tpl, data map[string][]byte, scope esapi.TemplateScope, target string, secret client.Object, strategy esapi.ExternalSecretDecodingStrategy) error {
-	session := inline.New("", "", 0).Open(context.Background())
+// execute renders the templates as a Manifest target does, then places each value on obj.
+// A Values template goes under its key, as an item of a ConfigMap does.
+func execute(t *testing.T, tpl, data map[string][]byte, scope esapi.TemplateScope, target string, obj *unstructured.Unstructured) error {
+	t.Helper()
+	templates := make([]render.Template, 0, len(tpl))
+	for _, k := range slices.Sorted(maps.Keys(tpl)) {
+		template := render.Template{Text: string(tpl[k]), Target: target, TemplateAs: render.TemplateAs(scope)}
+		if scope == esapi.TemplateScopeValues {
+			template.Key = k
+		}
+		templates = append(templates, template)
+	}
+
+	session := inline.New("", "", 0).Open(t.Context())
 	defer session.Close()
-	return Execute(session, tpl, data, scope, target, secret, strategy)
-}
-
-func TestScopeValuesWithSecretFieldsNil(t *testing.T) {
-	tbl := []struct {
-		name               string
-		tpl                map[string][]byte
-		target             string
-		data               map[string][]byte
-		expectedData       map[string][]byte
-		expectedStringData map[string]string
-		expErr             string
-	}{
-		{
-			name:   "test empty",
-			tpl:    map[string][]byte{},
-			target: esapi.TemplateTargetData,
-			data:   nil,
-		},
-		{
-			name:   "test byte",
-			tpl:    map[string][]byte{"foo": []byte("bar")},
-			target: esapi.TemplateTargetData,
-			data: map[string][]byte{
-				"key":   []byte("foo"),
-				"value": []byte("bar"),
-			},
-			expectedData: map[string][]byte{
-				"foo": []byte("bar"),
-			},
-		},
-		{
-			name:   "test Annotations",
-			tpl:    map[string][]byte{"foo": []byte("bar")},
-			target: esapi.TemplateTargetAnnotations,
-			data: map[string][]byte{
-				"key":   []byte("foo"),
-				"value": []byte("bar"),
-			},
-			expectedStringData: map[string]string{
-				"foo": "bar",
-			},
-		},
-		{
-			name:   "test Labels",
-			tpl:    map[string][]byte{"foo": []byte("bar")},
-			target: esapi.TemplateTargetLabels,
-			data: map[string][]byte{
-				"key":   []byte("foo"),
-				"value": []byte("bar"),
-			},
-			expectedStringData: map[string]string{
-				"foo": "bar",
-			},
-		},
+	values, err := session.RenderManifest(data, templates)
+	if err != nil {
+		return err
 	}
-	for i := range tbl {
-		row := tbl[i]
-		t.Run(row.name, func(t *testing.T) {
-			sec := &corev1.Secret{}
-			err := execute(row.tpl, row.data, esapi.TemplateScopeValues, row.target, sec, esapi.ExternalSecretDecodeNone)
-			if !ErrorContains(err, row.expErr) {
-				t.Errorf("unexpected error: %s, expected: %s", err, row.expErr)
-			}
-			switch row.target {
-			case esapi.TemplateTargetData:
-				if row.expectedData != nil {
-					assert.EqualValues(t, row.expectedData, sec.Data)
-				}
-			case esapi.TemplateTargetLabels:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Labels)
-				}
-			case esapi.TemplateTargetAnnotations:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Annotations)
-				}
-			}
-		})
+	for _, value := range values {
+		if err := setValue(obj, value); err != nil {
+			return err
+		}
 	}
-}
-
-func TestExecuteInvalidTemplateScope(t *testing.T) {
-	sec := &corev1.Secret{}
-	err := execute(map[string][]byte{"foo": []byte("bar")}, nil, "invalid", esapi.TemplateTargetData, sec, esapi.ExternalSecretDecodeNone)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "templateAs must be Values or KeysAndValues")
-}
-
-// Target dispatch is case-insensitive; validators rely on this.
-func TestExecuteTargetCaseInsensitive(t *testing.T) {
-	for _, target := range []string{"Annotations", "annotations", "ANNOTATIONS", "AnNoTaTiOnS"} {
-		t.Run(target, func(t *testing.T) {
-			sec := &corev1.Secret{}
-			require.NoError(t, execute(map[string][]byte{"foo": []byte("bar")}, nil, esapi.TemplateScopeValues, target, sec, esapi.ExternalSecretDecodeNone))
-			assert.Equal(t, "bar", sec.Annotations["foo"])
-			assert.Empty(t, sec.Labels)
-			assert.Empty(t, sec.Data)
-		})
-	}
-}
-
-func TestDottedPathKeepsSecretMetadataMapsWritable(t *testing.T) {
-	tests := []struct {
-		name   string
-		target string
-		scope  esapi.TemplateScope
-		tpl    map[string][]byte
-	}{
-		{"annotations map scope", "metadata.annotations", esapi.TemplateScopeKeysAndValues, map[string][]byte{"literal": []byte("team: platform")}},
-		{"labels map scope", "metadata.labels", esapi.TemplateScopeKeysAndValues, map[string][]byte{"literal": []byte("team: platform")}},
-		{"annotations values scope", "metadata.annotations.team", esapi.TemplateScopeValues, map[string][]byte{"literal": []byte("platform")}},
-		{"labels values scope", "metadata.labels.team", esapi.TemplateScopeValues, map[string][]byte{"literal": []byte("platform")}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			secret := &corev1.Secret{}
-			require.NoError(t, execute(tt.tpl, nil, tt.scope, tt.target, secret, esapi.ExternalSecretDecodeNone))
-			secret.Labels["managed"] = "yes"
-			secret.Annotations["managed"] = "yes"
-			assert.Equal(t, "yes", secret.Labels["managed"])
-			assert.Equal(t, "yes", secret.Annotations["managed"])
-			if strings.Contains(tt.target, "annotations") {
-				assert.Equal(t, "platform", secret.Annotations["team"])
-			} else {
-				assert.Equal(t, "platform", secret.Labels["team"])
-			}
-		})
-	}
-}
-
-func TestScopeKeysAndValues(t *testing.T) {
-	tbl := []struct {
-		name               string
-		tpl                map[string][]byte
-		target             string
-		data               map[string][]byte
-		expectedData       map[string][]byte
-		expectedStringData map[string]string
-		expErr             string
-	}{
-		{
-			name:   "test empty",
-			tpl:    map[string][]byte{"literal": []byte("")},
-			target: "Data",
-			data:   nil,
-		},
-		{
-			name:   "test base64",
-			tpl:    map[string][]byte{"literal": []byte("{{ .key }}: {{ .value }}")},
-			target: esapi.TemplateTargetData,
-			data: map[string][]byte{
-				"key":   []byte("foo"),
-				"value": []byte("bar"),
-			},
-			expectedData: map[string][]byte{
-				"foo": []byte("bar"),
-			},
-		},
-		{
-			name:   "test Annotations",
-			tpl:    map[string][]byte{"literal": []byte("{{ .key }}: {{ .value }}")},
-			target: esapi.TemplateTargetAnnotations,
-			data: map[string][]byte{
-				"key":   []byte("foo"),
-				"value": []byte("bar"),
-			},
-			expectedStringData: map[string]string{
-				"foo": "bar",
-			},
-		},
-		{
-			name:   "test Labels",
-			tpl:    map[string][]byte{"literal": []byte("{{ .key }}: {{ .value }}")},
-			target: esapi.TemplateTargetLabels,
-			data: map[string][]byte{
-				"key":   []byte("foo"),
-				"value": []byte("bar"),
-			},
-			expectedStringData: map[string]string{
-				"foo": "bar",
-			},
-		},
-	}
-	for i := range tbl {
-		row := tbl[i]
-		t.Run(row.name, func(t *testing.T) {
-			sec := &corev1.Secret{
-				Data:       make(map[string][]byte),
-				StringData: make(map[string]string),
-				Labels:     make(map[string]string), Annotations: make(map[string]string),
-			}
-			err := execute(row.tpl, row.data, esapi.TemplateScopeKeysAndValues, row.target, sec, esapi.ExternalSecretDecodeNone)
-			if !ErrorContains(err, row.expErr) {
-				t.Errorf("unexpected error: %s, expected: %s", err, row.expErr)
-			}
-			switch row.target {
-			case esapi.TemplateTargetData:
-				if row.expectedData != nil {
-					assert.EqualValues(t, row.expectedData, sec.Data)
-				}
-			case esapi.TemplateTargetLabels:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Labels)
-				}
-			case esapi.TemplateTargetAnnotations:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Annotations)
-				}
-			}
-		})
-	}
-}
-func TestComplexYAMLFieldsWithSpec(t *testing.T) {
-	// These tests verify that the template engine can handle complex YAML values
-	// for spec fields. Since ConfigMap doesn't have a spec field in its typed definition,
-	// we test by inspecting what would be set in an unstructured representation.
-
-	type testCase struct {
-		name   string
-		tpl    map[string][]byte
-		target string
-		scope  esapi.TemplateScope
-		data   map[string][]byte
-		verify func(t *testing.T, obj *corev1.Secret)
-		expErr string
-	}
-
-	tests := []testCase{
-		{
-			name:   "data target with simple string in Secret",
-			target: "data",
-			scope:  esapi.TemplateScopeValues,
-			tpl: map[string][]byte{
-				"simple": []byte("{{ .value }}"),
-			},
-			data: map[string][]byte{
-				"value": []byte("test-value"),
-			},
-			verify: func(t *testing.T, obj *corev1.Secret) {
-				assert.Equal(t, []byte("test-value"), obj.Data["simple"])
-			},
-		},
-		{
-			name:   "data target with multiple keys",
-			target: "data",
-			scope:  esapi.TemplateScopeValues,
-			tpl: map[string][]byte{
-				"username": []byte("{{ .user }}"),
-				"password": []byte("{{ .pass }}"),
-			},
-			data: map[string][]byte{
-				"user": []byte("admin"),
-				"pass": []byte("secret123"),
-			},
-			verify: func(t *testing.T, obj *corev1.Secret) {
-				assert.Equal(t, []byte("admin"), obj.Data["username"])
-				assert.Equal(t, []byte("secret123"), obj.Data["password"])
-			},
-		},
-		{
-			name:   "labels target with templated values",
-			target: "labels",
-			scope:  esapi.TemplateScopeValues,
-			tpl: map[string][]byte{
-				"app":     []byte("{{ .app }}"),
-				"version": []byte("{{ .version }}"),
-			},
-			data: map[string][]byte{
-				"app":     []byte("my-app"),
-				"version": []byte("1.0.0"),
-			},
-			verify: func(t *testing.T, obj *corev1.Secret) {
-				assert.Equal(t, "my-app", obj.Labels["app"])
-				assert.Equal(t, "1.0.0", obj.Labels["version"])
-			},
-		},
-		{
-			name:   "annotations target with templated values",
-			target: "annotations",
-			scope:  esapi.TemplateScopeValues,
-			tpl: map[string][]byte{
-				"description": []byte("{{ .desc }}"),
-				"owner":       []byte("{{ .owner }}"),
-			},
-			data: map[string][]byte{
-				"desc":  []byte("Test secret"),
-				"owner": []byte("team-platform"),
-			},
-			verify: func(t *testing.T, obj *corev1.Secret) {
-				assert.Equal(t, "Test secret", obj.Annotations["description"])
-				assert.Equal(t, "team-platform", obj.Annotations["owner"])
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			obj := &corev1.Secret{
-				Name:        "test-secret",
-				Namespace:   "default",
-				Labels:      make(map[string]string),
-				Annotations: make(map[string]string),
-				Data:        make(map[string][]byte),
-			}
-
-			err := execute(tt.tpl, tt.data, tt.scope, tt.target, obj, esapi.ExternalSecretDecodeNone)
-
-			if tt.expErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.expErr)
-				return
-			}
-
-			require.NoError(t, err)
-			if tt.verify != nil {
-				tt.verify(t, obj)
-			}
-		})
-	}
-}
-
-func ErrorContains(out error, want string) bool {
-	if out == nil {
-		return want == ""
-	}
-	if want == "" {
-		return false
-	}
-	return strings.Contains(out.Error(), want)
-}
-
-func TestConfigMapDataNotBase64Encoded(t *testing.T) {
-	configMap := &corev1.ConfigMap{
-		Name:      "test-cm",
-		Namespace: "default",
-	}
-
-	data := map[string][]byte{
-		"host":     []byte("localhost"),
-		"port":     []byte("5432"),
-		"database": []byte("mydb"),
-	}
-
-	tplMap := map[string][]byte{
-		"host":     []byte("{{ .host }}"),
-		"port":     []byte("{{ .port }}"),
-		"database": []byte("{{ .database }}"),
-	}
-
-	err := execute(tplMap, data, esapi.TemplateScopeValues, "Data", configMap, esapi.ExternalSecretDecodeNone)
-	require.NoError(t, err)
-
-	assert.Equal(t, "localhost", configMap.Data["host"], "host should be plain text, not base64")
-	assert.Equal(t, "5432", configMap.Data["port"], "port should be plain text, not base64")
-	assert.Equal(t, "mydb", configMap.Data["database"], "database should be plain text, not base64")
+	return nil
 }
 
 func TestNestedPathTargeting(t *testing.T) {
@@ -509,10 +174,10 @@ channel: {{ .new_channel }}
 		},
 		{
 			name:   "values scope nested path preserves mixed-case (issue #6458)",
-			target: "spec.headers.customRequestHeaders",
+			target: "spec.headers",
 			scope:  esapi.TemplateScopeValues,
 			tpl: map[string][]byte{
-				"foo": []byte(`{{ .token }}`),
+				"customRequestHeaders": []byte(`{{ .token }}`),
 			},
 			data: map[string][]byte{
 				"token": []byte("Bearer"),
@@ -521,7 +186,7 @@ channel: {{ .new_channel }}
 				specMap := obj["spec"].(map[string]any)
 				headersMap := specMap["headers"].(map[string]any)
 
-				// applyToTarget sets the value at the final mixed-case segment.
+				// The value lands under the mixed-case key of the template.
 				assert.Equal(t, "Bearer", headersMap["customRequestHeaders"], "value should land under the mixed-case key")
 
 				// The lowercased variant must NOT exist.
@@ -556,10 +221,10 @@ channel: {{ .new_channel }}
 		},
 		{
 			name:   "values scope preserves intermediate mixed-case segment (issue #6458)",
-			target: "spec.tlsConfig.certResolver",
+			target: "spec.tlsConfig",
 			scope:  esapi.TemplateScopeValues,
 			tpl: map[string][]byte{
-				"x": []byte(`{{ .val }}`),
+				"certResolver": []byte(`{{ .val }}`),
 			},
 			data: map[string][]byte{
 				"val": []byte("myResolver"),
@@ -614,7 +279,7 @@ channel: {{ .new_channel }}
 		},
 		{
 			name:   "slice notation with value scope sets scalar at index",
-			target: "spec.containers[1].image",
+			target: "spec.containers[1]",
 			scope:  esapi.TemplateScopeValues,
 			tpl: map[string][]byte{
 				"image": []byte("{{ .img }}"),
@@ -631,7 +296,7 @@ channel: {{ .new_channel }}
 		},
 		{
 			name:   "slice notation grows existing non-empty array",
-			target: "spec.containers[2].image",
+			target: "spec.containers[2]",
 			scope:  esapi.TemplateScopeValues,
 			tpl: map[string][]byte{
 				"image": []byte("{{ .img }}"),
@@ -730,7 +395,7 @@ channel: {{ .new_channel }}
 				}
 			}
 
-			err := execute(tt.tpl, tt.data, tt.scope, tt.target, obj, esapi.ExternalSecretDecodeNone)
+			err := execute(t, tt.tpl, tt.data, tt.scope, tt.target, obj)
 
 			if tt.wantErr {
 				require.Error(t, err)
@@ -801,7 +466,7 @@ func TestNestedPathTargetingIsIdempotent(t *testing.T) {
 		},
 		{
 			name:   "scalar at sparse index",
-			target: "spec.containers[1].image",
+			target: "spec.containers[1]",
 			scope:  esapi.TemplateScopeValues,
 			tpl: map[string][]byte{
 				"image": []byte("{{ .img }}"),
@@ -836,7 +501,7 @@ func TestNestedPathTargetingIsIdempotent(t *testing.T) {
 
 			var snapshot map[string]any
 			for i := range 3 {
-				require.NoError(t, execute(tt.tpl, tt.data, tt.scope, tt.target, obj, esapi.ExternalSecretDecodeNone))
+				require.NoError(t, execute(t, tt.tpl, tt.data, tt.scope, tt.target, obj))
 				if i == 0 {
 					snapshot = obj.DeepCopy().Object
 					continue
@@ -847,92 +512,6 @@ func TestNestedPathTargetingIsIdempotent(t *testing.T) {
 			}
 
 			tt.verify(t, obj.Object)
-		})
-	}
-}
-
-func TestExecuteDecodesRenderedTemplateValues(t *testing.T) {
-	tests := []struct {
-		name             string
-		scope            esapi.TemplateScope
-		tpl              map[string][]byte
-		data             map[string][]byte
-		decodingStrategy esapi.ExternalSecretDecodingStrategy
-		wantData         map[string][]byte
-		wantErr          string
-	}{
-		{
-			name:  "keys and values scope decodes each rendered value",
-			scope: esapi.TemplateScopeKeysAndValues,
-			tpl: map[string][]byte{
-				"tpl": []byte("service-a: SGVsbG8=\nservice-b: V29ybGQ=\n"),
-			},
-			decodingStrategy: esapi.ExternalSecretDecodeBase64,
-			wantData: map[string][]byte{
-				"service-a": []byte("Hello"),
-				"service-b": []byte("World"),
-			},
-		},
-		{
-			name:  "keys are not decoded",
-			scope: esapi.TemplateScopeKeysAndValues,
-			tpl: map[string][]byte{
-				"tpl": []byte("SGVsbG8=: V29ybGQ=\n"),
-			},
-			decodingStrategy: esapi.ExternalSecretDecodeBase64,
-			wantData: map[string][]byte{
-				"SGVsbG8=": []byte("World"),
-			},
-		},
-		{
-			name:  "values scope decodes rendered value",
-			scope: esapi.TemplateScopeValues,
-			tpl: map[string][]byte{
-				"service-a": []byte("{{ .encoded }}"),
-			},
-			data: map[string][]byte{
-				"encoded": []byte("SGVsbG8="),
-			},
-			decodingStrategy: esapi.ExternalSecretDecodeBase64,
-			wantData: map[string][]byte{
-				"service-a": []byte("Hello"),
-			},
-		},
-		{
-			name:  "none keeps rendered value unchanged",
-			scope: esapi.TemplateScopeKeysAndValues,
-			tpl: map[string][]byte{
-				"tpl": []byte("service-a: SGVsbG8=\n"),
-			},
-			decodingStrategy: esapi.ExternalSecretDecodeNone,
-			wantData: map[string][]byte{
-				"service-a": []byte("SGVsbG8="),
-			},
-		},
-		{
-			name:  "base64 fails for non base64 rendered value",
-			scope: esapi.TemplateScopeKeysAndValues,
-			tpl: map[string][]byte{
-				"tpl": []byte("service-a: not-base64!\n"),
-			},
-			decodingStrategy: esapi.ExternalSecretDecodeBase64,
-			wantErr:          "a rendered value does not decode with valuesDecodingStrategy",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			secret := &corev1.Secret{}
-
-			err := execute(tt.tpl, tt.data, tt.scope, esapi.TemplateTargetData, secret, tt.decodingStrategy)
-
-			if tt.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.wantData, secret.Data)
 		})
 	}
 }

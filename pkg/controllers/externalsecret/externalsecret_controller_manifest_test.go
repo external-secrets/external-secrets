@@ -988,7 +988,7 @@ func TestApplyOwnership(t *testing.T) {
 				},
 			}
 
-			err := r.applyOwnership(es, tt.existing)
+			err := target.ApplyOwnership(r.Scheme, es, tt.existing)
 
 			if tt.expectedErr != nil {
 				require.ErrorIs(t, err, tt.expectedErr)

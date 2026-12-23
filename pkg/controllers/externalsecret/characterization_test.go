@@ -377,39 +377,28 @@ template:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			es := characterizationES(t, tt.target)
-			secret := &v1.Secret{}
-			if tt.existing != nil {
-				secret = tt.existing.DeepCopy()
-			}
-
-			// The old path and the new one run side by side until the old one goes.
-			err := characterizationReconciler().ApplyTemplate(context.Background(), es, secret, characterizationData)
-			built, buildErr := characterizationBuildSecret(t, es, tt.existing)
+			secret, err := characterizationBuildSecret(t, es, tt.existing)
 			if tt.wantErr {
 				require.Error(t, err)
-				require.Error(t, buildErr)
 				return
 			}
 			require.NoError(t, err)
-			require.NoError(t, buildErr)
 
-			for path, secret := range map[string]*v1.Secret{"ApplyTemplate": secret, "BuildSecret": built} {
-				data := map[string]string{}
-				for k, v := range secret.Data {
-					data[k] = string(v)
-				}
-				got, err := json.Marshal(map[string]any{
-					"type": secret.Type, "data": data, "finalizers": secret.Finalizers,
-					"labels": withoutESOKeys(secret.Labels), "annotations": withoutESOKeys(secret.Annotations),
-				})
-				require.NoError(t, err)
-				assert.JSONEq(t, withDefaults(t, tt.want, `{"type":"","finalizers":null}`), string(got), path)
+			data := map[string]string{}
+			for k, v := range secret.Data {
+				data[k] = string(v)
 			}
+			got, err := json.Marshal(map[string]any{
+				"type": secret.Type, "data": data, "finalizers": secret.Finalizers,
+				"labels": withoutESOKeys(secret.Labels), "annotations": withoutESOKeys(secret.Annotations),
+			})
+			require.NoError(t, err)
+			assert.JSONEq(t, withDefaults(t, tt.want, `{"type":"","finalizers":null}`), string(got))
 		})
 	}
 }
 
-// characterizationBuildSecret runs the three calls that replace ApplyTemplate in a reconcile:
+// characterizationBuildSecret runs the three calls that template a Secret in a reconcile:
 // Load, RenderSecret and BuildSecret.
 func characterizationBuildSecret(t *testing.T, es *esv1.ExternalSecret, existing *v1.Secret) (*v1.Secret, error) {
 	t.Helper()

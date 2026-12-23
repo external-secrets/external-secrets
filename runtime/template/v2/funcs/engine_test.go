@@ -163,13 +163,15 @@ func TestRenderSecret(t *testing.T) {
 			wantData: map[string]string{"port": "5432", "enabled": "true", "name": "admin"},
 		},
 		{
-			name: "each value is decoded",
+			name: "each value is decoded, and no key is",
 			templates: []render.Template{
 				{Text: "{{ .encoded }}", Target: "Data", Key: "one", TemplateAs: render.Values, Decoding: "Base64"},
 				{Text: "two: {{ .encoded }}", Target: "Labels", TemplateAs: render.KeysAndValues, Decoding: "Auto"},
+				{Text: "aGVsbG8=: {{ .encoded }}", Target: "Annotations", TemplateAs: render.KeysAndValues, Decoding: "Base64"},
 			},
-			wantData:   map[string]string{"one": "hello"},
-			wantLabels: map[string]string{"two": "hello"},
+			wantData:        map[string]string{"one": "hello"},
+			wantLabels:      map[string]string{"two": "hello"},
+			wantAnnotations: map[string]string{"aGVsbG8=": "hello"},
 		},
 		{
 			name:      "a missing key fails the template that reads it",

@@ -43,15 +43,6 @@ import (
 	_ "github.com/external-secrets/external-secrets/pkg/register"
 )
 
-// GetProviderSecretData returns the provider's secret data with the provided ExternalSecret.
-func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *esv1.ExternalSecret) (map[string][]byte, error) {
-	out, err := r.evaluate(ctx, externalSecret, nil)
-	if err != nil {
-		return nil, err
-	}
-	return out.providerData, nil
-}
-
 // evaluated is what one reconcile fetched and evaluated for its target.
 type evaluated struct {
 	providerData map[string][]byte // what the providers returned, after the rewrites

@@ -111,8 +111,6 @@ const (
 	errDecode                = "error applying decoding strategy %s to data: %w"
 	errGenerate              = "error using generator: %w"
 	errInvalidKeys           = "invalid secret keys (TIP: use rewrite or conversionStrategy to change keys): %w"
-	errFetchTplFrom          = "error fetching templateFrom data: %w"
-	errExecTpl               = "could not execute template: %w"
 	errMutate                = "unable to mutate secret %s: %w"
 	errDeleteCreatePolicy    = "unable to delete secret %s: creationPolicy=%s is not Owner"
 	errSecretCachesNotSynced = "controller caches for secret %s are not in sync"
@@ -799,13 +797,6 @@ func (r *Reconciler) markAsFailed(msg string, err error, externalSecret *esv1.Ex
 	conditionSynced := NewExternalSecretCondition(esv1.ExternalSecretReady, v1.ConditionFalse, reason, msg)
 	SetExternalSecretCondition(externalSecret, *conditionSynced)
 	counter.Inc()
-}
-
-// applyOwnership handles ownership-related logic for target resources (Secrets and generic targets).
-// It detects ownership conflicts with other ExternalSecrets, sets or removes the controller reference
-// based on CreationPolicy, and manages the LabelOwner label.
-func (r *Reconciler) applyOwnership(es *esv1.ExternalSecret, obj client.Object) error {
-	return target.ApplyOwnership(r.Scheme, es, obj)
 }
 
 // isControlledByExternalSecret reports whether the target's controller owner reference names

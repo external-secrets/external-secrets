@@ -123,28 +123,21 @@ template:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// The old path and the new one run side by side until the old one goes.
-			r, ps := characterizationReconciler(), characterizationPS(t, tt.spec)
-			secret := characterizationSource()
-			err := r.applyTemplate(context.Background(), ps, secret)
-			payload, payloadErr := characterizationPayload(t, r, ps, nil)
+			payload, err := characterizationPayload(t, characterizationReconciler(), characterizationPS(t, tt.spec), nil)
 			if tt.wantErr {
-				require.Error(t, err)
-				require.ErrorIs(t, payloadErr, errTemplate)
+				require.ErrorIs(t, err, errTemplate)
 				return
 			}
 			require.NoError(t, err)
-			require.NoError(t, payloadErr)
 
-			for path, secret := range map[string]*v1.Secret{"applyTemplate": secret, "pushPayload": payload.Secret()} {
-				data := map[string]string{}
-				for k, v := range secret.Data {
-					data[k] = string(v)
-				}
-				got, err := json.Marshal(map[string]any{"type": secret.Type, "data": data, "labels": secret.Labels, "annotations": secret.Annotations})
-				require.NoError(t, err)
-				assert.JSONEq(t, tt.want, string(got), path)
+			secret := payload.Secret()
+			data := map[string]string{}
+			for k, v := range secret.Data {
+				data[k] = string(v)
 			}
+			got, err := json.Marshal(map[string]any{"type": secret.Type, "data": data, "labels": secret.Labels, "annotations": secret.Annotations})
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
 		})
 	}
 }

@@ -146,12 +146,12 @@ func TestProviderDataIsFetchedBeforeAnyRewrite(t *testing.T) {
 			es := &esv1.ExternalSecret{Spec: esv1.ExternalSecretSpec{DataFrom: tt.dataFrom}}
 			es.SetNamespace("team-a")
 
-			got, err := r.GetProviderSecretData(t.Context(), es)
+			got, err := r.evaluate(t.Context(), es, nil)
 			if tt.wantErr != "" {
 				assert.ErrorContains(t, err, tt.wantErr)
 			} else {
 				require.NoError(t, err)
-				assert.Equal(t, tt.want, got)
+				assert.Equal(t, tt.want, got.providerData)
 			}
 			assert.Equal(t, tt.wantUsed, renderer.used, "sessions that evaluated something")
 			assert.Equal(t, tt.wantCalls, renderer.calls, "calls on a session")
