@@ -343,10 +343,19 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	return nil
 }
 
+// redactURLError removes the request URL from url.Error values so the
+// rendered endpoint, which may carry a secret, stays out of logs.
+func redactURLError(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		urlErr.URL = "<redacted>"
+	}
+	return err
+}
+
 func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byte, url, method string, rawData map[string]map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", redactURLError(err))
 	}
 
 	if provider.Headers != nil {
@@ -366,7 +375,7 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	resp, err := w.HTTP.Do(req)
 	metrics.ObserveAPICall(ProviderWebhook, CallWebhookHTTPReq, err)
 	if err != nil {
-		return nil, fmt.Errorf("failed to call endpoint: %w", err)
+		return nil, fmt.Errorf("failed to call endpoint: %w", redactURLError(err))
 	}
 	defer func() {
 		_ = resp.Body.Close()

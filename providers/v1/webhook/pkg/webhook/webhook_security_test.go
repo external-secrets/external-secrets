@@ -18,6 +18,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -73,6 +74,49 @@ func TestExecuteRequestLimitsResponseBody(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecuteRequestRedactsURLFromInvalidRequest(t *testing.T) {
+	token := "header.payload.signature"
+	webhook := &Webhook{HTTP: &http.Client{Transport: failingRoundTripper{err: errors.New("unreachable")}}}
+
+	_, err := webhook.executeRequest(context.Background(), &Spec{}, nil, "http://exa mple.com/exchange?token="+token, http.MethodPost, nil)
+	if err == nil {
+		t.Fatal("executeRequest() error = nil, want parse error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("executeRequest() error leaks the token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "failed to create request") {
+		t.Fatalf("executeRequest() error = %v, want request creation error", err)
+	}
+}
+
+func TestExecuteRequestRedactsURLFromTransportError(t *testing.T) {
+	token := "header.payload.signature"
+	webhook := &Webhook{HTTP: &http.Client{Transport: failingRoundTripper{err: errors.New("dial failed")}}}
+
+	_, err := webhook.executeRequest(context.Background(), &Spec{}, nil, "https://example.com/exchange?token="+token, http.MethodPost, nil)
+	if err == nil {
+		t.Fatal("executeRequest() error = nil, want transport error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("executeRequest() error leaks the token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "failed to call endpoint") {
+		t.Fatalf("executeRequest() error = %v, want wrapped endpoint error", err)
+	}
+	if !strings.Contains(err.Error(), "dial failed") {
+		t.Fatalf("executeRequest() error = %v, want the transport failure preserved", err)
+	}
+}
+
+type failingRoundTripper struct {
+	err error
+}
+
+func (f failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
 }
 
 func TestExecuteRequestUsesConfiguredResponseBodySize(t *testing.T) {
