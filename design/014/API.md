@@ -149,7 +149,7 @@ spec:
 
 **Cons:**
 - Three kinds are involved (store, runtime config, provider CR) instead of one.
-- The core keeps the `spec.provider` union in `v1` until a clean `v2alpha1` store exists (see Migration).
+- The core keeps the `spec.provider` union for as long as `v1` stores are served (see Migration).
 - `runtimeRef` is a field users might wish were implied (perhaps can be solved with a `defaultRuntimeRef` on Provider or a new CRD that matches providerGVKs with runtimeRefs - I don't really like this because it's even more CRs).
 
 ## Service Discovery
@@ -165,7 +165,7 @@ ESO Core discovers services by:
 
 ### *(new)* Option 3: The runtime object is the registration *(adopted)*
 
-`RuntimeConfig.spec.endpoint` (a TCP address, or a Unix socket for IPC) is the dial target (Option 1), and the existence of a `RuntimeConfig` is what makes a provider middleware known to ESO: the runtime config controller health-checks it, asks it what it serves (`Describe` RPC) and, with the `Managed` issuer, is what triggers certificate issuance. There is no label on the Service and no flag list on the controller. Label-based discovery (the 2025 recommendation in [mTLS.md](./mTLS.md)) conflated "please manage certificates for this Service" with "this provider middleware may be used by store X"; the runtime config object expresses both, and RBAC on the runtime config object decides who may register a runtime.
+`RuntimeConfig.spec.endpoint` (a TCP address, or a Unix socket for IPC) is the dial target (Option 1), and the existence of a `RuntimeConfig` is what makes a provider middleware known to ESO: the runtime config controller health-checks it, asks it what it serves (`Describe` RPC) and names the audience of the tokens the core sends to it. There is no label on the Service and no flag list on the controller. Label-based discovery (the 2025 recommendation for the previous certificate design) conflated "please manage certificates for this Service" with "this provider middleware may be used by store X"; the runtime config object expresses both, and RBAC on the runtime config object decides who may register a runtime.
 
 ## Trade-offs
 
@@ -315,11 +315,11 @@ Both share the same spec and status. A runtime config describes how the core rea
 | Axis | Field | Values | Default |
 | --- | --- | --- | --- |
 | Endpoint | `spec.endpoint` | `address` (TCP `host:port`) **or** `socket` (Unix domain socket path, IPC) | required, exactly one |
-| Wire protocol | `spec.protocol` | `grpc` (protobuf over HTTP/2); `http` *(reserved)*: the JSON binding of the same services, Connect-compatible, for providers without gRPC tooling | `grpc` |
-| Transport security | `spec.tls` | `enabled` on or off; the server certificate comes from the `Managed` issuer (ESO cert-controller) or an `External` one verified through `caBundle`/`caRef` | `{enabled: true, issuer: Managed}` for `address`; `{enabled: false}` for `socket` |
-| Client authentication | `spec.auth` | `clientCertificate` (presented in the TLS handshake, which is what makes it mutual TLS), `serviceAccountToken` *(reserved)*; zero or more | `{clientCertificate: {}}` for `address` with TLS; none for `socket` |
+| Wire protocol | `spec.protocol` | `grpc` (protobuf over HTTP/2); `http` *(development only)*: the same services as JSON over HTTP, Connect-compatible | `grpc` |
+| Transport security | `spec.tls` | `enabled` on or off; the server certificate comes from the `Managed` issuer (by default pod certificates from the ESO signer, [AUTHENTICATION.md](./AUTHENTICATION.md)) or an `External` one verified through `caBundle`/`caRef` | `{enabled: true, issuer: Managed}` for `address`; `{enabled: false}` for `socket` |
+| Client authentication | `spec.auth` | `clientCertificate` (presented in the TLS handshake, which is what makes it mutual TLS), `serviceAccountToken` (a token whose audience names the runtime config); zero or more | `{clientCertificate: {}}` for `address` with TLS; none for `socket` |
 
-Why composable rather than "mTLS or nothing": a large share of ESO users cannot run the ESO cert-controller or any in-cluster PKI, and some of them bootstrap their PKI *with* ESO (ESO delivers the HMAC keys their internal CA needs to issue anything). A transport that requires certificates issued inside the cluster cannot be the only option for them, and a sidecar over a Unix socket needs none. Making the axes explicit also leaves room for later compositions (a JSON binding, ServiceAccount-token authentication) without another API change.
+Why composable rather than "mTLS or nothing": a large share of ESO users cannot run the ESO signer or any in-cluster PKI, and some of them bootstrap their PKI *with* ESO (ESO delivers the HMAC keys their internal CA needs to issue anything). A transport that requires certificates issued inside the cluster cannot be the only option for them, and a sidecar over a Unix socket needs none. Making the axes explicit also leaves room for later compositions without another API change.
 
 Annotated reference for `RuntimeConfig`; the rules that differ for `ClusterRuntimeConfig` follow it:
 
@@ -346,8 +346,9 @@ spec:
     # address: TCP "host:port". No scheme, no path.
     #   With tls.issuer Managed it must be a Service DNS name
     #   <service>.<namespace>.svc[.<cluster-domain>]:<port>, and for a RuntimeConfig the
-    #   Service namespace must equal metadata.namespace (controller; the server certificate
-    #   Secret is written there). Any other address needs tls.issuer External.
+    #   Service namespace must equal metadata.namespace (controller; a RuntimeConfig serves
+    #   the SecretStores of its own namespace, so with Managed it only dials provider
+    #   middlewares there). Any other address needs tls.issuer External.
     address: provider-aws.team-a.svc:8443
     # socket: absolute path of a Unix domain socket reachable from the ESO controller pod
     #   (IPC composition: the provider middleware runs as a sidecar container, the socket lives on a
@@ -360,8 +361,9 @@ spec:
 
   # protocol: optional. Enum: grpc | http. default: grpc (CRD default).
   #   grpc  protobuf over HTTP/2, the contract in PROTOCOL.md
-  #   http  reserved: JSON binding of the same services (Connect-compatible);
-  #         controller: Ready=False with reason ProtocolNotSupported until implemented
+  #   http  development only; flag. The same services as JSON over HTTP
+  #         (Connect-compatible), PROTOCOL_HTTP.md. controller: without the flag,
+  #         Ready=False with reason ProtocolNotSupported
   protocol: grpc
 
   # protocolVersion: optional. Pins the contract version (PROTOCOL.md P5), e.g. v1alpha1.
@@ -381,13 +383,13 @@ spec:
   tls:
     # enabled: optional. default: true for an address, false for a socket.
     #   CEL: a socket endpoint must not enable TLS.
-    #   false on an address is cleartext HTTP/2 (h2c): development only; flag.
+    #   false on an address is cleartext: development only; flag.
     enabled: true
     # issuer: who issues the SERVER certificate, and therefore which CA ESO trusts.
     #   Enum: Managed | External. default: Managed.
-    #   Managed   the ESO cert-controller issues the runtime config CA and the server leaf (mTLS.md
-    #             Decision 6) and ESO trusts that CA; caBundle, caRef and insecureSkipVerify
-    #             are forbidden (CEL)
+    #   Managed   the core uses its pod's own certificate and trust bundle, mounted at
+    #             install time: by default pod certificates from the ESO signer (AUTHENTICATION.md);
+    #             caBundle, caRef and insecureSkipVerify are forbidden (CEL)
     #   External  the operator issues it (cert-manager, corporate PKI, a chart-generated
     #             self-signed certificate); exactly one of caBundle, caRef,
     #             insecureSkipVerify is required (CEL)
@@ -411,7 +413,7 @@ spec:
     #   An address with TLS and `auth: {}` is HTTPS(dev): flag; Insecure=True.
   auth:
     # clientCertificate: presented in the TLS handshake; this is what makes the TLS mutual.
-    #   {}         issued by the Managed issuer together with the server certificate
+    #   {}         the core pod's own certificate from the Managed issuer
     #              (CEL: requires tls.issuer Managed). This is the default.
         #   secretRef  bring your own: a kubernetes.io/tls Secret with tls.crt and tls.key, as
     #              cert-manager writes it (optionally ca.crt)
@@ -419,12 +421,16 @@ spec:
     #              RuntimeConfig: secretRef.namespace must be empty (CEL);
     #              ClusterRuntimeConfig: required (CEL).
     clientCertificate: {}
-    # serviceAccountToken: RESERVED. A projected ServiceAccount token of the ESO controller,
-    #   sent as request metadata and validated by the provider middleware with TokenReview. Needs no
-    #   PKI on the client side. May be combined with clientCertificate.
-    #   controller: Ready=False with reason ProtocolNotSupported until implemented.
+    # serviceAccountToken: a short-lived ServiceAccount token of the ESO controller, minted per
+    #   runtime config and sent as request metadata. The provider middleware verifies its
+    #   issuer, subject, audience and expiry, offline or with TokenReview (AUTHENTICATION.md);
+    #   its audience is what the provider middleware authorizes on (AUTHORIZATION.md). Needs no
+    #   PKI on the client side. May be combined with clientCertificate; the provider chart
+    #   renders both.
     # serviceAccountToken:
-    #   audience: external-secrets.io/provider/aws   # default: the runtime config name
+    #   audience: default <kind>/<namespace>/<name> of the runtime config, for example
+    #     runtimeconfig/team-a/aws. CEL (RuntimeConfig root): only a ClusterRuntimeConfig
+    #     may set it, so a tenant cannot make the core mint another runtime config's token.
 
   # timeout: optional. Per-call deadline for every RPC to this runtime. default: 30s.
   timeout: 30s
@@ -444,11 +450,12 @@ spec:
 status:
   observedGeneration: 3
   # transport: effective composition after defaults, also shown as a printer column.
-  #   grpc+mtls | grpc+tls | grpc+tls+token | grpc+h2c | grpc+ipc (and http+... once implemented)
+  #   grpc+mtls | grpc+mtls+token | grpc+tls | grpc+tls+token | grpc+cleartext | grpc+ipc,
+  #   and the same with http+ for protocol: http, development only (http+cleartext, ...)
   transport: grpc+mtls
   conditions:
   # Ready reasons: Healthy | Unreachable | TLSConfigFailed | IncompatibleProtocol |
-  #   ManagedCertificatesPending | InsecureTransportNotAllowed | ProtocolNotSupported |
+  #   InsecureTransportNotAllowed | AuthMethodNotAllowed | ProtocolNotSupported |
   #   AuthenticationFailed | ContractViolation
   #   AuthenticationFailed  the provider middleware rejected the core's identity (Unauthenticated) on
   #                         health or Describe: client certificate or ServiceAccount token
@@ -497,8 +504,7 @@ metadata:
   name: aws                          # cluster-scoped, no namespace
 spec:
   endpoint:
-    # address: with tls.issuer Managed the Service may be in ANY namespace; the server
-    #   certificate Secret is written into that namespace (controller).
+    # address: with tls.issuer Managed the Service may be in ANY namespace.
     address: provider-aws.external-secrets-system.svc:8443
   protocol: grpc
   tls:
@@ -528,14 +534,12 @@ The rows are named after the compositions this design set is asked to support. T
 
 | Name | `endpoint` | `protocol` | `tls` | `auth` | Requires `--experimental-allow-insecure-provider-transport` | Intended for |
 | --- | --- | --- | --- | --- | --- | --- |
-| **HTTPS+MTLS, managed** (default) | `address` | `grpc` | `enabled`, `issuer: Managed` | `clientCertificate: {}`, issued by the same issuer | no | in-cluster production with no external PKI |
-| **HTTPS+MTLS, external PKI** | `address` | `grpc` | `enabled`, `issuer: External`, `caBundle` or `caRef` | `clientCertificate.secretRef` (cert-manager, corporate PKI) | no | clusters that already run a PKI |
-| **IPC** (`ClusterRuntimeConfig` only) | `socket` | `grpc` | `enabled: false` | none (the container boundary) | no | clusters that cannot run any PKI; providers shipped as sidecars |
-| **HTTPS(dev)** | `address` | `grpc` | `enabled`, `issuer: External` with `caBundle`, `caRef` or `insecureSkipVerify` | `auth: {}` (explicit opt-out of the default) | **yes** | development; a TLS endpoint without client authentication is readable by any pod that can reach it |
-| **HTTP(dev)** | `address` | `grpc` | `enabled: false` (HTTP/2 cleartext, h2c) | none | **yes** | local development, kind clusters |
-| **GRPC** | the wire protocol of all rows above; `protocol: grpc` is the default and the only value implemented in milestone 1 | | | | | |
-| *(reserved)* **HTTPS + ServiceAccount token** | `address` | `grpc` | `enabled`, `issuer: External`, `caBundle`/`caRef` (e.g. a chart-generated self-signed serving certificate) | `serviceAccountToken`, validated by the provider middleware with `TokenReview` | no | the production answer for clusters without a PKI that still want network isolation and per-provider identity |
-| *(reserved)* **HTTP JSON** | `address` or `socket` | `http` | any of the above | as above | per the row above | providers implemented without gRPC tooling; `curl`-able for debugging |
+| **gRPC+MTLS, managed** (default) | `address` | `grpc` | `enabled`, `issuer: Managed` | `clientCertificate: {}`, issued by the same issuer; optionally with `serviceAccountToken` | no | in-cluster production with no external PKI |
+| **gRPC+MTLS, external PKI** | `address` | `grpc` | `enabled`, `issuer: External`, `caBundle` or `caRef` | `clientCertificate.secretRef` (cert-manager, corporate PKI); optionally with `serviceAccountToken` | no | clusters that already run a PKI |
+| **gRPC+IPC** (`ClusterRuntimeConfig` only) | `socket` | `grpc` | `enabled: false` | none (the container boundary) | no | clusters that cannot run any PKI; providers shipped as sidecars |
+| **HTTPS(dev)** | `address` | `grpc` or `http` | `enabled`, `issuer: External` with `caBundle`, `caRef` or `insecureSkipVerify` | `auth: {}` (explicit opt-out of the default) | **yes** | development; a TLS endpoint without client authentication is readable by any pod that can reach it |
+| **HTTP(dev)** | `address` | `http` or `grpc` | `enabled: false` | none | **yes** | local development, kind clusters |
+| **gRPC+TLS + ServiceAccount token** | `address` | `grpc` | `enabled`, `issuer: External`, `caBundle`/`caRef` (e.g. a chart-generated self-signed serving certificate) | `serviceAccountToken`, verified by the provider middleware | no | the production answer for clusters without a PKI that still want network isolation and per-provider identity |
 
 Rules the table encodes:
 
@@ -544,9 +548,10 @@ Rules the table encodes:
 - Any `address` composition **without an `auth` mechanism**, **without TLS** (`enabled: false`), or **without server verification** (`insecureSkipVerify`) is development-only: the runtime config controller sets `Ready=False/InsecureTransportNotAllowed` unless it runs with `--experimental-allow-insecure-provider-transport`, and sets `Insecure=True` when it does.
 - An explicit empty `auth: {}` is the opt-out of the `clientCertificate` default and the only way to express HTTPS(dev); omitting `auth` means the default.
 - `auth` needs an encrypted transport: no mechanism is accepted with `tls.enabled: false` (CEL).
-- The `Managed` issuer issues the server certificate and, when `auth.clientCertificate` is present without `secretRef`, the client certificate too. A `Managed` client certificate with an `External` server certificate is rejected (CEL): the provider middleware would need ESO's runtime config CA as its client CA next to another server CA, for the saving of one `Certificate` object.
-- `Managed` requires an `address` that is a Service DNS name, and for a namespaced `RuntimeConfig` a Service in the runtime config's own namespace ([mTLS.md](./mTLS.md)).
-- `serviceAccountToken` is reserved and rejected with `ProtocolNotSupported` until implemented; `protocol: http` likewise.
+- The `Managed` issuer issues the server certificate and, when `auth.clientCertificate` is present without `secretRef`, the client certificate too. A `Managed` client certificate with an `External` server certificate is rejected (CEL): the provider middleware would need ESO's trust bundle as its client CA next to another server CA, for the saving of one `Certificate` object.
+- `Managed` requires an `address` that is a Service DNS name, and for a namespaced `RuntimeConfig` a Service in the runtime config's own namespace ([AUTHENTICATION.md](./AUTHENTICATION.md)).
+- `protocol: http` is for development, to see the calls and send them with `curl`. It is slower than gRPC, so the runtime config controller sets `Ready=False/ProtocolNotSupported` unless it runs with `--experimental-allow-insecure-provider-transport`. With the flag, every row also works with `http`: only the message layer changes, and `tls` and `auth` work the same. `http` alone does not set `Insecure=True`, which reports missing TLS, server verification or client authentication.
+- Controller flags bound which issuers and `auth` mechanisms runtime configs may use; anything else gives `Ready=False/AuthMethodNotAllowed` ([AUTHENTICATION.md](./AUTHENTICATION.md) "Controller flags").
 
 CEL rules on the runtime config (content-only; the flag check is runtime):
 
@@ -565,6 +570,9 @@ CEL rules on the runtime config (content-only; the flag check is runtime):
 | `RuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| !has(self.spec.tls.caRef.__namespace__)` | `caRef.namespace` is not allowed on `RuntimeConfig` |
 | `RuntimeConfig` root: `!has(self.spec.endpoint.socket)` | `endpoint.socket` is only allowed on `ClusterRuntimeConfig` |
 | `ClusterRuntimeConfig` root: `!has(self.spec.tls) \|\| !has(self.spec.tls.caRef) \|\| has(self.spec.tls.caRef.__namespace__)` | `caRef.namespace` is required on `ClusterRuntimeConfig` |
+| `!has(self.auth) \|\| !has(self.auth.serviceAccountToken) \|\| !has(self.tls) \|\| !has(self.tls.insecureSkipVerify) \|\| !self.tls.insecureSkipVerify` | a ServiceAccount token is never sent to an unverified server |
+| `RuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience)` | `serviceAccountToken.audience` is only allowed on `ClusterRuntimeConfig` |
+| `ClusterRuntimeConfig` root: `!has(self.spec.auth) \|\| !has(self.spec.auth.serviceAccountToken) \|\| !has(self.spec.auth.serviceAccountToken.audience) \|\| !self.spec.auth.serviceAccountToken.audience.startsWith('runtimeconfig/')` | `serviceAccountToken.audience` must not take the `runtimeconfig/` form of a namespaced runtime config |
 
 #### Examples
 
@@ -676,7 +684,7 @@ status:
     status: "True"    # only because the controller runs with --experimental-allow-insecure-provider-transport
 ```
 
-HTTP(dev): cleartext gRPC (h2c) on a kind cluster:
+HTTP(dev): plain JSON over HTTP on a kind cluster, without gRPC. Every call is a readable `POST` that can be logged, or sent by hand with `curl`, to check that a provider middleware works ([PROTOCOL_HTTP.md](./PROTOCOL_HTTP.md) "Developing without gRPC"):
 
 ```yaml
 apiVersion: external-secrets.io/v1alpha1
@@ -687,17 +695,18 @@ metadata:
 spec:
   endpoint:
     address: provider-fake.dev.svc:8080
+  protocol: http
   tls:
     enabled: false
 status:
-  transport: grpc+h2c
+  transport: http+cleartext
   conditions:
   - type: Insecure
     status: "True"
     reason: Cleartext
 ```
 
-Reserved, shown for the direction only: ServiceAccount-token authentication over TLS without a client certificate, the no-PKI production composition. The provider chart generates a self-signed serving certificate and publishes its CA; ESO presents a projected token with the runtime config name as audience; the provider middleware validates it with `TokenReview` and authorises the ESO controller's ServiceAccount.
+ServiceAccount-token authentication over TLS without a client certificate, the no-PKI production composition. The provider chart generates a self-signed serving certificate and publishes its CA; ESO presents a short-lived token whose audience names the runtime config; the provider middleware verifies it and authorises the ESO controller's ServiceAccount. The audience is a plain string built from the runtime config's kind and name (and namespace, for a `RuntimeConfig`). The provider middleware compares it with the audiences in its own configuration and never reads the runtime config, so this works the same outside the cluster ([AUTHENTICATION.md](./AUTHENTICATION.md) "Verifying the token").
 
 ```yaml
 apiVersion: external-secrets.io/v1alpha1
@@ -716,8 +725,7 @@ spec:
       namespace: external-secrets-system
       key: ca.crt
   auth:
-    serviceAccountToken:
-      audience: external-secrets.io/provider/aws
+    serviceAccountToken: {}   # audience defaults to clusterruntimeconfig/aws
 ```
 
 
@@ -1195,18 +1203,19 @@ spec:
 
 ## *(new)* Install requirements
 
-Default path (`tls.issuer: Managed` with `auth.clientCertificate`), per provider: the provider middleware's Helm chart installs its CRD(s), a `Deployment`, a `Service`, a `ServiceAccount`, a namespaced `Role`/`RoleBinding` (for example: read its own CRs; read Secrets/ServiceAccounts in the namespaces it serves; the exact rules are each provider middleware's to declare, to be detailed on further documents), an empty server-certificate Secret plus a `Role`/`RoleBinding` that allows the ESO cert-controller to fill that one Secret, a `(Cluster)RuntimeConfig`, and optionally a `NetworkPolicy`. On the ESO side: `providerRuntime.enabled=true` turns on the controller flag, the two runtime config CRDs, RBAC for them, and the cert-controller issuer. No cert-manager, no new operator.
+Default path (`tls.issuer: Managed` with `auth.clientCertificate`), per provider: the provider middleware's Helm chart installs its CRD(s), a `Deployment`, a `Service`, a `ServiceAccount`, a namespaced `Role`/`RoleBinding` (for example: read its own CRs; read Secrets/ServiceAccounts in the namespaces it serves; the exact rules are each provider middleware's to declare, to be detailed on further documents), a pod-certificate volume from the ESO signer, a `(Cluster)RuntimeConfig`, and optionally a `NetworkPolicy`. On the ESO side: `providerRuntime.enabled=true` turns on the controller flag, the two runtime config CRDs, RBAC for them, and the ESO signer. No Secret is written for any certificate; no cert-manager, no new operator. Pod certificates need Kubernetes 1.37 ([AUTHENTICATION.md](./AUTHENTICATION.md)).
 
-cert-manager path (`tls.issuer: External`): the user (or the provider chart, when `certManager.enabled`) creates a server `Certificate` for the provider middleware and a client `Certificate` whose Secret the runtime config references through `auth.clientCertificate.secretRef`. cert-controller does nothing for that runtime config.
+cert-manager path (`tls.issuer: External`): the user (or the provider chart, when `certManager.enabled`) creates a server `Certificate` for the provider middleware and a client `Certificate` whose Secret the runtime config references through `auth.clientCertificate.secretRef`. The ESO signer does nothing for that runtime config.
 
-IPC path (`endpoint.socket`): no Service, no certificates, no cert-controller. The provider image is referenced from the ESO chart as a sidecar (`providerRuntime.sidecars`), which also renders the runtime config. Development compositions (`HTTP(dev)`, `HTTPS(dev)`) additionally need the controller flag `--experimental-allow-insecure-provider-transport`; the chart exposes it as `providerRuntime.allowInsecureTransport` and refuses to render it unless `providerRuntime.enabled` is also set.
+IPC path (`endpoint.socket`): no Service, no certificates, no signer. The provider image is referenced from the ESO chart as a sidecar (`providerRuntime.sidecars`), which also renders the runtime config. Development compositions (`HTTP(dev)`, `HTTPS(dev)`) additionally need the controller flag `--experimental-allow-insecure-provider-transport`; the chart exposes it as `providerRuntime.allowInsecureTransport` and refuses to render it unless `providerRuntime.enabled` is also set.
 
 ## *(new)* Migration
 
-1. **Semantic migration inside `v1`.** Users replace `spec.provider.<name>` with `spec.providerConfig` + `spec.runtimeRef` and create the provider CR. `esoctl migrate store` reads a v1 store and emits the provider CR and the edited store, keeping names so no `ExternalSecret` changes. Both forms coexist indefinitely; a cluster can run in-process and out-of-process stores side by side.
+1. **Semantic migration inside `v1`.** Users replace `spec.provider.<name>` with `spec.providerConfig` + `spec.runtimeRef` and create the provider CR. `esoctl migrate store` reads a v1 store and emits the provider CR and the edited store, keeping names so no `ExternalSecret` changes. Both forms work for as long as `v1` is served; a cluster can run in-process and out-of-process stores side by side.
    Generators follow the same path without touching any `ExternalSecret`: `esoctl migrate generator` edits the generator object itself (see "Deprecating inline generators").
 2. **Chart-managed runtime configs.** Installing a provider chart creates its `(Cluster)RuntimeConfig`, so the documented path is "install the provider middleware, point the store at it".
-3. **Clean `v2alpha1` store.** Only after the `v1` clean subset is in use: `external-secrets.io/v2alpha1 SecretStore` without `spec.provider`, `runtimeRef` and `providerConfig` required. Introducing it earlier would require lossless conversion between an object with an inline union and one without, which does not exist; the #6245 authors reached the same conclusion. The path there is staged, one release each: the controller first emits deprecation warnings for inline `spec.provider` stores, then stops serving them, then the field is removed from the `v1` CRD, and only then is `v2alpha1` served.
+3. **Clean cut from `v1` to `v2`.** Once users can migrate inside `v1`, `external-secrets.io/v2` `SecretStore` and `ClusterSecretStore` are served next to `v1`, with `runtimeRef` and `providerConfig` required and `spec.provider` not accepted. There is no `v2alpha1`: the fields are the ones already used in `v1`. The same release marks `v1` as deprecated in the CRD, so the API server warns on every use of it, and that is what deprecates `spec.provider`. Stores that still use it keep working. When no store uses it any more, stored objects are rewritten as `v2` and `v1` is removed, and `spec.provider` goes with it: no field is ever removed from `v1` while it is served.
+   Serving both versions needs no conversion webhook, but the `v2` schema has to keep `spec.provider` as an opaque field that a CEL rule rejects, until `v1` is removed. Without it, the API server drops the field when it reads an unmigrated store as `v2`. `kubectl` uses `v2` by default, so even a `kubectl annotate` would delete the user's configuration. With it, that write is rejected and nothing is lost. An unmigrated store can then only be changed through `v1`, so the controller reads and writes stores as `v1` until `v1` is removed.
 4. **Deprecation** of in-process providers follows PR #7124 and `DEPRECATING.md`; not part of this design.
 
 Rejected: a "compatibility mode" where a `v1` store keeps `spec.provider` and adds `runtimeRef`, with the core serialising the inline spec over the wire. #6245 implemented and then removed it: it keeps the union in the core forever and it is a by-value contract with the confused-deputy problem (to be detailed on further documents).
