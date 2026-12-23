@@ -1,0 +1,282 @@
+/*
+Copyright © The ESO Authors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package pushsecret
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	v1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/yaml"
+
+	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
+)
+
+// The characterization tests record what a PushSecret evaluates today: the template applied to
+// a copy of the source Secret, then the key filter and the rewrites of each dataTo entry.
+// The spec of a case is the YAML a user writes under spec.
+
+func characterizationSource() *v1.Secret {
+	return &v1.Secret{
+		Name: "source", Namespace: "default", Labels: map[string]string{"source": "label"},
+		Type: v1.SecretTypeOpaque,
+		Data: map[string][]byte{
+			"db-user": []byte("admin"),
+			"db-pass": []byte("s3cr3t"),
+			"tls.crt": []byte("certificate"),
+		},
+	}
+}
+
+func characterizationReconciler() *Reconciler {
+	templates := &v1.ConfigMap{
+		Name: "tpl", Namespace: "default",
+		Data: map[string]string{"dsn": `{{ index . "db-user" }}:{{ index . "db-pass" }}`},
+	}
+	return &Reconciler{
+		Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(templates).Build(),
+		Log:    logr.Discard(),
+	}
+}
+
+func characterizationPS(t *testing.T, spec string) *esapi.PushSecret {
+	t.Helper()
+	ps := &esapi.PushSecret{Name: "ps", Namespace: "default"}
+	require.NoError(t, yaml.UnmarshalStrict([]byte(spec), &ps.Spec))
+	return ps
+}
+
+func TestCharacterizePushSecretTemplate(t *testing.T) {
+	tests := []struct {
+		name    string
+		spec    string // YAML of spec
+		want    string // JSON of the templated copy: type, data (as text), labels and annotations
+		wantErr bool
+	}{
+		{
+			name: "no template leaves the source Secret as it is",
+			spec: `{}`,
+			want: `{"type":"Opaque","data":{"db-user":"admin","db-pass":"s3cr3t","tls.crt":"certificate"},"labels":{"source":"label"},"annotations":null}`,
+		},
+		{
+			name: "a template adds keys to the source data and sets the type and the metadata",
+			spec: `
+template:
+  type: example.io/dsn
+  metadata:
+    labels:
+      user: '{{ index . "db-user" }}'
+    annotations:
+      static: annotation
+  data:
+    dsn: 'postgres://{{ index . "db-user" }}:{{ index . "db-pass" }}@db'
+    db-user: 'templated-{{ index . "db-user" }}'
+`,
+			want: `{"type":"example.io/dsn","data":{"dsn":"postgres://admin:s3cr3t@db","db-user":"templated-admin","db-pass":"s3cr3t","tls.crt":"certificate"},
+				"labels":{"source":"label","user":"admin"},"annotations":{"static":"annotation"}}`,
+		},
+		{
+			name: "a template without a type clears the type",
+			spec: `
+template:
+  templateFrom:
+    - target: Data
+      configMap:
+        name: tpl
+        items:
+          - key: dsn
+            templateAs: Values
+    - target: Annotations
+      literal: 'pushed-by: {{ index . "db-user" }}'
+`,
+			want: `{"type":"","data":{"dsn":"admin:s3cr3t","db-user":"admin","db-pass":"s3cr3t","tls.crt":"certificate"},
+				"labels":{"source":"label"},"annotations":{"pushed-by":"admin"}}`,
+		},
+		{name: "a missing key fails", spec: "template:\n  data:\n    key: '{{ .missing }}'\n", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := characterizationSource()
+			err := characterizationReconciler().applyTemplate(context.Background(), characterizationPS(t, tt.spec), secret)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			data := map[string]string{}
+			for k, v := range secret.Data {
+				data[k] = string(v)
+			}
+			got, err := json.Marshal(map[string]any{"type": secret.Type, "data": data, "labels": secret.Labels, "annotations": secret.Annotations})
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
+}
+
+func TestCharacterizePushSecretDataTo(t *testing.T) {
+	tests := []struct {
+		name    string
+		dataTo  string   // YAML of spec.dataTo
+		want    []string // "source key -> remote key", in push order
+		bundle  string   // JSON of the keys bundled under each remote key, as text
+		wantErr bool
+	}{
+		{
+			name:   "no match pushes every key under its own name, sorted",
+			dataTo: `[{storeRef: {name: vault}}]`,
+			want:   []string{"db-pass -> db-pass", "db-user -> db-user", "tls.crt -> tls.crt"},
+		},
+		{
+			name:   "match filters the keys",
+			dataTo: `[{storeRef: {name: vault}, match: {regexp: "^db-"}}]`,
+			want:   []string{"db-pass -> db-pass", "db-user -> db-user"},
+		},
+		{
+			name: "rewrites apply in order, each on the output of the previous one",
+			dataTo: `
+- storeRef: {name: vault}
+  match: {regexp: "^db-"}
+  rewrite:
+    - transform: {template: "{{ .value | upper }}"}
+    - regexp: {source: "^DB-", target: "prod/"}
+`,
+			want: []string{"db-pass -> prod/PASS", "db-user -> prod/USER"},
+		},
+		{
+			name: "the same rewrites in the other order give another result",
+			dataTo: `
+- storeRef: {name: vault}
+  match: {regexp: "^db-"}
+  rewrite:
+    - regexp: {source: "^DB-", target: "prod/"}
+    - transform: {template: "{{ .value | upper }}"}
+`,
+			want: []string{"db-pass -> DB-PASS", "db-user -> DB-USER"},
+		},
+		{
+			name: "a transform that reads a missing key still renders",
+			dataTo: `
+- storeRef: {name: vault}
+  match: {regexp: "^tls"}
+  rewrite:
+    - transform: {template: "{{ .value }}{{ .missing }}"}
+`,
+			want: []string{"tls.crt -> tls.crt<no value>"},
+		},
+		{
+			name: "conversionStrategy converts the keys before the match, and the entry keeps the source key",
+			dataTo: `
+- storeRef: {name: vault}
+  conversionStrategy: ReverseUnicode
+  match: {regexp: "crt$"}
+`,
+			want: []string{"tls.crt -> tls.crt"},
+		},
+		{
+			name:   "remoteKey bundles the matched keys under one remote key",
+			dataTo: `[{storeRef: {name: vault}, match: {regexp: "^db-"}, remoteKey: app/db}]`,
+			want:   []string{" -> app/db"},
+			bundle: `{"app/db":{"db-pass":"s3cr3t","db-user":"admin"}}`,
+		},
+		{
+			name: "several entries add up",
+			dataTo: `
+- storeRef: {name: vault}
+  match: {regexp: "^db-user$"}
+- storeRef: {name: vault}
+  match: {regexp: "^tls"}
+  rewrite:
+    - regexp: {source: "\\.", target: "-"}
+`,
+			want: []string{"db-user -> db-user", "tls.crt -> tls-crt"},
+		},
+		{name: "a match that matches nothing pushes nothing", dataTo: `[{storeRef: {name: vault}, match: {regexp: "^nothing"}}]`},
+		{name: "a match that does not compile fails", dataTo: `[{storeRef: {name: vault}, match: {regexp: "("}}]`, wantErr: true},
+		{
+			name:    "a rewrite regexp that does not compile fails",
+			dataTo:  `[{storeRef: {name: vault}, rewrite: [{regexp: {source: "(", target: "x"}}]}]`,
+			wantErr: true,
+		},
+		{
+			name:    "a transform that does not parse fails",
+			dataTo:  `[{storeRef: {name: vault}, rewrite: [{transform: {template: "{{ .value"}}]}]`,
+			wantErr: true,
+		},
+		{
+			name:    "two source keys rewritten to one remote key fail",
+			dataTo:  `[{storeRef: {name: vault}, rewrite: [{regexp: {source: ".*", target: "same"}}]}]`,
+			wantErr: true,
+		},
+		{
+			name:    "a rewrite to an empty remote key fails",
+			dataTo:  `[{storeRef: {name: vault}, match: {regexp: "^tls"}, rewrite: [{regexp: {source: ".*", target: ""}}]}]`,
+			wantErr: true,
+		},
+		{
+			name:    "remoteKey with rewrite fails",
+			dataTo:  `[{storeRef: {name: vault}, remoteKey: app/db, rewrite: [{regexp: {source: "a", target: "b"}}]}]`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var dataTo []esapi.PushSecretDataTo
+			require.NoError(t, yaml.UnmarshalStrict([]byte(tt.dataTo), &dataTo))
+
+			entries, overrides, err := characterizationReconciler().expandDataTo(characterizationSource(), dataTo)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			var got []string
+			for _, entry := range entries {
+				got = append(got, fmt.Sprintf("%s -> %s", entry.GetSecretKey(), entry.GetRemoteKey()))
+			}
+			assert.Equal(t, tt.want, got)
+
+			bundles := map[string]map[string]string{}
+			for remoteKey, data := range overrides {
+				bundles[remoteKey] = map[string]string{}
+				for k, v := range data {
+					bundles[remoteKey][k] = string(v)
+				}
+			}
+			if tt.bundle == "" {
+				assert.Empty(t, bundles)
+				return
+			}
+			gotBundle, err := json.Marshal(bundles)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.bundle, string(gotBundle))
+			assert.True(t, slices.IsSorted(got))
+		})
+	}
+}
