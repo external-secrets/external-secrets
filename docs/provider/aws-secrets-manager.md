@@ -63,6 +63,7 @@ If you're planning to use `PushSecret`, ensure you also have the following permi
     "secretsmanager:CreateSecret",
     "secretsmanager:PutSecretValue",
     "secretsmanager:TagResource",
+    "secretsmanager:UntagResource",
     "secretsmanager:DeleteSecret",
     "secretsmanager:GetResourcePolicy",
     "secretsmanager:PutResourcePolicy",
@@ -76,7 +77,8 @@ If you're planning to use `PushSecret`, ensure you also have the following permi
 }
 ```
 
-**Note:** The resource policy permissions (`GetResourcePolicy`, `PutResourcePolicy`, `DeleteResourcePolicy`) are only required if you're using the `resourcePolicy` metadata option to manage resource-based policies on secrets.
+**Note:** `DeleteResourcePolicy` is always required for `PushSecret`. ESO owns the resource policy of the secrets it manages: on every reconciliation of an existing secret, it deletes the resource policy if `resourcePolicy` is not set in the metadata, even if the `PushSecret` has no metadata at all. `GetResourcePolicy` and `PutResourcePolicy` are only required if you're using the `resourcePolicy` metadata option to manage resource-based policies on secrets.
+**Note:** `UntagResource` is only required if you're using the `tags` metadata option. When `tags` is set, tags present on the secret but not listed in `tags` (other than ESO's own `managed-by` tag) are removed; if `tags` is omitted, existing tags are left unchanged.
 **Note:** The replication permissions (`ReplicateSecretToRegions`, `RemoveRegionsFromReplication`) are only required if you're using the `replicationLocations` metadata option to manage secret replication across multiple regions.
 
 Here's a more restrictive version of the IAM policy:
@@ -91,6 +93,7 @@ Here's a more restrictive version of the IAM policy:
         "secretsmanager:CreateSecret",
         "secretsmanager:PutSecretValue",
         "secretsmanager:TagResource",
+        "secretsmanager:UntagResource",
         "secretsmanager:GetResourcePolicy",
         "secretsmanager:PutResourcePolicy",
         "secretsmanager:DeleteResourcePolicy",
@@ -152,7 +155,7 @@ To control this behavior set the following provider metadata:
 - `tags` Key-value map of user-defined tags that are attached to the secret.
 - `replicationLocations` takes a list of valid AWS region names where the secret should be replicated.
 
-**Note:** ESO treats the PushSecret as the **source of truth** for tags, resource policy, and replication locations. When any of these resources are specified in `metadata`, they will be added or updated, and resources NOT specified but existing will be removed from AWS. This synchronization happens on every reconciliation, even when the secret value hasn't changed.
+**Note:** Omission is handled differently per field. The resource policy is synchronized on every reconciliation, even when the secret value hasn't changed: if `resourcePolicy` is not specified in `metadata`, any existing resource policy is deleted from the secret. In contrast, `tags` and `replicationLocations` are only managed when they are specified: if they are omitted, ESO leaves the existing tags and replication unchanged. When `tags` is specified, tags present on the secret but not listed (other than ESO's own `managed-by` tag) are removed; when `replicationLocations` is specified, regions not listed are removed from replication.
 
 - `resourcePolicy` Attach a resource-based policy to the secret for cross-account access or advanced access control.
   - `blockPublicPolicy` (optional) - Set to `true` to validate that the policy doesn't grant public access before applying. Defaults to AWS behavior.
