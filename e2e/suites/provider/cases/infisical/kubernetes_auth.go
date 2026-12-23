@@ -33,7 +33,12 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 )
 
+type serviceAccountAuth string
+
 const (
+	kubernetesAuth serviceAccountAuth = "kubernetes"
+	jwtAuth        serviceAccountAuth = "jwt"
+
 	withKubernetesAuth        = "with kubernetes auth"
 	withKubernetesAuthCluster = "with kubernetes auth and cluster store"
 
@@ -41,9 +46,8 @@ const (
 	identityIDKey                = "identityId"
 )
 
-// createKubernetesAuthResources creates the ServiceAccount that the store
-// logs in as and the Secret that holds the Kubernetes auth identity ID.
-func (s *infisicalProvider) createKubernetesAuthResources(ns string) {
+func (s *infisicalProvider) createServiceAccountResources(identityID string) {
+	ns := s.framework.Namespace.Name
 	sa := &v1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      addon.InfisicalKubernetesAuthServiceAccount,
@@ -59,7 +63,7 @@ func (s *infisicalProvider) createKubernetesAuthResources(ns string) {
 			Namespace: ns,
 		},
 		Data: map[string][]byte{
-			identityIDKey: []byte(s.addon.KubernetesIdentityID),
+			identityIDKey: []byte(identityID),
 		},
 	}
 	err = s.framework.CRClient.Create(GinkgoT().Context(), identity)
@@ -88,11 +92,23 @@ func (s *infisicalProvider) kubernetesAuthProviderSpec(ns *string) *esv1.Infisic
 	return spec
 }
 
-// CreateKubernetesAuthStore creates a namespaced SecretStore that logs in as
-// the test namespace's ServiceAccount.
-func (s *infisicalProvider) CreateKubernetesAuthStore() {
+func (s *infisicalProvider) setupServiceAccountAuth(ns *string, method serviceAccountAuth) *esv1.InfisicalProvider {
+	spec := s.kubernetesAuthProviderSpec(ns)
+	identityID := s.addon.KubernetesIdentityID
+	if method == jwtAuth {
+		refs := spec.Auth.KubernetesAuthCredentials
+		spec.Auth = esv1.InfisicalAuth{
+			JwtAuthCredentials: &esv1.JwtAuthCredentials{IdentityID: refs.IdentityID, ServiceAccountRef: refs.ServiceAccountRef},
+		}
+		identityID = s.addon.JWTIdentityID
+	}
+	s.createServiceAccountResources(identityID)
+	return spec
+}
+
+func (s *infisicalProvider) createServiceAccountStore(method serviceAccountAuth) {
 	ns := s.framework.Namespace.Name
-	s.createKubernetesAuthResources(ns)
+	spec := s.setupServiceAccountAuth(nil, method)
 
 	store := &esv1.SecretStore{
 		ObjectMeta: metav1.ObjectMeta{
@@ -101,7 +117,7 @@ func (s *infisicalProvider) CreateKubernetesAuthStore() {
 		},
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
-				Infisical: s.kubernetesAuthProviderSpec(nil),
+				Infisical: spec,
 			},
 		},
 	}
@@ -109,11 +125,9 @@ func (s *infisicalProvider) CreateKubernetesAuthStore() {
 	Expect(err).ToNot(HaveOccurred())
 }
 
-// CreateKubernetesAuthClusterStore creates a ClusterSecretStore that logs in
-// as the ServiceAccount in the test namespace.
-func (s *infisicalProvider) CreateKubernetesAuthClusterStore() {
+func (s *infisicalProvider) createServiceAccountClusterStore(method serviceAccountAuth) {
 	ns := s.framework.Namespace.Name
-	s.createKubernetesAuthResources(ns)
+	spec := s.setupServiceAccountAuth(&ns, method)
 
 	store := &esv1.ClusterSecretStore{
 		ObjectMeta: metav1.ObjectMeta{
@@ -121,7 +135,7 @@ func (s *infisicalProvider) CreateKubernetesAuthClusterStore() {
 		},
 		Spec: esv1.SecretStoreSpec{
 			Provider: &esv1.SecretStoreProvider{
-				Infisical: s.kubernetesAuthProviderSpec(&ns),
+				Infisical: spec,
 			},
 		},
 	}
@@ -137,16 +151,16 @@ func (s *infisicalProvider) CreateKubernetesAuthClusterStore() {
 	})
 }
 
-func useKubernetesAuth(prov *infisicalProvider) func(*framework.TestCase) {
+func useServiceAccount(prov *infisicalProvider, method serviceAccountAuth) func(*framework.TestCase) {
 	return func(tc *framework.TestCase) {
-		prov.CreateKubernetesAuthStore()
+		prov.createServiceAccountStore(method)
 		tc.ExternalSecret.Spec.SecretStoreRef.Name = tc.Framework.Namespace.Name
 	}
 }
 
-func useKubernetesAuthClusterStore(prov *infisicalProvider) func(*framework.TestCase) {
+func useServiceAccountClusterStore(prov *infisicalProvider, method serviceAccountAuth) func(*framework.TestCase) {
 	return func(tc *framework.TestCase) {
-		prov.CreateKubernetesAuthClusterStore()
+		prov.createServiceAccountClusterStore(method)
 		tc.ExternalSecret.Spec.SecretStoreRef.Name = clusterStoreName(tc.Framework)
 		tc.ExternalSecret.Spec.SecretStoreRef.Kind = esv1.ClusterSecretStoreKind
 	}

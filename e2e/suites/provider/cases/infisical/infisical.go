@@ -81,8 +81,11 @@ var _ = Describe("[infisical]", Label("infisical"), Ordered, func() {
 		// serviceAccountRef: the identity accepts only the test ServiceAccount's
 		// token with its audience, so these fail if the controller logs in with
 		// its own token or drops the audiences.
-		framework.Compose(withKubernetesAuth, f, common.SimpleDataSync, useKubernetesAuth(prov)),
-		framework.Compose(withKubernetesAuthCluster, f, common.JSONDataFromSync, useKubernetesAuthClusterStore(prov)),
+		framework.Compose(withKubernetesAuth, f, common.SimpleDataSync, useServiceAccount(prov, kubernetesAuth)),
+		framework.Compose(withKubernetesAuthCluster, f, common.JSONDataFromSync, useServiceAccountClusterStore(prov, kubernetesAuth)),
+		// JWT Auth checks the issuer and ServiceAccount subject, not the audience.
+		framework.Compose("with JWT auth", f, common.SimpleDataSync, useServiceAccount(prov, jwtAuth)),
+		framework.Compose("with JWT auth and cluster store", f, common.JSONDataFromSync, useServiceAccountClusterStore(prov, jwtAuth)),
 	)
 
 	DescribeTable("push secrets",
