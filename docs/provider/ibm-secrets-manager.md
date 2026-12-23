@@ -96,6 +96,8 @@ Be sure the `ibm` provider is listed in the `Kind=SecretStore`
 
 **NOTE:** Only `secretApiKeySecretRef` or `containerAuth` should be specified, depending on authentication method being used.
 
+**NOTE:** In `containerAuth`, use `profileId` instead of `profile` when the trusted profile is in a different account than the cluster. IAM only finds a profile name in the cluster's account.
+
 To find your `serviceURL`, under your Secrets Manager resource, go to "Endpoints" on the left.
 
 See here for a list of [publicly available endpoints](https://cloud.ibm.com/apidocs/secrets-manager#getting-started-endpoints).
