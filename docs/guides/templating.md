@@ -296,7 +296,7 @@ The controller evaluates three things that a spec can contain: templates, `rewri
 | `inline` (default) | In the controller itself. | It checks the time limit between two templates. It cannot stop a template that is running, and it cannot limit the memory a template uses. |
 | `wasm` | In a WebAssembly sandbox inside the controller process. Each evaluation gets its own sandbox, which is destroyed afterwards. | It stops the evaluation at the time limit, even in the middle of a template, and it limits its memory. The sandbox has no network and no file system. |
 
-One evaluation is the templates of one target, or the rewrites of one `dataFrom` entry, or the key filters and rewrites of one PushSecret store.
+One evaluation is the templates of one target, or the rewrites of all `dataFrom` entries of one ExternalSecret, or the key filters and rewrites of one PushSecret store.
 
 Three flags set the limits:
 

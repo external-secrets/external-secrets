@@ -102,7 +102,8 @@ func TestReconcileNamespaceTerminatingIsNotAFailure(t *testing.T) {
 					},
 				}).Build()
 			r := &Reconciler{
-				Client: fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
 				Log: logr.Discard(), recorder: record.NewFakeRecorder(100),
 				AllowGenericTargets: true,
 				informerManager:     noopInformerManager{},
