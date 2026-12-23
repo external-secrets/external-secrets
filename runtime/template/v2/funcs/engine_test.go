@@ -114,6 +114,78 @@ func TestRenderTotalLimit(t *testing.T) {
 	assert.Equal(t, tpldiag.OutputLimit, code)
 }
 
+// TestRenderBoundsWhatYAMLAliasesExpandTo checks the outputs that the engine parses as YAML: a
+// small text must not become a large value through its aliases.
+func TestRenderBoundsWhatYAMLAliasesExpandTo(t *testing.T) {
+	// 1 KiB under an anchor, named n times: 6 bytes of text for each kibibyte of value.
+	aliased := func(n int) string {
+		return "a0: &a " + strings.Repeat("x", 1<<10) + "\n" + strings.Repeat("k: *a\n", n)
+	}
+	list := func(n int) string { // the same under distinct list items, for the targets that keep every entry
+		return "- &a " + strings.Repeat("x", 1<<10) + "\n" + strings.Repeat("- *a\n", n)
+	}
+	const (
+		within = 1000 // about 1000 KiB once expanded: under the cap of one output
+		beyond = 1100 // about 1100 KiB: over it
+	)
+	kib := strings.Repeat("x", 1<<10)
+	nested := "a: &a [" + kib + "]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nc: [" + strings.Repeat("*b, ", 110) + "*b]"
+	binary := "- &a !!binary " + strings.Repeat("eHh4", 1<<8) + "\n" + strings.Repeat("- *a\n", beyond)
+	merged := "base: &a {v: " + kib + "}\n" + strings.Repeat("k:\n  <<: *a\n", beyond)
+	hostile := map[string]render.Template{
+		"entries of a Secret":         {Text: aliased(beyond), Target: "Data", TemplateAs: render.KeysAndValues},
+		"entries of a text field":     {Text: aliased(beyond), Target: "metadata.labels", TemplateAs: render.KeysAndValues},
+		"a map at a path":             {Text: list(beyond), Target: "spec.list", TemplateAs: render.KeysAndValues},
+		"a value at a path":           {Text: list(beyond), Target: "spec.list", Key: "k", TemplateAs: render.Values},
+		"an alias of an alias":        {Text: nested, Target: "spec", TemplateAs: render.KeysAndValues},
+		"a list that contains itself": {Text: "a: &a [*a]", Target: "spec", TemplateAs: render.KeysAndValues},
+		"binary data under an anchor": {Text: binary, Target: "spec.list", TemplateAs: render.KeysAndValues},
+		"a merge key":                 {Text: merged, Target: "spec", TemplateAs: render.KeysAndValues},
+	}
+	for name, template := range hostile {
+		t.Run(name, func(t *testing.T) {
+			var err error
+			if strings.EqualFold(template.Target, "Data") {
+				_, _, _, err = Engine{}.RenderSecret(t.Context(), nil, []render.Template{template})
+			} else {
+				_, err = Engine{}.RenderManifest(t.Context(), nil, []render.Template{template})
+			}
+			index, code := failure(t, err)
+			assert.Equal(t, 0, index)
+			assert.Equal(t, tpldiag.OutputLimit, code)
+		})
+	}
+
+	// A text without alias costs its text, however many nodes it has: it cannot fail here.
+	plain := []byte(`{"&*": 0, a, b, c}`)
+	size, code := yamlSize(plain)
+	assert.Zero(t, code)
+	assert.Equal(t, len(plain), size)
+
+	// Under the cap, aliases work as before, merge keys included.
+	values, err := Engine{}.RenderManifest(t.Context(), nil, []render.Template{
+		{Text: list(within), Target: "spec.list", TemplateAs: render.KeysAndValues},
+		{Text: "base: &b {image: nginx}\nweb:\n  <<: *b\n  port: 80\n", Target: "spec", TemplateAs: render.KeysAndValues},
+		{Text: "host: \"*.example.com\"\nflags: a & b\n", Target: "spec.rules", TemplateAs: render.KeysAndValues},
+	})
+	require.NoError(t, err)
+	assert.Len(t, values[0], within*(1<<10+3)+(1<<10+3)+1, "every alias is written out in full")
+	assert.JSONEq(t, `{"base":{"image":"nginx"},"web":{"image":"nginx","port":80}}`, string(values[1]))
+	assert.JSONEq(t, `{"host":"*.example.com","flags":"a & b"}`, string(values[2]))
+
+	// What the aliases expand to counts in the total of a render, not the text that names them.
+	four := make([]render.Template, 4)
+	for i := range four {
+		four[i] = render.Template{Text: list(within), Target: "spec.list", TemplateAs: render.KeysAndValues}
+	}
+	_, err = Engine{}.RenderManifest(t.Context(), nil, four[:3])
+	require.NoError(t, err)
+	_, err = Engine{}.RenderManifest(t.Context(), nil, four)
+	index, code := failure(t, err)
+	assert.Equal(t, 3, index)
+	assert.Equal(t, tpldiag.OutputLimit, code)
+}
+
 // TestRenderStopsBetweenTemplates checks the only place where Go lets the engine stop.
 func TestRenderStopsBetweenTemplates(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

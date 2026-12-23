@@ -6,6 +6,10 @@ Each data value is interpreted as a [Go template](https://golang.org/pkg/text/te
 
 Rendered template values (including key rewrites) must be smaller than 1 MiB; rendering fails rather than truncating oversized values. Functions that can generate large values, such as `until`, `untilStep`, `seq`, `repeat`, `join`, `randAlpha`, `randAlphaNum`, `randBytes`, `randAscii`, `randNumeric`, `(n)indent`, and `replace`, also reject oversized arguments before allocating. Sequences are limited to endpoints within ±10,000. The complete Secret can have a lower effective size limit due to metadata and encoding overhead.
 
+When ESO reads a rendered value as YAML, the limit also applies to what the YAML aliases of that value expand to. This is the case for a `literal`, for an item with `templateAs: KeysAndValues`, and for a value that goes to a path of a ConfigMap or a custom resource.
+
+All the values that the templates of one object render must together stay below 3 MiB, the largest write that the Kubernetes API accepts by default.
+
 !!! note
 
     Consider using camelcase when defining  **.'spec.data.secretkey'**, example: serviceAccountToken

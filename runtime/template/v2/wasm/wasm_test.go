@@ -226,6 +226,16 @@ func TestConformance(t *testing.T) {
 		"manifest that writes no YAML": func(t *testing.T, s render.Session) outcome {
 			return manifest(t, s, data, path("a: [", render.KeysAndValues))
 		},
+		"manifest with aliases": func(t *testing.T, s render.Session) outcome {
+			return manifest(t, s, data, path("base: &b {image: nginx}\nweb: *b\n", render.KeysAndValues))
+		},
+		// 1 KiB under an anchor and 2000 aliases of 5 bytes: about 11 KiB of text for 2 MiB of value.
+		"manifest that its aliases expand past the limit of one output": func(t *testing.T, s render.Session) outcome {
+			return manifest(t, s, data, path("- &a "+strings.Repeat("x", 1<<10)+"\n"+strings.Repeat("- *a\n", 2000), render.KeysAndValues))
+		},
+		"secret that its aliases expand past the limit of one output": func(t *testing.T, s render.Session) outcome {
+			return secret(t, s, data, render.Template{Text: "a: &a " + strings.Repeat("x", 1<<10) + "\n" + strings.Repeat("k: *a\n", 2000), TemplateAs: render.KeysAndValues})
+		},
 	}
 
 	for _, delimiters := range [][2]string{{"", ""}, {"<<", ">>"}} {

@@ -33,6 +33,7 @@ import (
 	"strings"
 	"text/template"
 
+	yamlnode "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 
 	"github.com/external-secrets/external-secrets/runtime/decoding"
@@ -259,7 +260,7 @@ func mergeSecretMap(in map[string][]byte, merge render.MergeRewrite) (map[string
 // run evaluates each template once, in order, and hands each output to emit. It parses each
 // distinct text once and converts the provider data once, so its cost grows linearly with the
 // number of templates. It stops at the first failure.
-func (e Engine) run(ctx context.Context, providerData map[string][]byte, templates []render.Template, emit func(t render.Template, out []byte) tpldiag.Code) error {
+func (e Engine) run(ctx context.Context, providerData map[string][]byte, templates []render.Template, emit func(t render.Template, out []byte) (int, tpldiag.Code)) error {
 	data := make(map[string]string, len(providerData))
 	for k, v := range providerData {
 		data[k] = string(v)
@@ -285,11 +286,13 @@ func (e Engine) run(ctx context.Context, providerData map[string][]byte, templat
 		if code != 0 {
 			return fail(i, code)
 		}
-		if total += len(out); total > MaxRenderBytes {
-			return fail(i, tpldiag.OutputLimit)
-		}
-		if code := emit(t, out); code != 0 {
+		// An output with YAML aliases costs what they expand it to. Any other costs its text.
+		expanded, code := emit(t, out)
+		if code != 0 {
 			return fail(i, code)
+		}
+		if total += max(expanded, len(out)); total > MaxRenderBytes {
+			return fail(i, tpldiag.OutputLimit)
 		}
 	}
 	return nil
@@ -297,31 +300,98 @@ func (e Engine) run(ctx context.Context, providerData map[string][]byte, templat
 
 // entries reads the output of one template for a target that holds text, and hands each
 // decoded entry to set.
-func entries(t render.Template, out []byte, set func(key string, value []byte)) tpldiag.Code {
+func entries(t render.Template, out []byte, set func(key string, value []byte)) (int, tpldiag.Code) {
 	switch t.TemplateAs {
 	case render.Values:
 		value, err := decoding.Decode(t.Decoding, out)
 		if err != nil {
-			return tpldiag.Decode
+			return 0, tpldiag.Decode
 		}
 		set(t.Key, value)
+		return 0, 0
 	case render.KeysAndValues:
+		expanded, code := yamlSize(out)
+		if code != 0 {
+			return 0, code
+		}
 		// A map of strings as destination makes the YAML parser turn numbers and booleans into text.
 		src := make(map[string]string)
 		if err := yaml.Unmarshal(out, &src); err != nil {
-			return tpldiag.YAML
+			return 0, tpldiag.YAML
 		}
 		for k, v := range src {
 			value, err := decoding.Decode(t.Decoding, []byte(v))
 			if err != nil {
-				return tpldiag.Decode
+				return 0, tpldiag.Decode
 			}
 			set(k, value)
 		}
+		return expanded, 0
 	default:
-		return tpldiag.InvalidScope
+		return 0, tpldiag.InvalidScope
 	}
-	return 0
+}
+
+// yamlSize returns what the aliases of a YAML document expand it to, in bytes, or 0 for a
+// document that cannot hold an alias: an alias needs an anchor, so a text without "&" or
+// without "*" costs no parse here. Reading an output repeats the value of an anchor for every
+// alias, so a document of a few kilobytes can become gigabytes.
+func yamlSize(doc []byte) (int, tpldiag.Code) {
+	if bytes.IndexByte(doc, '&') < 0 || bytes.IndexByte(doc, '*') < 0 {
+		return 0, 0
+	}
+	// A node tree keeps an alias as a pointer to its anchor, so measuring expands nothing.
+	var root yamlnode.Node
+	if err := yamlnode.Unmarshal(doc, &root); err != nil {
+		return 0, tpldiag.YAML
+	}
+	// The text, plus what each alias adds to it: a document without alias costs its text.
+	size := len(doc) + aliasedSize(&root, map[*yamlnode.Node]int{})
+	if size > sprig.MaxGeneratedBytes {
+		return 0, tpldiag.OutputLimit
+	}
+	return size, 0
+}
+
+// aliasedSize adds up the sizes of the anchors that the aliases under a node name. Like
+// expandedSize, it stops growing just above the cap of one output, so that it cannot
+// overflow: nested aliases multiply.
+func aliasedSize(n *yamlnode.Node, sizes map[*yamlnode.Node]int) int {
+	if n.Kind == yamlnode.AliasNode {
+		return expandedSize(n.Alias, sizes)
+	}
+	size := 0
+	for _, child := range n.Content {
+		if size += aliasedSize(child, sizes); size > sprig.MaxGeneratedBytes {
+			return sprig.MaxGeneratedBytes + 1
+		}
+	}
+	return size
+}
+
+// expandedSize returns the size of a node once its aliases are written out: one byte for
+// each node, plus the text of each scalar.
+func expandedSize(n *yamlnode.Node, sizes map[*yamlnode.Node]int) int {
+	if n.Kind == yamlnode.AliasNode {
+		return expandedSize(n.Alias, sizes)
+	}
+	if n.Kind == yamlnode.ScalarNode {
+		return len(n.Value) + 1
+	}
+	// Each map or list is measured once, however many aliases name it. One that is still
+	// being measured contains itself, and counts as too large.
+	if size, ok := sizes[n]; ok {
+		return size
+	}
+	sizes[n] = sprig.MaxGeneratedBytes + 1
+	size := 1
+	for _, child := range n.Content {
+		if size += expandedSize(child, sizes); size > sprig.MaxGeneratedBytes {
+			return sprig.MaxGeneratedBytes + 1
+		}
+	}
+	sizes[n] = size
+	return size
 }
 
 // RenderSecret evaluates each template once and files what they wrote under data, labels or
@@ -329,7 +399,7 @@ func entries(t render.Template, out []byte, set func(key string, value []byte)) 
 func (e Engine) RenderSecret(ctx context.Context, providerData map[string][]byte, templates []render.Template) (
 	render.TemplatedData, render.TemplatedLabels, render.TemplatedAnnotations, error) {
 	data, labels, annotations := render.TemplatedData{}, render.TemplatedLabels{}, render.TemplatedAnnotations{}
-	err := e.run(ctx, providerData, templates, func(t render.Template, out []byte) tpldiag.Code {
+	err := e.run(ctx, providerData, templates, func(t render.Template, out []byte) (int, tpldiag.Code) {
 		switch strings.ToLower(t.Target) {
 		case "data", "":
 			return entries(t, out, func(k string, v []byte) { data[k] = v })
@@ -338,7 +408,7 @@ func (e Engine) RenderSecret(ctx context.Context, providerData map[string][]byte
 		case "annotations":
 			return entries(t, out, func(k string, v []byte) { annotations[k] = string(v) })
 		default:
-			return tpldiag.InvalidTarget
+			return 0, tpldiag.InvalidTarget
 		}
 	})
 	if err != nil {
@@ -354,10 +424,10 @@ func (e Engine) RenderSecret(ctx context.Context, providerData map[string][]byte
 // one who decodes a value pays in proportion to its size.
 func (e Engine) RenderManifest(ctx context.Context, providerData map[string][]byte, templates []render.Template) ([]json.RawMessage, error) {
 	values := make([]json.RawMessage, 0, len(templates))
-	err := e.run(ctx, providerData, templates, func(t render.Template, out []byte) tpldiag.Code {
-		value, code := manifestValue(t, out)
+	err := e.run(ctx, providerData, templates, func(t render.Template, out []byte) (int, tpldiag.Code) {
+		value, expanded, code := manifestValue(t, out)
 		values = append(values, value)
-		return code
+		return expanded, code
 	})
 	if err != nil {
 		return nil, err
@@ -376,37 +446,51 @@ func holdsText(target string) bool {
 	return target == "metadata.labels" || target == "metadata.annotations"
 }
 
-func manifestValue(t render.Template, out []byte) (json.RawMessage, tpldiag.Code) {
+func manifestValue(t render.Template, out []byte) (json.RawMessage, int, tpldiag.Code) {
 	if holdsText(t.Target) {
 		texts := make(map[string]string)
-		if code := entries(t, out, func(k string, v []byte) { texts[k] = string(v) }); code != 0 {
-			return nil, code
+		expanded, code := entries(t, out, func(k string, v []byte) { texts[k] = string(v) })
+		if code != 0 {
+			return nil, 0, code
 		}
+		var value any = texts
 		if t.TemplateAs == render.Values {
-			return marshal(texts[t.Key])
+			value = texts[t.Key]
 		}
-		return marshal(texts)
+		raw, code := marshal(value)
+		return raw, expanded, code
 	}
 
 	switch t.TemplateAs {
 	case render.Values:
 		value, err := decoding.Decode(t.Decoding, out)
 		if err != nil {
-			return nil, tpldiag.Decode
+			return nil, 0, tpldiag.Decode
+		}
+		expanded, code := yamlSize(value)
+		if code == tpldiag.OutputLimit {
+			return nil, 0, code
 		}
 		// A value that is no YAML stays the text it is.
-		if parsed, err := yaml.YAMLToJSON(value); err == nil {
-			return parsed, 0
+		if code == 0 {
+			if parsed, err := yaml.YAMLToJSON(value); err == nil {
+				return parsed, expanded, 0
+			}
 		}
-		return marshal(string(value))
+		text, code := marshal(string(value))
+		return text, 0, code
 	case render.KeysAndValues:
+		expanded, code := yamlSize(out)
+		if code != 0 {
+			return nil, 0, code
+		}
 		parsed, err := yaml.YAMLToJSON(out)
 		if err != nil {
-			return nil, tpldiag.YAML
+			return nil, 0, tpldiag.YAML
 		}
-		return parsed, 0
+		return parsed, expanded, 0
 	default:
-		return nil, tpldiag.InvalidScope
+		return nil, 0, tpldiag.InvalidScope
 	}
 }
 
