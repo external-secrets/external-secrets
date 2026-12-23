@@ -27,57 +27,12 @@ import (
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/validatingclient"
 )
 
-func TestValidateSecretCandidate(t *testing.T) {
-	tests := []struct {
-		name    string
-		secret  *v1.Secret
-		wantErr error
-	}{
-		{
-			name: "opaque Secret",
-			secret: &v1.Secret{
-				Type: v1.SecretTypeOpaque,
-				Annotations: map[string]string{
-					v1.ServiceAccountNameKey: "service-account",
-				},
-			},
-		},
-		{
-			name: "service account token without service account annotation",
-			secret: &v1.Secret{
-				Type: v1.SecretTypeServiceAccountToken,
-			},
-		},
-		{
-			name: "service account token with service account annotation",
-			secret: &v1.Secret{
-				Type: v1.SecretTypeServiceAccountToken,
-				Annotations: map[string]string{
-					v1.ServiceAccountNameKey: "service-account",
-				},
-			},
-			wantErr: errServiceAccountTokenSecret,
-		},
-		{
-			name: "bootstrap token",
-			secret: &v1.Secret{
-				Type: v1.SecretTypeBootstrapToken,
-			},
-			wantErr: errBootstrapTokenSecret,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateSecretCandidate(tt.secret)
-			require.ErrorIs(t, err, tt.wantErr)
-		})
-	}
-}
-
-func TestValidateSecretCandidateRejectsRetainedTypeWithExternalSecretAnnotation(t *testing.T) {
+// The ExternalSecret's annotations reach a Secret that keeps its type, so the rule has to
+// see the object that is about to be written.
+func TestValidatingClientRejectsRetainedTypeWithExternalSecretAnnotation(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	r := &Reconciler{
 		Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
@@ -103,7 +58,8 @@ func TestValidateSecretCandidateRejectsRetainedTypeWithExternalSecretAnnotation(
 	}
 
 	require.NoError(t, r.ApplyTemplate(context.Background(), es, secret, nil))
-	require.ErrorIs(t, validateSecretCandidate(secret), errServiceAccountTokenSecret)
+	err := validatingclient.New(r.Client).Update(context.Background(), secret, secretIdentity("default", "test-secret"))
+	require.ErrorIs(t, err, validatingclient.ErrServiceAccountTokenSecret)
 }
 
 func TestApplyTemplateRejectsPathStyleTemplateFromTarget(t *testing.T) {

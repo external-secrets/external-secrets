@@ -57,6 +57,7 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	// Metrics.
 	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/esmetrics"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/validatingclient"
 	ctrlmetrics "github.com/external-secrets/external-secrets/pkg/controllers/metrics"
 	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
@@ -344,7 +345,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			secretPartial.Labels = make(map[string]string)
 		}
 		secretPartial.Labels[esv1.LabelManaged] = esv1.LabelManagedValue
-		err = r.Patch(ctx, secretPartial, patch, client.FieldOwner(fqdn))
+		err = validatingclient.New(r.Client).Patch(ctx, secretPartial, patch, secretIdentity(externalSecret.Namespace, secretName), client.FieldOwner(fqdn))
 		if err != nil {
 			log.Error(err, logErrorPatchSecret, "secretName", secretName, "secretNamespace", externalSecret.Namespace)
 			syncCallsError.With(resourceLabels).Inc()
@@ -539,7 +540,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		secret.Labels[esv1.LabelManaged] = esv1.LabelManagedValue
 		secret.Annotations[esv1.AnnotationDataHash] = esutils.ObjectHash(secret.Data)
 
-		return validateSecretCandidate(secret)
+		return nil
 	}
 
 	switch externalSecret.Spec.Target.CreationPolicy {
@@ -1023,6 +1024,11 @@ func (r *Reconciler) deleteOrphanedSecrets(ctx context.Context, log logr.Logger,
 	return nil
 }
 
+// secretIdentity is the target Secret that the validating client must receive, and no other object.
+func secretIdentity(namespace, name string) validatingclient.Identity {
+	return validatingclient.Identity{GroupVersionKind: v1.SchemeGroupVersion.WithKind("Secret"), Namespace: namespace, Name: name}
+}
+
 // createSecret creates a new secret with the given mutation function.
 func (r *Reconciler) createSecret(ctx context.Context, mutationFunc func(secret *v1.Secret) error, es *esv1.ExternalSecret, secretName string) error {
 	fqdn := fqdnFor(es.Name)
@@ -1040,7 +1046,7 @@ func (r *Reconciler) createSecret(ctx context.Context, mutationFunc func(secret 
 	}
 
 	// note, we set field owner even for Create
-	if err := r.Create(ctx, newSecret, client.FieldOwner(fqdn)); err != nil {
+	if err := validatingclient.New(r.Client).Create(ctx, newSecret, secretIdentity(es.Namespace, secretName), client.FieldOwner(fqdn)); err != nil {
 		return ctrlutil.Safe(err)
 	}
 
@@ -1054,6 +1060,8 @@ func (r *Reconciler) createSecret(ctx context.Context, mutationFunc func(secret 
 
 func (r *Reconciler) updateSecret(ctx context.Context, log logr.Logger, existingSecret *v1.Secret, mutationFunc func(secret *v1.Secret) error, es *esv1.ExternalSecret, secretName string) error {
 	fqdn := fqdnFor(es.Name)
+	target := validatingclient.New(r.Client)
+	want := secretIdentity(es.Namespace, secretName)
 
 	// fail if the secret does not exist
 	// this should never happen because we check this before calling this function
@@ -1093,7 +1101,7 @@ func (r *Reconciler) updateSecret(ctx context.Context, log logr.Logger, existing
 			// we need to update the metadata, regardless of if the immutable data was changed
 			// NOTE: we are using the `existingSecret` object here, as we ONLY want to update the metadata,
 			//       and we previously copied the metadata from the `updatedSecret` object
-			if err := r.Update(ctx, existingSecret, client.FieldOwner(fqdn)); err != nil {
+			if err := target.Update(ctx, existingSecret, want, client.FieldOwner(fqdn)); err != nil {
 				// if we get a conflict, we should return early to requeue immediately
 				// note, we don't wrap this error so we can handle it in the caller
 				if apierrors.IsConflict(err) {
@@ -1115,7 +1123,7 @@ func (r *Reconciler) updateSecret(ctx context.Context, log logr.Logger, existing
 	}
 
 	// update the secret
-	if err := r.Update(ctx, updatedSecret, client.FieldOwner(fqdn)); err != nil {
+	if err := target.Update(ctx, updatedSecret, want, client.FieldOwner(fqdn)); err != nil {
 		// if we get a conflict, we should return early to requeue immediately
 		// note, we don't wrap this error so we can handle it in the caller
 		if apierrors.IsConflict(err) {

@@ -16,7 +16,11 @@ limitations under the License.
 
 package ctrlutil
 
-import "errors"
+import (
+	"errors"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+)
 
 // MaxConditionMessageLength caps how much of a safe error reaches a status
 // condition. The Message fields carry no maxLength in the CRDs, so a wrapped
@@ -41,6 +45,46 @@ func Safe(err error) error {
 		return nil
 	}
 	return &safeError{err: err}
+}
+
+// apiError is a failed Kubernetes API call. Its text is a fixed reason: the API
+// server quotes rejected values in its messages, so ESO never prints what it said.
+type apiError struct {
+	reason string
+	cause  error
+}
+
+func (e *apiError) Error() string { return e.reason }
+
+// Unwrap keeps the cause so that a caller can still branch on it, for example
+// to requeue on a conflict. Nothing prints it.
+func (e *apiError) Unwrap() error { return e.cause }
+
+// APIFailure replaces the text of an error from the Kubernetes API with a fixed
+// reason, and marks that reason as publishable. Wrap the error of every call
+// that writes an object which holds rendered values.
+func APIFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return Safe(&apiError{reason: apiReason(err), cause: err})
+}
+
+func apiReason(err error) string {
+	switch {
+	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err), apierrors.IsRequestEntityTooLargeError(err):
+		return "Kubernetes object validation failed"
+	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+		return "Kubernetes API denied access"
+	case apierrors.IsConflict(err):
+		return "Kubernetes object changed since ESO read it"
+	case apierrors.IsAlreadyExists(err):
+		return "Kubernetes object already exists"
+	case apierrors.IsNotFound(err):
+		return "Kubernetes object not found"
+	default:
+		return "Kubernetes API call failed"
+	}
 }
 
 // SafeMessage returns the innermost marked error's text, truncated, or "" when

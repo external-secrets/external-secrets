@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/validatingclient"
 	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 	"github.com/external-secrets/external-secrets/runtime/template"
 )
@@ -118,6 +119,11 @@ func (r *Reconciler) getGenericResource(ctx context.Context, log logr.Logger, es
 	return resource, nil
 }
 
+// manifestIdentity is the target that the spec declares. The validating client refuses any other object.
+func manifestIdentity(es *esv1.ExternalSecret) validatingclient.Identity {
+	return validatingclient.Identity{GroupVersionKind: getTargetGVK(es), Namespace: es.Namespace, Name: getTargetName(es)}
+}
+
 func (r *Reconciler) createGenericResource(ctx context.Context, log logr.Logger, es *esv1.ExternalSecret, obj *unstructured.Unstructured) error {
 	gvk := getTargetGVK(es)
 
@@ -141,7 +147,7 @@ func (r *Reconciler) createGenericResource(ctx context.Context, log logr.Logger,
 	// Claim the fields we write. Without a field owner every ExternalSecret's writes land
 	// under one shared manager, and dropStaleOwnedMetadata could not tell the keys this
 	// ExternalSecret set from another ExternalSecret's or another controller's.
-	err = r.Client.Create(ctx, obj, client.FieldOwner(fqdnFor(es.Name)))
+	err = validatingclient.New(r.Client).Create(ctx, obj, manifestIdentity(es), client.FieldOwner(fqdnFor(es.Name)))
 	if err != nil {
 		return fmt.Errorf("failed to create target resource: %w", err)
 	}
@@ -154,7 +160,7 @@ func (r *Reconciler) updateGenericResource(ctx context.Context, log logr.Logger,
 	gvk := getTargetGVK(es)
 
 	log.Info("updating target resource", "gvk", gvk.String(), "name", getTargetName(es))
-	err := r.Client.Update(ctx, existing, client.FieldOwner(fqdnFor(es.Name)))
+	err := validatingclient.New(r.Client).Update(ctx, existing, manifestIdentity(es), client.FieldOwner(fqdnFor(es.Name)))
 	if err != nil {
 		return fmt.Errorf("failed to update target resource: %w", err)
 	}
