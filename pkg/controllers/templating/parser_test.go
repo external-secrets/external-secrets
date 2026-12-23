@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
 
 func TestParserMergeLiteralPassesTemplateFromValuesDecodingStrategy(t *testing.T) {
@@ -37,7 +38,7 @@ func TestParserMergeLiteralPassesTemplateFromValuesDecodingStrategy(t *testing.T
 	var got esv1.ExternalSecretDecodingStrategy
 
 	p := &Parser{
-		Exec: func(_ map[string][]byte, _ map[string][]byte, _ esv1.TemplateScope, _ string, _ client.Object, decodingStrategy esv1.ExternalSecretDecodingStrategy) error {
+		Exec: func(_ render.Session, _ map[string][]byte, _ map[string][]byte, _ esv1.TemplateScope, _ string, _ client.Object, decodingStrategy esv1.ExternalSecretDecodingStrategy) error {
 			got = decodingStrategy
 			return nil
 		},
@@ -58,7 +59,7 @@ func TestParserMergeMapKeepsTemplateDataUndecoded(t *testing.T) {
 	var got esv1.ExternalSecretDecodingStrategy
 
 	p := &Parser{
-		Exec: func(_ map[string][]byte, _ map[string][]byte, _ esv1.TemplateScope, _ string, _ client.Object, decodingStrategy esv1.ExternalSecretDecodingStrategy) error {
+		Exec: func(_ render.Session, _ map[string][]byte, _ map[string][]byte, _ esv1.TemplateScope, _ string, _ client.Object, decodingStrategy esv1.ExternalSecretDecodingStrategy) error {
 			got = decodingStrategy
 			return nil
 		},

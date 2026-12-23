@@ -30,7 +30,7 @@ import (
 
 func TestTemplateRenderDebugLogs(t *testing.T) {
 	var lines []string
-	r := &Reconciler{Log: funcr.NewJSON(func(line string) { lines = append(lines, line) }, funcr.Options{Verbosity: 1})}
+	r := &Reconciler{Renderer: testRenderer, Log: funcr.NewJSON(func(line string) { lines = append(lines, line) }, funcr.Options{Verbosity: 1})}
 	es := &esv1.ExternalSecret{
 		Name: "test-es", Namespace: "default",
 		Spec: esv1.ExternalSecretSpec{Target: esv1.ExternalSecretTarget{Template: &esv1.ExternalSecretTemplate{

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"net"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +35,8 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esv1alpha1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	esmetav1 "github.com/external-secrets/external-secrets/apis/meta/v1"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
 
 const (
@@ -668,7 +669,7 @@ func TestRewrite(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := RewriteMap(tt.args.operations, tt.args.in)
+			got, err := RewriteMap(rewriteSession(t), tt.args.operations, tt.args.in)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("RewriteMap() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -680,62 +681,57 @@ func TestRewrite(t *testing.T) {
 	}
 }
 
+// rewriteSession opens a session of the inline renderer for one test.
+func rewriteSession(t *testing.T) render.Session {
+	t.Helper()
+	session := inline.New("", "", 0).Open(t.Context())
+	t.Cleanup(session.Close)
+	return session
+}
+
 func TestRewriteTransformLimits(t *testing.T) {
-	_, err := RewriteTransform(esv1.ExternalSecretRewriteTransform{Template: `{{ until 35000000 | join " " }}`}, map[string][]byte{"key": []byte("value")})
-	assert.ErrorContains(t, err, "safety limit")
+	transform := []esv1.ExternalSecretRewrite{{Transform: &esv1.ExternalSecretRewriteTransform{Template: `{{ until 35000000 | join " " }}`}}}
+	_, err := RewriteMap(rewriteSession(t), transform, map[string][]byte{"key": []byte("value")})
+	assert.ErrorContains(t, err, "failed rewrite operation[0]: template execution failed")
 }
 
 func TestRewriteBounds(t *testing.T) {
+	const exceeds = "output exceeds the limit"
+
 	// 24 rules that double a 1-byte key would build 2^24 bytes = 16 MiB.
 	chain := make([]esv1.ExternalSecretRewrite, 24)
 	for i := range chain {
 		chain[i].Regexp = &esv1.ExternalSecretRewriteRegexp{Source: "^.*$", Target: "$0$0"}
 	}
-	_, err := RewriteMap(chain, map[string][]byte{"k": nil})
-	assert.ErrorContains(t, err, "may exceed")
+	_, err := RewriteMap(rewriteSession(t), chain, map[string][]byte{"k": nil})
+	assert.ErrorContains(t, err, exceeds)
 
 	// One rule: 100000 references x a 100-byte key would build 10 MB.
-	_, err = RewriteRegexp(
-		esv1.ExternalSecretRewriteRegexp{Source: "^.*$", Target: strings.Repeat("$0", 100000)},
-		map[string][]byte{strings.Repeat("k", 100): nil},
-	)
-	assert.ErrorContains(t, err, "may exceed")
+	oneRule := []esv1.ExternalSecretRewrite{{Regexp: &esv1.ExternalSecretRewriteRegexp{Source: "^.*$", Target: strings.Repeat("$0", 100000)}}}
+	_, err = RewriteMap(rewriteSession(t), oneRule, map[string][]byte{strings.Repeat("k", 100): nil})
+	assert.ErrorContains(t, err, exceeds)
 
 	// Ordinary keys, too many of them: 5000 keys x 250 bytes = 1250000 bytes > 1 MiB.
 	many := make(map[string][]byte, 5000)
 	for i := range 5000 {
 		many[fmt.Sprintf("%0250d", i)] = nil
 	}
-	_, err = RewriteRegexp(esv1.ExternalSecretRewriteRegexp{Source: "^a", Target: "b"}, many)
-	assert.ErrorContains(t, err, "may exceed")
-	_, err = RewriteTransform(esv1.ExternalSecretRewriteTransform{Template: "{{ .value }}"}, many)
-	assert.ErrorContains(t, err, "exceeds")
+	_, err = RewriteMap(rewriteSession(t), []esv1.ExternalSecretRewrite{{Regexp: &esv1.ExternalSecretRewriteRegexp{Source: "^a", Target: "b"}}}, many)
+	assert.ErrorContains(t, err, exceeds)
+	_, err = RewriteMap(rewriteSession(t), []esv1.ExternalSecretRewrite{{Transform: &esv1.ExternalSecretRewriteTransform{Template: "{{ .value }}"}}}, many)
+	assert.ErrorContains(t, err, exceeds)
 }
 
-func TestReplaceKeyBoundedIsABound(t *testing.T) {
-	for _, tt := range []struct{ source, target, key string }{
-		{"x*", "-", "abc"},      // an empty match at every position
-		{"x*", "$0$0", "xxaxx"}, // empty and non-empty matches
-		{"(a)(b)", "$2$1$$", "ababab"},
-		{"(?P<name>a+)", "${name}${name}", "aaaa"},
-		{"a", "bbbb", "aaaa"},     // a target without "$"
-		{".", "$0$0$0", "abcdef"}, // every byte matched and copied 3 times
-		{"", "$", ""},             // a malformed reference on an empty key
-	} {
-		re := regexp.MustCompile(tt.source)
-		want := re.ReplaceAllString(tt.key, tt.target)
-
-		// A budget one byte short of the result must be refused: the bound is never below the result.
-		budget := len(want) - 1
-		_, err := ReplaceKeyBounded(re, tt.key, tt.target, &budget)
-		assert.Error(t, err, "%q -> %q on %q", tt.source, tt.target, tt.key)
-
-		budget = MaxRewrittenKeysBytes
-		got, err := ReplaceKeyBounded(re, tt.key, tt.target, &budget)
-		assert.NoError(t, err)
-		assert.Equal(t, want, got)
-		assert.Equal(t, MaxRewrittenKeysBytes-len(want), budget)
+// TestRewriteNamesTheFailingOperation checks the index across the calls that one list makes:
+// the merge splits the list in three calls, and the failing transform is the third entry.
+func TestRewriteNamesTheFailingOperation(t *testing.T) {
+	operations := []esv1.ExternalSecretRewrite{
+		{Regexp: &esv1.ExternalSecretRewriteRegexp{Source: "^", Target: "a-"}},
+		{Merge: &esv1.ExternalSecretRewriteMerge{}},
+		{Transform: &esv1.ExternalSecretRewriteTransform{Template: "{{ .value | fromJson }"}},
 	}
+	_, err := RewriteMap(rewriteSession(t), operations, map[string][]byte{"k": []byte(`{"x":"y"}`)})
+	assert.ErrorContains(t, err, "failed rewrite operation[2]: template parsing failed")
 }
 
 func TestRewriteMerge(t *testing.T) {
@@ -894,7 +890,7 @@ func TestRewriteMerge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := RewriteMerge(tt.args.operation, tt.args.in)
+			got, err := RewriteMap(rewriteSession(t), []esv1.ExternalSecretRewrite{{Merge: &tt.args.operation}}, tt.args.in)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("RewriteMerge() error = %v, wantErr %v", err, tt.wantErr)
 				return

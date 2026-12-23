@@ -28,7 +28,7 @@ This file is a local fork/adaptation of the original implementation.
 It does not need to be kept up to date with Azure upstream due to divergences.
 */
 
-package template
+package funcs
 
 import (
 	"bytes"

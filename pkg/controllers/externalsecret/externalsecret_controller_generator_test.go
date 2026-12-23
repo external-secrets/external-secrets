@@ -51,7 +51,7 @@ func TestHandleGenerateSecretsChecksCurrentControllerClass(t *testing.T) {
 			gen.SetName("generator")
 			gen.SetNamespace("team-a")
 			kube := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(gen).Build()
-			r := &Reconciler{Client: kube, Scheme: scheme, ControllerClass: "mine", Log: logr.Discard()}
+			r := &Reconciler{Renderer: testRenderer, Client: kube, Scheme: scheme, ControllerClass: "mine", Log: logr.Discard()}
 			ref := esv1.ExternalSecretDataFromRemoteRef{SourceRef: &esv1.StoreGeneratorSourceRef{
 				GeneratorRef: &esv1.GeneratorRef{
 					APIVersion: genv1alpha1.SchemeGroupVersion.String(), Kind: "Fake", Name: gen.Name,

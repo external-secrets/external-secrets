@@ -110,6 +110,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).ToNot(HaveOccurred())
 
 	err = (&Reconciler{
+		Renderer:                           testRenderer,
 		Client:                             k8sManager.GetClient(),
 		SecretClient:                       secretClient,
 		EnableSecretAPIReadOnCacheMismatch: true,

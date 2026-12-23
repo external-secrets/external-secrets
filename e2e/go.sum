@@ -175,8 +175,6 @@ github.com/fluxcd/pkg/apis/meta v1.40.0 h1:6yJXDA01a4kMyZCkDGpwua3zlCQD77/S541iV
 github.com/fluxcd/pkg/apis/meta v1.40.0/go.mod h1:LQYLG/C4ZQM4pKptD6RqdawCCd+urn+unLdGI6jiH60=
 github.com/fluxcd/source-controller/api v1.10.3 h1:k92Mzip9LgNvKgtBp2VHlg6wSYA3NWlr64wYvgZowSw=
 github.com/fluxcd/source-controller/api v1.10.3/go.mod h1:ar4cOwOZ9aMei+7eChKuJFJmnN1Mm5LOTZ9q46Yp4c0=
-github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
-github.com/frankban/quicktest v1.14.6/go.mod h1:4ptaffx2x8+WTWXmUCuVU6aPUX1/Mz7zb5vbUoiM6w0=
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
 github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=

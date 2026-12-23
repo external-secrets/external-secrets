@@ -35,8 +35,9 @@ import (
 func TestValidatingClientRejectsRetainedTypeWithExternalSecretAnnotation(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	r := &Reconciler{
-		Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
+		Scheme:   scheme.Scheme,
 	}
 	es := &esv1.ExternalSecret{
 		Name:      "test-es",
@@ -77,8 +78,9 @@ func TestApplyTemplateRejectsPathStyleTemplateFromTarget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_ = esv1.AddToScheme(scheme.Scheme)
 			r := &Reconciler{
-				Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
-				Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
+				Scheme:   scheme.Scheme,
 			}
 
 			literal := "kubernetes.io/service-account-token"
@@ -160,8 +162,9 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_ = esv1.AddToScheme(scheme.Scheme)
 			r := &Reconciler{
-				Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
-				Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
+				Scheme:   scheme.Scheme,
 			}
 
 			es := &esv1.ExternalSecret{
@@ -190,8 +193,9 @@ func TestApplyTemplateRejectsPrivilegedTemplate(t *testing.T) {
 func TestApplyTemplateAllowsWellKnownTemplateFromTargets(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	r := &Reconciler{
-		Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
+		Scheme:   scheme.Scheme,
 	}
 
 	dataLiteral := "greeting: hello"

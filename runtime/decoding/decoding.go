@@ -20,12 +20,20 @@ package decoding
 import (
 	"encoding/base64"
 	"fmt"
+)
 
-	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+// The decoding strategies, as the API spells them. This package imports no API package: the
+// template engine uses it inside the WebAssembly sandbox, where the Kubernetes packages that
+// the API brings would multiply the size of the sandbox program.
+const (
+	strategyBase64    = "Base64"
+	strategyBase64URL = "Base64URL"
+	strategyNone      = "None"
+	strategyAuto      = "Auto"
 )
 
 // DecodeMap decodes values from a secretMap.
-func DecodeMap(strategy esv1.ExternalSecretDecodingStrategy, in map[string][]byte) (map[string][]byte, error) {
+func DecodeMap[S ~string](strategy S, in map[string][]byte) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(in))
 	for k, v := range in {
 		val, err := Decode(strategy, v)
@@ -38,31 +46,31 @@ func DecodeMap(strategy esv1.ExternalSecretDecodingStrategy, in map[string][]byt
 }
 
 // Decode decodes the input byte slice according to the provided decoding strategy.
-func Decode(strategy esv1.ExternalSecretDecodingStrategy, in []byte) ([]byte, error) {
-	switch strategy {
-	case esv1.ExternalSecretDecodeBase64:
+func Decode[S ~string](strategy S, in []byte) ([]byte, error) {
+	switch string(strategy) {
+	case strategyBase64:
 		out, err := base64.StdEncoding.DecodeString(string(in))
 		if err != nil {
 			return nil, err
 		}
 		return out, nil
-	case esv1.ExternalSecretDecodeBase64URL:
+	case strategyBase64URL:
 		out, err := base64.URLEncoding.DecodeString(string(in))
 		if err != nil {
 			return nil, err
 		}
 		return out, nil
-	case esv1.ExternalSecretDecodeNone:
+	case strategyNone:
 		return in, nil
 	// default when stored version is v1alpha1
 	case "":
 		return in, nil
-	case esv1.ExternalSecretDecodeAuto:
-		out, err := Decode(esv1.ExternalSecretDecodeBase64, in)
+	case strategyAuto:
+		out, err := Decode(strategyBase64, in)
 		if err != nil {
-			out, err := Decode(esv1.ExternalSecretDecodeBase64URL, in)
+			out, err := Decode(strategyBase64URL, in)
 			if err != nil {
-				return Decode(esv1.ExternalSecretDecodeNone, in)
+				return Decode(strategyNone, in)
 			}
 			return out, nil
 		}

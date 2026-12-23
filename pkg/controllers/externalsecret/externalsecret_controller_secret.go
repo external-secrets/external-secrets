@@ -196,7 +196,7 @@ func (r *Reconciler) handleGenerateSecrets(
 		generatorState.EnqueueSetLatest(ctx, generatorStateKey(i), namespace, generatorResource, impl, newState)
 	}
 	// rewrite the keys if needed
-	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)
+	secretMap, err = r.rewrite(ctx, remoteRef.Rewrite, secretMap)
 	if err != nil {
 		return nil, fmt.Errorf(errRewrite, err)
 	}
@@ -208,6 +208,18 @@ func (r *Reconciler) handleGenerateSecrets(
 	}
 
 	return secretMap, err
+}
+
+// rewrite sends the rewrites of one dataFrom entry through a session of its own, opened after
+// the fetch: a session must not wait for a provider.
+// shortcut: one session per entry, design 018 step 5 gives the whole object one session.
+func (r *Reconciler) rewrite(ctx context.Context, operations []esv1.ExternalSecretRewrite, secretMap map[string][]byte) (map[string][]byte, error) {
+	if len(operations) == 0 {
+		return secretMap, nil
+	}
+	session := r.Renderer.Open(ctx)
+	defer session.Close()
+	return esutils.RewriteMap(session, operations, secretMap)
 }
 
 // We're using the index of the generator as the key for the generator state
@@ -237,7 +249,7 @@ func (r *Reconciler) handleExtractSecrets(
 	}
 
 	// rewrite the keys if needed
-	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)
+	secretMap, err = r.rewrite(ctx, remoteRef.Rewrite, secretMap)
 	if err != nil {
 		return nil, fmt.Errorf(errRewrite, err)
 	}
@@ -288,7 +300,7 @@ func (r *Reconciler) handleFindAllSecrets(
 	}
 
 	// rewrite the keys if needed
-	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)
+	secretMap, err = r.rewrite(ctx, remoteRef.Rewrite, secretMap)
 	if err != nil {
 		return nil, fmt.Errorf(errRewrite, err)
 	}

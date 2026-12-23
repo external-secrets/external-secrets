@@ -14,89 +14,32 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// Package template applies what a session rendered to a Kubernetes object. It is the entry
+// point of today's controllers into the v2 template engine.
 package template
 
 import (
-	"bytes"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
-	tpl "text/template"
 
-	"github.com/spf13/pflag"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
-	"github.com/external-secrets/external-secrets/runtime/decoding"
-	"github.com/external-secrets/external-secrets/runtime/feature"
-	"github.com/external-secrets/external-secrets/runtime/template/v2/sprig"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
-
-var tplFuncs = tpl.FuncMap{
-	"pkcs12key":      pkcs12key,
-	"pkcs12keyPass":  pkcs12keyPass,
-	"pkcs12cert":     pkcs12cert,
-	"pkcs12certPass": pkcs12certPass,
-
-	"pemToPkcs12":               pemToPkcs12,
-	"pemToPkcs12Pass":           pemToPkcs12Pass,
-	"fullPemToPkcs12":           fullPemToPkcs12,
-	"fullPemToPkcs12Pass":       fullPemToPkcs12Pass,
-	"pemTruststoreToPKCS12":     pemTruststoreToPKCS12,
-	"pemTruststoreToPKCS12Pass": pemTruststoreToPKCS12Pass,
-
-	"filterPEM":       filterPEM,
-	"filterCertChain": filterCertChain,
-	"certSANs":        certSANs,
-
-	"jwkPublicKeyPem":  jwkPublicKeyPem,
-	"jwkPrivateKeyPem": jwkPrivateKeyPem,
-
-	"toYaml":   toYAML,
-	"fromYaml": fromYAML,
-
-	"rsaDecrypt": rsaDecrypt,
-}
-
-var leftDelim, rightDelim string
 
 var (
 	errConvertingToUnstructured = "failed to convert object to unstructured: %w"
 	errConvertingToObject       = "failed to convert unstructured to object: %w"
 )
 
-// FuncMap returns the template function map so other templating calls can use the same extra functions.
-func FuncMap() tpl.FuncMap {
-	return tplFuncs
-}
-
-const (
-	errParse        = "unable to parse template at key %s: %s"
-	errExecute      = "unable to execute template at key %s: %s"
-	errParsePrivKey = "unable to parse private key type"
-
-	pemTypeCertificate = "CERTIFICATE"
-	pemTypeKey         = "PRIVATE KEY"
-)
-
-func init() {
-	maps.Copy(tplFuncs, sprig.TxtFuncMap())
-	fs := pflag.NewFlagSet("template", pflag.ExitOnError)
-	fs.StringVar(&leftDelim, "template-left-delimiter", "{{", "templating left delimiter")
-	fs.StringVar(&rightDelim, "template-right-delimiter", "}}", "templating right delimiter")
-	feature.Register(feature.Feature{
-		Flags: fs,
-	})
-}
-
-func applyToTarget(k string, val []byte, target string, obj client.Object) error {
-	// Match the well-known top-level targets case-insensitively, but keep the
-	// original case of target so nested custom-resource paths preserve
-	// mixed-case segments (e.g. spec.headers.customRequestHeaders). Issue #6458.
+// applyText sets one rendered value on a target that holds text: the data, the labels or the annotations.
+func applyText(k string, val []byte, target string, obj client.Object) error {
 	switch strings.ToLower(target) {
 	case "annotations":
 		annotations := obj.GetAnnotations()
@@ -116,21 +59,6 @@ func applyToTarget(k string, val []byte, target string, obj client.Object) error
 		if err := setField(obj, "data", k, val); err != nil {
 			return fmt.Errorf("failed to set data field on object: %w", err)
 		}
-	case "spec":
-		if err := setField(obj, "spec", k, val); err != nil {
-			return fmt.Errorf("failed to set spec field on object: %w", err)
-		}
-	default:
-		tokens, err := parseTargetPath(target)
-		if err != nil {
-			return err
-		}
-		// Set the value at the target path, converting []byte to string to avoid
-		// base64 encoding when serializing.
-		leaf := func(any) any { return tryParseYAML(string(val)) }
-		if err := applyAtPath(obj, target, tokens, leaf); err != nil {
-			return err
-		}
 	}
 
 	// all fields have been nilled out if they weren't set.
@@ -144,127 +72,73 @@ func applyToTarget(k string, val []byte, target string, obj client.Object) error
 	return nil
 }
 
-func valueScopeApply(tplMap, data map[string][]byte, target string, secret client.Object, decodingStrategy esapi.ExternalSecretDecodingStrategy) error {
-	for k, v := range tplMap {
-		val, err := execute(k, string(v), data)
-		if err != nil {
-			return fmt.Errorf(errExecute, k, err)
-		}
-		val, err = decoding.Decode(decodingStrategy, val)
-		if err != nil {
-			return fmt.Errorf("failed to decode rendered template value for key %s: %w", k, err)
-		}
-		if err := applyToTarget(k, val, target, secret); err != nil {
-			return fmt.Errorf("failed to apply to target: %w", err)
-		}
-	}
-	return nil
-}
-
-func mapScopeApply(tpl string, data map[string][]byte, target string, secret client.Object, decodingStrategy esapi.ExternalSecretDecodingStrategy) error {
-	val, err := execute(tpl, tpl, data)
-	if err != nil {
-		return fmt.Errorf(errExecute, tpl, err)
+// Execute renders the secret data as template through the session, and applies what the
+// templates wrote to the object. If an error occurs processing is stopped immediately.
+func Execute(session render.Session, tpl, data map[string][]byte, scope esapi.TemplateScope, target string, secret client.Object, valueDecodingStrategy esapi.ExternalSecretDecodingStrategy) error {
+	// No template: no call, so that a session without work never starts.
+	if len(tpl) == 0 {
+		return nil
 	}
 
-	// See applyToTarget: switch on the lowercased target but keep the original
-	// case so nested paths are not lowercased (issue #6458).
+	// Sorted, so that every run evaluates and applies the templates in the same order.
+	templates := make([]render.Template, 0, len(tpl))
+	for _, k := range slices.Sorted(maps.Keys(tpl)) {
+		templates = append(templates, render.Template{
+			Text: string(tpl[k]), Target: target, Key: k,
+			TemplateAs: render.TemplateAs(scope), Decoding: render.Decoding(valueDecodingStrategy),
+		})
+	}
+
+	// Match the well-known top-level targets case-insensitively, but keep the
+	// original case of target so nested custom-resource paths preserve
+	// mixed-case segments (e.g. spec.headers.customRequestHeaders). Issue #6458.
 	switch strings.ToLower(target) {
 	case "annotations", "labels", "data":
-		// normal route
-		src := make(map[string]string)
-		err = yaml.Unmarshal(val, &src)
-		if err != nil {
-			return fmt.Errorf("could not unmarshal template to 'map[string][]byte': %w", err)
-		}
-		for k, val := range src {
-			decodedVal, err := decoding.Decode(decodingStrategy, []byte(val))
-			if err != nil {
-				return fmt.Errorf("failed to decode rendered template value for key %s: %w", k, err)
-			}
-			if err := applyToTarget(k, decodedVal, target, secret); err != nil {
-				return fmt.Errorf("failed to apply to target: %w", err)
-			}
-		}
-
-		// we are done
-		return nil
-	}
-
-	// for more complex path, we need to navigate to the last element of the path
-	// creating objects in that path if they don't exist and then apply the parsed
-	// structure at that location to the entire object.
-	var parsed any
-	if err := yaml.Unmarshal(val, &parsed); err != nil {
-		return fmt.Errorf("could not unmarshal template YAML: %w", err)
-	}
-
-	return applyParsedToPath(parsed, target, secret)
-}
-
-// Execute renders the secret data as template. If an error occurs processing is stopped immediately.
-func Execute(tpl, data map[string][]byte, scope esapi.TemplateScope, target string, secret client.Object, valueDecodingStrategy esapi.ExternalSecretDecodingStrategy) error {
-	if tpl == nil {
-		return nil
-	}
-	switch scope {
-	case esapi.TemplateScopeKeysAndValues:
-		for _, v := range tpl {
-			err := mapScopeApply(string(v), data, target, secret, valueDecodingStrategy)
-			if err != nil {
-				return err
-			}
-		}
-	case esapi.TemplateScopeValues:
-		err := valueScopeApply(tpl, data, target, secret, valueDecodingStrategy)
+		rendered, labels, annotations, err := session.RenderSecret(data, templates)
 		if err != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("unknown scope '%v': expected 'Values' or 'KeysAndValues'", scope)
+		// One call has one target, so two of the three results are empty.
+		for k, v := range labels {
+			rendered[k] = []byte(v)
+		}
+		for k, v := range annotations {
+			rendered[k] = []byte(v)
+		}
+		for _, k := range slices.Sorted(maps.Keys(rendered)) {
+			if err := applyText(k, rendered[k], target, secret); err != nil {
+				return fmt.Errorf("failed to apply to target: %w", err)
+			}
+		}
+		return nil
+	}
+
+	values, err := session.RenderManifest(data, templates)
+	if err != nil {
+		return err
+	}
+	for _, value := range values {
+		if err := applyToPath(value.Value, scope, target, secret); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func execute(k, val string, data map[string][]byte) ([]byte, error) {
-	strValData := make(map[string]string, len(data))
-	for k := range data {
-		strValData[k] = string(data[k])
+// applyToPath sets what one template wrote at a path of the object. The engine parsed it as YAML.
+func applyToPath(parsed any, scope esapi.TemplateScope, target string, obj client.Object) error {
+	if scope == esapi.TemplateScopeKeysAndValues {
+		// for more complex path, we need to navigate to the last element of the path
+		// creating objects in that path if they don't exist and then apply the parsed
+		// structure at that location to the entire object.
+		return applyParsedToPath(parsed, target, obj)
 	}
 
-	t, err := tpl.New(k).
-		Option("missingkey=error").
-		Funcs(tplFuncs).
-		Delims(leftDelim, rightDelim).
-		Parse(val)
+	tokens, err := parseTargetPath(target)
 	if err != nil {
-		return nil, fmt.Errorf(errParse, k, err)
+		return err
 	}
-	result, err := ExecuteTemplate(t, strValData)
-	if err != nil {
-		return nil, fmt.Errorf(errExecute, k, err)
-	}
-	return result, nil
-}
-
-// ExecuteTemplate renders into a bounded buffer. The limit is per rendered value,
-// not per Secret; Kubernetes may impose a lower limit on the complete object.
-// shortcut: other template functions can still consume CPU or allocate before writing; sandbox execution for full tenant isolation.
-func ExecuteTemplate(t *tpl.Template, data any) ([]byte, error) {
-	buf := &limitedBuffer{}
-	if err := t.Execute(buf, data); err != nil {
-		return nil, err
-	}
-	return buf.data.Bytes(), nil
-}
-
-type limitedBuffer struct{ data bytes.Buffer }
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if len(p) > sprig.MaxGeneratedBytes-b.data.Len() {
-		return 0, fmt.Errorf("template output exceeds %d bytes", sprig.MaxGeneratedBytes)
-	}
-	return b.data.Write(p)
+	return applyAtPath(obj, target, tokens, func(any) any { return parsed })
 }
 
 // setData sets the data field of the object.
@@ -299,21 +173,6 @@ func setField(obj client.Object, field, k string, val []byte) error {
 		return fmt.Errorf(errConvertingToObject, err)
 	}
 	return nil
-}
-
-// tryParseYAML attempts to parse a string value as YAML, returns original value if parsing fails.
-func tryParseYAML(value any) any {
-	str, ok := value.(string)
-	if !ok {
-		return value
-	}
-
-	var parsed any
-	if err := yaml.Unmarshal([]byte(str), &parsed); err == nil {
-		return parsed
-	}
-
-	return value
 }
 
 // applyParsedToPath applies a parsed YAML structure to a specific path in the object.

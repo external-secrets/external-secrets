@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
 )
 
 func TestEngineForVersionSupportsDecodingStrategy(t *testing.T) {
@@ -31,7 +32,10 @@ func TestEngineForVersionSupportsDecodingStrategy(t *testing.T) {
 	require.NoError(t, err)
 
 	secret := &corev1.Secret{}
+	session := inline.New("", "", 0).Open(t.Context())
+	defer session.Close()
 	err = exec(
+		session,
 		map[string][]byte{"tpl": []byte("message: SGVsbG8=\n")},
 		map[string][]byte{},
 		esapi.TemplateScopeKeysAndValues,

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package template
+package funcs
 
 import (
 	"crypto/rand"
@@ -23,6 +23,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"testing"
+	"text/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,7 +101,9 @@ func TestDecryptAES(t *testing.T) {
 		{"padding longer than the data", `{{ "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8=" | decryptAES "password" }}`, "", "invalid ciphertext"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := execute("key", tc.input, nil)
+			tmpl, err := template.New("key").Funcs(tplFuncs).Parse(tc.input)
+			require.NoError(t, err)
+			out, err := ExecuteTemplate(tmpl, nil)
 			if tc.errorText != "" {
 				require.ErrorContains(t, err, tc.errorText)
 				return

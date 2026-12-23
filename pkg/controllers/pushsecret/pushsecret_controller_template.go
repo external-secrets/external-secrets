@@ -63,11 +63,14 @@ func (r *Reconciler) applyTemplate(ctx context.Context, ps *v1alpha1.PushSecret,
 	// ref: https://github.com/external-secrets/external-secrets/issues/5018
 	dataMap := make(map[string][]byte)
 	maps.Copy(dataMap, secret.Data)
+	session := r.Renderer.Open(ctx)
+	defer session.Close()
 	p := templating.Parser{
 		Client:       r.Client,
 		TargetSecret: secret,
 		DataMap:      dataMap,
 		Exec:         execute,
+		Session:      session,
 	}
 
 	// apply templates defined in template.templateFrom

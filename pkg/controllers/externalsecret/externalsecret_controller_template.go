@@ -84,11 +84,14 @@ func (r *Reconciler) ApplyTemplate(ctx context.Context, es *esv1.ExternalSecret,
 		return err
 	}
 
+	session := r.Renderer.Open(ctx)
+	defer session.Close()
 	p := templating.Parser{
 		Client:       r.Client,
 		TargetSecret: secret,
 		DataMap:      dataMap,
 		Exec:         execute,
+		Session:      session,
 	}
 
 	// apply templates defined in template.templateFrom

@@ -51,7 +51,7 @@ import (
 
 func TestApplyTemplateToManifestKeepsTargetIdentity(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	// The identity is the ExternalSecret's to declare, so none of these render an error: the
 	// target is built from the declared identity and the rendered attempt is discarded.
@@ -102,7 +102,7 @@ func TestApplyTemplateToManifestKeepsTargetIdentity(t *testing.T) {
 
 func TestApplyTemplateToManifestProtectsMetadata(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	// None of these render an error. A template may write anywhere under metadata, and what it
 	// writes outside labels and annotations is discarded rather than refused, so every case
@@ -202,7 +202,7 @@ annotations:
 // what exposes it, and no single-pass case can.
 func TestApplyTemplateToManifestConvergesAcrossReconciles(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	literal := "name: target\nnamespace: ns\nlabels:\n  app: test"
 	es := &esv1.ExternalSecret{
@@ -249,7 +249,7 @@ func TestApplyTemplateToManifestConvergesAcrossReconciles(t *testing.T) {
 // only the content field. Owner and Orphan replace the content with what is rendered.
 func TestApplyTemplateToManifestMergeKeepsLiveFields(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 	for _, tt := range []struct {
 		policy esv1.ExternalSecretCreationPolicy
 		keeps  bool
@@ -300,7 +300,7 @@ func TestApplyTemplateToManifestMergeKeepsLiveFields(t *testing.T) {
 
 func TestApplyTemplateToManifestExistingMetadataAcrossPolicies(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 	literal := "labels:\n  app: test\nannotations:\n  app.example.com/key: value"
 	for _, policy := range []esv1.ExternalSecretCreationPolicy{
 		esv1.CreatePolicyMerge, esv1.CreatePolicyCreateOrMerge, esv1.CreatePolicyOrphan, esv1.CreatePolicyOwner,
@@ -422,7 +422,7 @@ func TestApplyTemplateToManifestOwnershipOfExistingTarget(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+			r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 			es := &esv1.ExternalSecret{
 				Name: "es", Namespace: "ns", UID: "es-uid",
 				Spec: esv1.ExternalSecretSpec{Target: esv1.ExternalSecretTarget{
@@ -629,6 +629,7 @@ func TestValidateGenericTarget(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &Reconciler{
+				Renderer:            testRenderer,
 				AllowGenericTargets: tt.allowGenericTargets,
 			}
 			log := ctrl.Log.WithName("test")
@@ -779,7 +780,7 @@ func TestCreateSimpleManifest(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Reconciler{}
+			r := &Reconciler{Renderer: testRenderer}
 			obj := &unstructured.Unstructured{
 				Object: make(map[string]any),
 			}
@@ -800,8 +801,9 @@ func TestApplyTemplateToManifest_SimpleConfigMap(t *testing.T) {
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &Reconciler{
-		Client: fakeClient,
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeClient,
+		Scheme:   scheme.Scheme,
 	}
 
 	es := &esv1.ExternalSecret{
@@ -850,8 +852,9 @@ func TestApplyTemplateToManifest_WithMetadata(t *testing.T) {
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &Reconciler{
-		Client: fakeClient,
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeClient,
+		Scheme:   scheme.Scheme,
 	}
 
 	es := &esv1.ExternalSecret{
@@ -905,7 +908,7 @@ func TestApplyTemplateToManifest_WithMetadata(t *testing.T) {
 func TestApplyTemplateToManifest_AppliesOwnershipWhenCreationPolicyOwner(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-	r := &Reconciler{Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	es := &esv1.ExternalSecret{
 		Name:      "test-es",
@@ -1003,7 +1006,7 @@ func TestApplyOwnership(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-			r := &Reconciler{Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+			r := &Reconciler{Renderer: testRenderer, Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 			es := &esv1.ExternalSecret{
 				Name:      "test-es",
@@ -1038,7 +1041,7 @@ func TestApplyOwnership(t *testing.T) {
 func TestApplyTemplateToManifest_NoOwnerRefWhenCreationPolicyOrphan(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-	r := &Reconciler{Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	es := &esv1.ExternalSecret{
 		Name:      "test-es",
@@ -1065,7 +1068,7 @@ func TestApplyTemplateToManifest_NoOwnerRefWhenCreationPolicyOrphan(t *testing.T
 func TestApplyTemplateToManifest_PropagatesESLabelsAndAnnotations(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-	r := &Reconciler{Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	es := &esv1.ExternalSecret{
 		Name:      "test-es",
@@ -1103,7 +1106,7 @@ func TestApplyTemplateToManifest_PropagatesESLabelsAndAnnotations(t *testing.T) 
 func TestApplyTemplateToManifest_TemplateMetadataWinsOverESLabels(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-	r := &Reconciler{Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	es := &esv1.ExternalSecret{
 		Name:      "test-es",
@@ -1142,7 +1145,7 @@ func TestApplyTemplateToManifest_TemplateMetadataWinsOverESLabels(t *testing.T) 
 func TestApplyTemplateToManifest_NoESLabels(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-	r := &Reconciler{Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeClient, Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	es := &esv1.ExternalSecret{
 		Name:      "test-es",
@@ -1189,8 +1192,9 @@ func TestGetGenericResource(t *testing.T) {
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(existingConfigMap).Build()
 
 	r := &Reconciler{
-		Client: fakeClient,
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeClient,
+		Scheme:   scheme.Scheme,
 	}
 
 	es := &esv1.ExternalSecret{
@@ -1229,8 +1233,9 @@ func TestGetGenericResource_NotFound(t *testing.T) {
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &Reconciler{
-		Client: fakeClient,
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeClient,
+		Scheme:   scheme.Scheme,
 	}
 
 	es := &esv1.ExternalSecret{
@@ -1268,8 +1273,9 @@ func TestApplyTemplateToManifest_LiteralWithDeployment(t *testing.T) {
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &Reconciler{
-		Client: fakeClient,
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeClient,
+		Scheme:   scheme.Scheme,
 	}
 
 	es := &esv1.ExternalSecret{
@@ -1348,8 +1354,9 @@ func TestApplyTemplateToManifest_MergeBehavior(t *testing.T) {
 	fakeClient := fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &Reconciler{
-		Client: fakeClient,
-		Scheme: scheme.Scheme,
+		Renderer: testRenderer,
+		Client:   fakeClient,
+		Scheme:   scheme.Scheme,
 	}
 
 	es := &esv1.ExternalSecret{
@@ -1649,6 +1656,7 @@ func TestReconcileGenericTargetUsesLiveTarget(t *testing.T) {
 	fakeProvider.WithGetSecret([]byte("value"), nil)
 
 	r := &Reconciler{
+		Renderer:            testRenderer,
 		Client:              fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(store).Build(),
 		Scheme:              scheme.Scheme,
 		Log:                 logr.Discard(),
@@ -1719,7 +1727,7 @@ func TestReconcileGenericTargetUsesLiveTarget(t *testing.T) {
 // render would arrive as a different Go type even when it looks the same in YAML.
 func TestApplyTemplateToManifestKeepsLiveMetadataTypes(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
-	r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+	r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 
 	for _, tt := range []struct {
 		name, literal string
@@ -1815,7 +1823,8 @@ func TestReconcileRejectsStoredSecretManifest(t *testing.T) {
 				WithObjects(objects...).
 				WithStatusSubresource(&esv1.ExternalSecret{}).Build()
 			r := &Reconciler{
-				Client: fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
 				Log: logr.Discard(), recorder: record.NewFakeRecorder(100),
 				// the unsafe flag is on, so the ban is the only thing refusing this
 				AllowGenericTargets: true,
@@ -1880,7 +1889,7 @@ func TestApplyTemplateToManifestDropsStaleOwnedMetadata(t *testing.T) {
 		esv1.CreatePolicyOwner, esv1.CreatePolicyOrphan, esv1.CreatePolicyMerge,
 	} {
 		t.Run(string(policy), func(t *testing.T) {
-			r := &Reconciler{Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
+			r := &Reconciler{Renderer: testRenderer, Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(), Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10)}
 			es := &esv1.ExternalSecret{
 				Name: "es", Namespace: "ns", UID: "es-uid",
 				Spec: esv1.ExternalSecretSpec{Target: esv1.ExternalSecretTarget{
@@ -1983,6 +1992,7 @@ func TestGenericResourceWritesDeclareFieldOwner(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
 		var captured string
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithInterceptorFuncs(captureFieldOwner(&captured)).Build(),
 			Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10),
@@ -1994,6 +2004,7 @@ func TestGenericResourceWritesDeclareFieldOwner(t *testing.T) {
 	t.Run("update", func(t *testing.T) {
 		var captured string
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(target()).
 				WithInterceptorFuncs(captureFieldOwner(&captured)).Build(),
 			Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10),

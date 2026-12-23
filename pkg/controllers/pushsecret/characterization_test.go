@@ -56,8 +56,9 @@ func characterizationReconciler() *Reconciler {
 		Data: map[string]string{"dsn": `{{ index . "db-user" }}:{{ index . "db-pass" }}`},
 	}
 	return &Reconciler{
-		Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(templates).Build(),
-		Log:    logr.Discard(),
+		Renderer: testRenderer,
+		Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(templates).Build(),
+		Log:      logr.Discard(),
 	}
 }
 
@@ -249,7 +250,9 @@ func TestCharacterizePushSecretDataTo(t *testing.T) {
 			var dataTo []esapi.PushSecretDataTo
 			require.NoError(t, yaml.UnmarshalStrict([]byte(tt.dataTo), &dataTo))
 
-			entries, overrides, err := characterizationReconciler().expandDataTo(characterizationSource(), dataTo)
+			session := testRenderer.Open(t.Context())
+			defer session.Close()
+			entries, overrides, err := characterizationReconciler().expandDataTo(session, characterizationSource(), dataTo)
 			if tt.wantErr {
 				require.Error(t, err)
 				return

@@ -50,6 +50,7 @@ import (
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore/cssmetrics"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore/ssmetrics"
 	"github.com/external-secrets/external-secrets/runtime/feature"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
 
 	// To allow using gcp auth.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -106,6 +107,8 @@ var (
 	tlsCurvePreferences                   []string
 	enableHTTP2                           bool
 	allowGenericTargets                   bool
+	templateLeftDelimiter                 string
+	templateRightDelimiter                string
 )
 
 const (
@@ -232,6 +235,8 @@ var rootCmd = &cobra.Command{
 			setupLog.Error(err, errCreateController, "controller", "GeneratorState")
 			os.Exit(1)
 		}
+		// One renderer evaluates the templates, rewrites and key filters of every reconciler.
+		renderer := inline.New(templateLeftDelimiter, templateRightDelimiter, 0)
 		if err = (&externalsecret.Reconciler{
 			Client:                             mgr.GetClient(),
 			SecretClient:                       secretClient,
@@ -245,6 +250,7 @@ var rootCmd = &cobra.Command{
 			EnableFloodGate:                    enableFloodGate,
 			EnableGeneratorState:               enableGeneratorState,
 			AllowGenericTargets:                allowGenericTargets,
+			Renderer:                           renderer,
 		}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 			setupLog.Error(err, errCreateController, "controller", "ExternalSecret")
 			os.Exit(1)
@@ -259,6 +265,7 @@ var rootCmd = &cobra.Command{
 				ClusterSecretStoreEnabled: enableClusterStoreReconciler,
 				RestConfig:                mgr.GetConfig(),
 				RequeueInterval:           time.Hour,
+				Renderer:                  renderer,
 			}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 				setupLog.Error(err, errCreateController, "controller", "PushSecret")
 				os.Exit(1)
@@ -391,6 +398,8 @@ func init() {
 		"If set, HTTP/2 will be enabled for the metrics server")
 	rootCmd.Flags().
 		BoolVar(&allowGenericTargets, "unsafe-allow-generic-targets", false, "Enable support for creating generic resources (ConfigMaps, Custom Resources). WARNING: Using generic resources, please sure all policies are correctly configured.")
+	rootCmd.Flags().StringVar(&templateLeftDelimiter, "template-left-delimiter", "{{", "templating left delimiter")
+	rootCmd.Flags().StringVar(&templateRightDelimiter, "template-right-delimiter", "}}", "templating right delimiter")
 	fs := feature.Features()
 	for _, f := range fs {
 		rootCmd.Flags().AddFlagSet(f.Flags)

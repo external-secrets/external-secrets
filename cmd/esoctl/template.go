@@ -32,6 +32,7 @@ import (
 	"github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 	"github.com/external-secrets/external-secrets/runtime/template"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
 )
 
 // version is filled during build time.
@@ -105,11 +106,16 @@ func templateRun(_ *cobra.Command, _ []string) error {
 		return err
 	}
 
+	// No time limit: the user watches the run and can interrupt it.
+	session := inline.New("", "", 0).Open(ctx)
+	defer session.Close()
+
 	targetSecret := &corev1.Secret{}
 	p := &templating.Parser{
 		TargetSecret: targetSecret,
 		DataMap:      data,
 		Exec:         execute,
+		Session:      session,
 	}
 
 	if err := setupFromConfigAndFromSecret(p); err != nil {

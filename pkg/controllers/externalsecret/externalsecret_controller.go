@@ -62,6 +62,7 @@ import (
 	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 
 	// Loading registered generators.
 	_ "github.com/external-secrets/external-secrets/pkg/register"
@@ -165,6 +166,7 @@ type Reconciler struct {
 	EnableFloodGate                    bool
 	EnableGeneratorState               bool
 	AllowGenericTargets                bool
+	Renderer                           render.Renderer // evaluates the templates and the rewrites; main builds it
 	recorder                           record.EventRecorder
 
 	// informerManager manages dynamic informers for generic targets

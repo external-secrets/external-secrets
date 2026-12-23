@@ -76,6 +76,7 @@ func characterizationSources() []client.Object {
 func characterizationReconciler() *Reconciler {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	return &Reconciler{
+		Renderer: testRenderer,
 		Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(characterizationSources()...).Build(),
 		Scheme:   scheme.Scheme,
 		recorder: record.NewFakeRecorder(100),

@@ -38,7 +38,7 @@ import (
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
-	"github.com/external-secrets/external-secrets/runtime/template/v2"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/funcs"
 )
 
 // Webhook implements functionality to interact with webhook endpoints
@@ -463,11 +463,11 @@ func ExecuteTemplate(tmpl string, data map[string]map[string]string) (bytes.Buff
 	if tmpl == "" {
 		return result, nil
 	}
-	urlt, err := tpl.New("webhooktemplate").Funcs(template.FuncMap()).Parse(tmpl)
+	urlt, err := tpl.New("webhooktemplate").Funcs(funcs.FuncMap()).Parse(tmpl)
 	if err != nil {
 		return result, err
 	}
-	out, err := template.ExecuteTemplate(urlt, data)
+	out, err := funcs.ExecuteTemplate(urlt, data)
 	if err != nil {
 		return result, err
 	}

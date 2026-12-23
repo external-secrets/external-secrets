@@ -788,6 +788,7 @@ var _ = Describe("ExternalSecret controller", Serial, func() {
 
 		Expect(shouldSkipGenerator(
 			&Reconciler{
+				Renderer:        testRenderer,
 				ControllerClass: "default",
 			},
 			&apiextensions.JSON{Raw: fakeGeneratorJSON},
@@ -1945,7 +1946,7 @@ var _ = Describe("ExternalSecret controller", Serial, func() {
 
 		skip, err := shouldSkipUnmanagedStore(
 			context.Background(), tc.externalSecret.Namespace,
-			&Reconciler{ClusterSecretStoreEnabled: false}, tc.externalSecret,
+			&Reconciler{Renderer: testRenderer, ClusterSecretStoreEnabled: false}, tc.externalSecret,
 		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(skip).To(BeTrue())
@@ -2704,7 +2705,8 @@ var _ = Describe("ExternalSecret controller", Serial, func() {
 		})
 
 		r := &Reconciler{
-			Client: racingClient, Scheme: scheme.Scheme,
+			Renderer: testRenderer,
+			Client:   racingClient, Scheme: scheme.Scheme,
 			recorder: record.NewFakeRecorder(10), AllowGenericTargets: true,
 		}
 		err = r.deleteGenericResource(ctx, logr.Discard(), es)
