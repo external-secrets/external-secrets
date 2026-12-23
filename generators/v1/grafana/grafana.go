@@ -46,7 +46,11 @@ func (w *Grafana) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kc
 		return nil, nil, err
 	}
 
-	cl, err := newClient(ctx, gen, kclient, ns)
+	grafanaURL, err := resolveURL(ctx, gen, kclient, ns)
+	if err != nil {
+		return nil, nil, err
+	}
+	cl, err := newClient(ctx, gen, grafanaURL, kclient, ns)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -71,6 +75,9 @@ func (w *Grafana) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kc
 		return nil, nil, err
 	}
 	state.ServiceAccount.ServiceAccountTokenID = new(res.Payload.ID)
+	if gen.Spec.URLFrom != nil {
+		state.URL = grafanaURL
+	}
 	return tokenResponse(state, res.Payload.Key)
 }
 
@@ -87,7 +94,13 @@ func (w *Grafana) Cleanup(ctx context.Context, jsonSpec *apiextensions.JSON, pre
 	if err != nil {
 		return err
 	}
-	cl, err := newClient(ctx, gen, kclient, ns)
+	grafanaURL := status.URL
+	if grafanaURL == "" {
+		if grafanaURL, err = resolveURL(ctx, gen, kclient, ns); err != nil {
+			return err
+		}
+	}
+	cl, err := newClient(ctx, gen, grafanaURL, kclient, ns)
 	if err != nil {
 		return err
 	}
@@ -123,11 +136,7 @@ func resolveURL(ctx context.Context, gen *genv1alpha1.Grafana, kclient client.Cl
 	return urlStr, nil
 }
 
-func newClient(ctx context.Context, gen *genv1alpha1.Grafana, kclient client.Client, ns string) (*grafanaclient.GrafanaHTTPAPI, error) {
-	grafanaURL, err := resolveURL(ctx, gen, kclient, ns)
-	if err != nil {
-		return nil, err
-	}
+func newClient(ctx context.Context, gen *genv1alpha1.Grafana, grafanaURL string, kclient client.Client, ns string) (*grafanaclient.GrafanaHTTPAPI, error) {
 	parsedURL, err := url.Parse(grafanaURL)
 	if err != nil {
 		return nil, err

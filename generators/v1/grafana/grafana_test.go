@@ -18,10 +18,13 @@ package grafana
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -136,25 +139,77 @@ func TestResolveURL(t *testing.T) {
 	}
 }
 
-func TestNewClientURLFrom(t *testing.T) {
-	kube := newKube(map[string][]byte{
-		"url":   []byte("https://from-secret.example.com"),
-		"token": []byte("glsa-test"),
+// fakeGrafana serves the endpoints used by the generator and records token deletions.
+func fakeGrafana(t *testing.T) (string, *[]string) {
+	t.Helper()
+	deleted := &[]string{}
+	mux := http.NewServeMux()
+	respond := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	mux.HandleFunc("GET /api/serviceaccounts/search", respond(`{"serviceAccounts":[{"id":1,"name":"sa","login":"sa-1-sa"}]}`))
+	mux.HandleFunc("POST /api/serviceaccounts/1/tokens", respond(`{"id":7,"name":"t","key":"glsa-new"}`))
+	mux.HandleFunc("DELETE /api/serviceaccounts/1/tokens/7", func(w http.ResponseWriter, r *http.Request) {
+		*deleted = append(*deleted, r.URL.Path)
+		respond(`{"message":"deleted"}`)(w, r)
 	})
-	gen := &genv1alpha1.Grafana{
-		Spec: genv1alpha1.GrafanaSpec{
-			URLFrom: &genv1alpha1.SecretKeySelector{Name: testSecret, Key: "url"},
-			Auth: genv1alpha1.GrafanaAuth{
-				Token: &genv1alpha1.SecretKeySelector{Name: testSecret, Key: "token"},
-			},
-		},
-	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL, deleted
+}
 
-	cl, err := newClient(context.Background(), gen, kube, testNamespace)
-	if err != nil {
-		t.Fatalf("newClient: %v", err)
+func TestCleanupAfterURLSecretChange(t *testing.T) {
+	tests := []struct {
+		name        string
+		legacyState bool
+		wantOld     int
+		wantNew     int
+	}{
+		{name: "uses the instance the token was created on", wantOld: 1},
+		{name: "state without url falls back to the secret", legacyState: true, wantNew: 1},
 	}
-	if cl == nil {
-		t.Fatal("expected grafana client")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			oldURL, oldDeleted := fakeGrafana(t)
+			newURL, newDeleted := fakeGrafana(t)
+			spec := &apiextensions.JSON{Raw: []byte(`{"spec":{"urlFrom":{"name":"grafana-admin","key":"url"},` +
+				`"auth":{"token":{"name":"grafana-admin","key":"token"}},"serviceAccount":{"name":"sa","role":"Viewer"}}}`)}
+
+			gen := NewGenerator()
+			data, state, err := gen.Generate(ctx, spec, newKube(map[string][]byte{"url": []byte(oldURL), "token": []byte("t")}), testNamespace)
+			if err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			if got := string(data["token"]); got != "glsa-new" {
+				t.Fatalf("got token %q", got)
+			}
+			if tt.legacyState {
+				state = &apiextensions.JSON{Raw: []byte(`{"serviceAccount":{"id":1,"login":"sa-1-sa","tokenID":7}}`)}
+			}
+
+			if err := gen.Cleanup(ctx, spec, state, newKube(map[string][]byte{"url": []byte(newURL), "token": []byte("t")}), testNamespace); err != nil {
+				t.Fatalf("Cleanup: %v", err)
+			}
+			if len(*oldDeleted) != tt.wantOld || len(*newDeleted) != tt.wantNew {
+				t.Fatalf("deletions: old instance %d (want %d), new instance %d (want %d)", len(*oldDeleted), tt.wantOld, len(*newDeleted), tt.wantNew)
+			}
+		})
+	}
+}
+
+func TestLiteralURLNotStoredInState(t *testing.T) {
+	grafanaURL, _ := fakeGrafana(t)
+	spec := &apiextensions.JSON{Raw: []byte(`{"spec":{"url":"` + grafanaURL + `",` +
+		`"auth":{"token":{"name":"grafana-admin","key":"token"}},"serviceAccount":{"name":"sa","role":"Viewer"}}}`)}
+	_, state, err := NewGenerator().Generate(context.Background(), spec, newKube(map[string][]byte{"token": []byte("t")}), testNamespace)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if strings.Contains(string(state.Raw), grafanaURL) {
+		t.Fatalf("unexpected url in state: %s", state.Raw)
 	}
 }

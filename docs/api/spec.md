@@ -20076,6 +20076,19 @@ identify the service account.</p>
 <tbody>
 <tr>
 <td>
+<code>url</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>URL is the Grafana instance the token was created on.
+It is only set when the URL was read from a Secret, which can change before cleanup.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>serviceAccount</code></br>
 <em>
 <a href="#generators.external-secrets.io/v1alpha1.GrafanaStateServiceAccount">

@@ -83,6 +83,10 @@ type GrafanaBasicAuth struct {
 // It contains the service account ID, login and token ID which is enough to
 // identify the service account.
 type GrafanaServiceAccountTokenState struct {
+	// URL is the Grafana instance the token was created on.
+	// It is only set when the URL was read from a Secret, which can change before cleanup.
+	// +optional
+	URL            string                     `json:"url,omitempty"`
 	ServiceAccount GrafanaStateServiceAccount `json:"serviceAccount"`
 }
 
