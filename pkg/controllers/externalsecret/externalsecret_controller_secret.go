@@ -33,6 +33,7 @@ import (
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
 	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
+	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/decoding"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
@@ -116,6 +117,14 @@ func (r *Reconciler) evaluate(ctx context.Context, externalSecret *esv1.External
 	for _, entry := range entries {
 		remoteRef := externalSecret.Spec.DataFrom[entry.index]
 		secretMap, err := r.rewrite(session, remoteRef, entry.secretMap)
+		if failed, ok := errors.AsType[*render.TemplateError](err); ok {
+			// The session failed on a rewrite: its code and its place in the spec are public.
+			path := fmt.Sprintf("spec.dataFrom[%d].rewrite", entry.index)
+			if failed.Index >= 0 {
+				path += fmt.Sprintf("[%d]", failed.Index)
+			}
+			return nil, fmt.Errorf("%w: %w", errTemplate, ctrlutil.Safe(&templating.Error{Code: failed.Code, Path: path}))
+		}
 		if err != nil {
 			return nil, dataFromError(entry.index, remoteRef, err)
 		}

@@ -24,6 +24,7 @@ package render
 
 import (
 	"context"
+	"errors"
 
 	tpldiag "github.com/external-secrets/external-secrets/runtime/template/diagnostics"
 )
@@ -152,4 +153,13 @@ type TemplateError struct {
 
 func (e *TemplateError) Error() string {
 	return e.Code.Message()
+}
+
+// Failure returns the TemplateError that the error of a session holds. An error of any other
+// type becomes one with the code Unknown: only a TemplateError is known to hold no text.
+func Failure(err error) *TemplateError {
+	if failed, ok := errors.AsType[*TemplateError](err); ok {
+		return failed
+	}
+	return &TemplateError{Index: NoIndex, Code: tpldiag.Unknown}
 }

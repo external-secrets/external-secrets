@@ -174,6 +174,16 @@ func shouldReconcilePushSecretUpdate(oldObj, newObj client.Object) bool {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	result, err := r.reconcile(ctx, req)
+	if err != nil {
+		// controller-runtime logs what a reconciler returns, and a logger may print every
+		// error of a chain. Return the text of the error, and none of the errors it wraps.
+		err = errors.New(err.Error())
+	}
+	return result, err
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := r.Log.WithValues("pushsecret", req.NamespacedName)
 
 	resourceLabels := ctrlmetrics.RefineNonConditionMetricLabels(map[string]string{"name": req.Name, "namespace": req.Namespace})
@@ -907,7 +917,11 @@ func matchKeys(session render.Session, allKeys []string, match *esapi.PushSecret
 	if match == nil || match.RegExp == "" {
 		return allKeys, nil
 	}
-	return session.FilterKeys(allKeys, match.RegExp)
+	keys, err := session.FilterKeys(allKeys, match.RegExp)
+	if err != nil {
+		return nil, render.Failure(err)
+	}
+	return keys, nil
 }
 
 // filterDataToForStore returns dataTo entries that target the given store.
@@ -1205,12 +1219,12 @@ func rewriteWithKeyMapping(session render.Session, rewrites []esapi.PushSecretRe
 		}
 		var err error
 		newKeys, err = session.RewriteKeys(keys, keyRewrites)
-		var failed *render.TemplateError
-		if errors.As(err, &failed) && failed.Index >= 0 {
-			return nil, fmt.Errorf("rewrite[%d]: %w", failed.Index, err)
-		}
 		if err != nil {
-			return nil, err
+			failed := render.Failure(err)
+			if failed.Index >= 0 {
+				return nil, fmt.Errorf("rewrite[%d]: %w", failed.Index, failed)
+			}
+			return nil, failed
 		}
 		if len(newKeys) != len(keys) {
 			return nil, fmt.Errorf("the renderer returned %d keys for %d", len(newKeys), len(keys))

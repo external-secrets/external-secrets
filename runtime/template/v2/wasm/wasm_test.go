@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +90,61 @@ func manifest(t *testing.T, s render.Session, data map[string][]byte, templates 
 
 func values(text string) render.Template {
 	return render.Template{Text: text, Target: render.TargetData, Key: "k", TemplateAs: render.Values}
+}
+
+// TestSessionErrorsShowNoData checks every renderer: whatever a template, a rewrite or a key
+// filter does with a secret value, the error of the session shows none of it.
+func TestSessionErrorsShowNoData(t *testing.T) {
+	const canary = "CANARYs3cr3t"
+	data := map[string][]byte{"key": []byte(canary)}
+	quoting := `{{ mustToDate "2006-01-02" .key }}` // Go quotes the text that it cannot read as a date
+	calls := map[string]func(render.Session) error{
+		"a function quotes its argument": func(s render.Session) error {
+			_, _, _, err := s.RenderSecret(data, []render.Template{values(quoting)})
+			return err
+		},
+		"a template does not parse": func(s render.Session) error {
+			_, _, _, err := s.RenderSecret(data, []render.Template{values("{{ " + canary + " }}")})
+			return err
+		},
+		"an output is no YAML": func(s render.Session) error {
+			_, err := s.RenderManifest(data, []render.Template{{Text: "{{ .key }}: [", Target: "spec", TemplateAs: render.KeysAndValues}})
+			return err
+		},
+		"a transform quotes its key": func(s render.Session) error {
+			_, err := s.RewriteKeys([]string{canary}, []render.KeyRewrite{{Transform: &render.TransformRewrite{Template: `{{ mustToDate "2006-01-02" .value }}`}}})
+			return err
+		},
+		"a rewrite regexp does not compile": func(s render.Session) error {
+			_, err := s.RewriteKeys([]string{canary}, []render.KeyRewrite{{Regexp: &render.RegexpRewrite{Source: "(" + canary}}})
+			return err
+		},
+		"a key filter does not compile": func(s render.Session) error {
+			_, err := s.FilterKeys([]string{canary}, "("+canary)
+			return err
+		},
+		"a merge reads a value that is no JSON": func(s render.Session) error {
+			_, err := s.MergeSecretMap(data, render.MergeRewrite{})
+			return err
+		},
+	}
+	renderers := map[string]render.Renderer{
+		"inline": inline.New("", "", time.Minute),
+		"wasm":   limited(t, Options{Timeout: time.Minute, Slots: 1}),
+	}
+	for rendererName, renderer := range renderers {
+		for name, call := range calls {
+			t.Run(rendererName+" "+name, func(t *testing.T) {
+				s := renderer.Open(t.Context())
+				defer s.Close()
+				err := call(s)
+				require.Error(t, err)
+				for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+					assert.NotContains(t, fmt.Sprintf("%v %+v %#v", cause, cause, cause), canary)
+				}
+			})
+		}
+	}
 }
 
 // TestConformance holds the wasm renderer to the output and the codes of inline, call by call.

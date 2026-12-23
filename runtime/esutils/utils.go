@@ -79,6 +79,8 @@ func MergeByteMap(dst, src map[string][]byte) map[string][]byte {
 
 // RewriteMap applies a series of rewrite operations to the input map. The session evaluates
 // them: consecutive regexp and transform operations make one call, and each merge makes one.
+// When the session fails, the error holds a *render.TemplateError whose index is the position
+// of the operation, and no text of the session.
 func RewriteMap(session render.Session, operations []esv1.ExternalSecretRewrite, in map[string][]byte) (map[string][]byte, error) {
 	out := in
 	for start := 0; start < len(operations); {
@@ -91,7 +93,7 @@ func RewriteMap(session render.Session, operations []esv1.ExternalSecretRewrite,
 				Strategy:       string(merge.Strategy),
 			})
 			if err != nil {
-				return nil, fmt.Errorf("failed rewrite operation[%v]: %w", start, err)
+				return nil, fmt.Errorf("failed rewrite operation[%v]: %w", start, &render.TemplateError{Index: start, Code: render.Failure(err).Code})
 			}
 			out = merged
 			start++
@@ -115,11 +117,12 @@ func RewriteMap(session render.Session, operations []esv1.ExternalSecretRewrite,
 		keys := slices.Sorted(maps.Keys(out))
 		newKeys, err := session.RewriteKeys(keys, rewrites)
 		if err != nil {
-			var failed *render.TemplateError
-			if errors.As(err, &failed) && failed.Index >= 0 {
-				return nil, fmt.Errorf("failed rewrite operation[%v]: %w", start+failed.Index, err)
+			// The error names an operation of this call: return its place among all of them.
+			failed := render.Failure(err)
+			if failed.Index < 0 {
+				return nil, fmt.Errorf("failed rewrite operation: %w", failed)
 			}
-			return nil, fmt.Errorf("failed rewrite operation: %w", err)
+			return nil, fmt.Errorf("failed rewrite operation[%v]: %w", start+failed.Index, &render.TemplateError{Index: start + failed.Index, Code: failed.Code})
 		}
 		if len(newKeys) != len(keys) {
 			return nil, fmt.Errorf("failed rewrite operation[%v]: the renderer returned %d keys for %d", start, len(newKeys), len(keys))

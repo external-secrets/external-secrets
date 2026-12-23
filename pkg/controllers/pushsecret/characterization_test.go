@@ -19,6 +19,7 @@ package pushsecret
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -255,6 +256,75 @@ dataTo:
 			payload.PushSecret().Spec.UpdatePolicy = "changed"
 			assert.Equal(t, "admin", string(payload.Secret().Data["db-user"]))
 			assert.Empty(t, payload.PushSecret().Spec.UpdatePolicy)
+		})
+	}
+}
+
+// talkativeRenderer breaks the contract of a renderer: the errors of its sessions hold text.
+type talkativeRenderer struct{}
+
+func (talkativeRenderer) Open(context.Context) render.Session { return talkativeSession{} }
+
+type talkativeSession struct{ render.Session }
+
+func (talkativeSession) RenderSecret(map[string][]byte, []render.Template) (render.TemplatedData, render.TemplatedLabels, render.TemplatedAnnotations, error) {
+	return nil, nil, nil, errors.New("render of s3cr3t")
+}
+
+func (talkativeSession) FilterKeys([]string, string) (render.FilteredKeys, error) {
+	return nil, errors.New("filter of s3cr3t")
+}
+
+func (talkativeSession) RewriteKeys([]string, []render.KeyRewrite) (render.RewrittenKeys, error) {
+	return nil, errors.New("rewrite of s3cr3t")
+}
+
+func (talkativeSession) Close() {}
+
+// TestPushPayloadErrorsShowNoSecret checks that the value of db-pass, s3cr3t, is in no error
+// of pushPayload: not when a function quotes it, and not when a renderer returns it.
+func TestPushPayloadErrorsShowNoSecret(t *testing.T) {
+	stores := map[esapi.PushSecretStoreRef]esv1.GenericStore{
+		{Name: "vault", Kind: esv1.SecretStoreKind}: &esv1.SecretStore{Name: "vault", Namespace: "default"},
+	}
+	const template = "template:\n  data:\n    out: '{{ index . \"db-user\" }}'\n"
+
+	for name, tt := range map[string]struct {
+		renderer render.Renderer
+		spec     string
+		want     string
+	}{
+		"a function quotes the data of the source Secret": {
+			renderer: testRenderer,
+			spec:     "template:\n  data:\n    out: '{{ mustToDate \"2006-01-02\" (index . \"db-pass\") }}'\n",
+			want:     `could not render template: template execution failed at spec.template.data["out"]`,
+		},
+		"a renderer returns it from a render": {
+			renderer: talkativeRenderer{},
+			spec:     template,
+			want:     "could not render template: templating failed",
+		},
+		"a renderer returns it from a key filter": {
+			renderer: talkativeRenderer{},
+			spec:     "dataTo:\n  - storeRef: {name: vault}\n    match: {regexp: \"^db-\"}\n",
+			want:     "failed to expand dataTo: dataTo[0]: match failed: templating failed",
+		},
+		"a renderer returns it from a rewrite": {
+			renderer: talkativeRenderer{},
+			spec:     "dataTo:\n  - storeRef: {name: vault}\n    rewrite:\n      - regexp: {source: \"^db-\", target: \"app/\"}\n",
+			want:     "failed to expand dataTo: dataTo[0]: rewrite failed: templating failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := characterizationReconciler()
+			r.Renderer = tt.renderer
+
+			_, err := characterizationPayload(t, r, characterizationPS(t, tt.spec), stores)
+			require.EqualError(t, err, tt.want)
+			// A logger may print an error with any verb, and every error it wraps.
+			for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+				assert.NotContains(t, fmt.Sprintf("%v %+v %#v", cause, cause, cause), "s3cr3t")
+			}
 		})
 	}
 }

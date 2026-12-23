@@ -329,6 +329,12 @@ They also name the template that failed by its place in the spec. When that temp
 could not render template: template parsing failed at spec.target.template.data["config.yaml"]: function "foo" not defined
 ```
 
+A rewrite of an ExternalSecret that fails is named the same way:
+
+```
+could not render template: regexp rewrite failed at spec.dataFrom[0].rewrite[1]
+```
+
 A template that a ConfigMap or a Secret holds gets its place only, for example `spec.target.template.templateFrom[0].configMap.items[1]`. So does every template that parses and then fails.
 
 ## Helper functions

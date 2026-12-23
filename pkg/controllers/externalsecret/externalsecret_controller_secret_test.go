@@ -135,7 +135,7 @@ func TestProviderDataIsFetchedBeforeAnyRewrite(t *testing.T) {
 		},
 		"a failing rewrite names its entry and its operation": {
 			dataFrom:  []esv1.ExternalSecretDataFromRemoteRef{from("first"), from("second", strip("api-"), strip("("))},
-			wantErr:   "error processing spec.dataFrom[1].sourceRef.generatorRef, err: error applying rewrite to keys: failed rewrite operation[1]: regexp rewrite failed",
+			wantErr:   "could not render template: regexp rewrite failed at spec.dataFrom[1].rewrite[1]",
 			wantUsed:  1,
 			wantCalls: 1,
 		},

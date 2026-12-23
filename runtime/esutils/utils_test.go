@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -35,6 +36,7 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esv1alpha1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	esmetav1 "github.com/external-secrets/external-secrets/apis/meta/v1"
+	tpldiag "github.com/external-secrets/external-secrets/runtime/template/diagnostics"
 	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
 	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
@@ -732,6 +734,36 @@ func TestRewriteNamesTheFailingOperation(t *testing.T) {
 	}
 	_, err := RewriteMap(rewriteSession(t), operations, map[string][]byte{"k": []byte(`{"x":"y"}`)})
 	assert.ErrorContains(t, err, "failed rewrite operation[2]: template parsing failed")
+	var failed *render.TemplateError
+	require.ErrorAs(t, err, &failed)
+	assert.Equal(t, 2, failed.Index, "the error holds the place of the operation in the list")
+}
+
+// talkativeSession breaks the contract of a session: its errors hold text.
+type talkativeSession struct{ render.Session }
+
+func (talkativeSession) RewriteKeys([]string, []render.KeyRewrite) (render.RewrittenKeys, error) {
+	return nil, errors.New("the key is s3cr3t")
+}
+
+func (talkativeSession) MergeSecretMap(map[string][]byte, render.MergeRewrite) (render.MergedSecretMap, error) {
+	return nil, errors.New("the value is s3cr3t")
+}
+
+// TestRewriteDropsTheTextOfASession checks that only a code leaves RewriteMap when a session
+// fails, whatever error the session returned.
+func TestRewriteDropsTheTextOfASession(t *testing.T) {
+	for _, operation := range []esv1.ExternalSecretRewrite{
+		{Regexp: &esv1.ExternalSecretRewriteRegexp{Source: "a", Target: "b"}},
+		{Merge: &esv1.ExternalSecretRewriteMerge{}},
+	} {
+		_, err := RewriteMap(talkativeSession{}, []esv1.ExternalSecretRewrite{operation}, map[string][]byte{"k": nil})
+		require.Error(t, err)
+		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+			assert.NotContains(t, fmt.Sprintf("%v %+v %#v", cause, cause, cause), "s3cr3t")
+		}
+		assert.Equal(t, tpldiag.Unknown, render.Failure(err).Code)
+	}
 }
 
 func TestRewriteMerge(t *testing.T) {
