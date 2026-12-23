@@ -221,7 +221,9 @@ func Load(ctx context.Context, reader SourceReader, spec Spec) (*Loaded, error) 
 	if tpl == nil {
 		return loaded, nil
 	}
-	if tpl.EngineVersion != esv1.TemplateEngineV2 {
+	// An empty version names no engine: the API server defaults it to v2, and a file that
+	// esoctl reads may leave it out.
+	if tpl.EngineVersion != "" && tpl.EngineVersion != esv1.TemplateEngineV2 {
 		return nil, ctrlutil.Safe(&Error{Code: tpldiag.UnsupportedEngine, Path: spec.Path + ".engineVersion"})
 	}
 

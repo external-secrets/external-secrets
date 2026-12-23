@@ -300,7 +300,7 @@ One evaluation is:
 
 - the rewrites and the templates of one ExternalSecret that writes a Secret;
 - the rewrites of one ExternalSecret that writes another kind of object (`spec.target.manifest`), and separately its templates;
-- the templates of one source Secret of a PushSecret, and separately the key filters and rewrites of one of its stores.
+- the templates of one source Secret of a PushSecret, with the key filters and the rewrites of all its stores.
 
 Three flags set the limits:
 
@@ -320,7 +320,7 @@ Every template renders the same on both renderers, with these exceptions for `wa
 
 When an evaluation fails, the status condition and the Event name the reason, for example `template execution failed` or `evaluation exceeded its time budget (--template-render-timeout)`. They do not show the template's own error text, because that text can quote secret data.
 
-For an ExternalSecret that writes a Secret, they also name the template that failed by its place in the spec. When that template is written in the spec and does not parse, they add what the parser said:
+For an ExternalSecret that writes a Secret and for a PushSecret, they also name the template that failed by its place in the spec. When that template is written in the spec and does not parse, they add what the parser said:
 
 ```
 could not render template: template parsing failed at spec.target.template.data["config.yaml"]: function "foo" not defined

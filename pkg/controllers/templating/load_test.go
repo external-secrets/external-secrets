@@ -186,6 +186,9 @@ func TestLoadChecksTheSpec(t *testing.T) {
 			}),
 			want: "templateAs must be Values or KeysAndValues at spec.template.templateFrom[1].secret.items[0].templateAs",
 		},
+		"no engine version means v2": {
+			template: &esv1.ExternalSecretTemplate{Data: map[string]string{"k": "v"}},
+		},
 		"another engine": {
 			template: &esv1.ExternalSecretTemplate{EngineVersion: "v1"},
 			want:     "engineVersion must be v2 at spec.template.engineVersion",

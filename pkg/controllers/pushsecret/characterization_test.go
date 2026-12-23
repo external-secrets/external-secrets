@@ -31,7 +31,10 @@ import (
 	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 
+	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
 
 // The characterization tests record what a PushSecret evaluates today: the template applied to
@@ -120,21 +123,145 @@ template:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The old path and the new one run side by side until the old one goes.
+			r, ps := characterizationReconciler(), characterizationPS(t, tt.spec)
 			secret := characterizationSource()
-			err := characterizationReconciler().applyTemplate(context.Background(), characterizationPS(t, tt.spec), secret)
+			err := r.applyTemplate(context.Background(), ps, secret)
+			payload, payloadErr := characterizationPayload(t, r, ps, nil)
 			if tt.wantErr {
 				require.Error(t, err)
+				require.ErrorIs(t, payloadErr, errTemplate)
 				return
 			}
 			require.NoError(t, err)
+			require.NoError(t, payloadErr)
 
-			data := map[string]string{}
-			for k, v := range secret.Data {
-				data[k] = string(v)
+			for path, secret := range map[string]*v1.Secret{"applyTemplate": secret, "pushPayload": payload.Secret()} {
+				data := map[string]string{}
+				for k, v := range secret.Data {
+					data[k] = string(v)
+				}
+				got, err := json.Marshal(map[string]any{"type": secret.Type, "data": data, "labels": secret.Labels, "annotations": secret.Annotations})
+				require.NoError(t, err)
+				assert.JSONEq(t, tt.want, string(got), path)
 			}
-			got, err := json.Marshal(map[string]any{"type": secret.Type, "data": data, "labels": secret.Labels, "annotations": secret.Annotations})
+		})
+	}
+}
+
+// characterizationPayload runs what a reconcile runs for one source Secret: Load, then pushPayload.
+func characterizationPayload(t *testing.T, r *Reconciler, ps *esapi.PushSecret, stores map[esapi.PushSecretStoreRef]esv1.GenericStore) (*PushPayload, error) {
+	t.Helper()
+	loaded, err := templating.Load(t.Context(), templating.KubeReader{Client: r.Client},
+		templating.Spec{Template: ps.Spec.Template, Namespace: ps.Namespace, Path: "spec.template"})
+	require.NoError(t, err)
+	return r.pushPayload(t.Context(), ps, characterizationSource(), loaded, stores)
+}
+
+// countingRenderer counts the sessions that it opens and the calls that they receive.
+type countingRenderer struct {
+	render.Renderer
+	opened, calls int
+}
+
+func (c *countingRenderer) Open(ctx context.Context) render.Session {
+	c.opened++
+	return &countingSession{Session: c.Renderer.Open(ctx), renderer: c}
+}
+
+type countingSession struct {
+	render.Session
+	renderer *countingRenderer
+}
+
+func (s *countingSession) RenderSecret(data map[string][]byte, templates []render.Template) (render.TemplatedData, render.TemplatedLabels, render.TemplatedAnnotations, error) {
+	s.renderer.calls++
+	return s.Session.RenderSecret(data, templates)
+}
+
+func (s *countingSession) FilterKeys(keys []string, regexp string) (render.FilteredKeys, error) {
+	s.renderer.calls++
+	return s.Session.FilterKeys(keys, regexp)
+}
+
+func (s *countingSession) RewriteKeys(keys []string, rewrites []render.KeyRewrite) (render.RewrittenKeys, error) {
+	s.renderer.calls++
+	return s.Session.RewriteKeys(keys, rewrites)
+}
+
+// TestPushPayloadEvaluatesEveryStoreInOneSession checks that one source Secret takes one
+// session for its templates and for the key filters and rewrites of every store, and that a
+// failure for any store leaves nothing to push to the others.
+func TestPushPayloadEvaluatesEveryStoreInOneSession(t *testing.T) {
+	store := func(name string) (esapi.PushSecretStoreRef, esv1.GenericStore) {
+		return esapi.PushSecretStoreRef{Name: name, Kind: esv1.SecretStoreKind}, &esv1.SecretStore{Name: name, Namespace: "default"}
+	}
+	stores := map[esapi.PushSecretStoreRef]esv1.GenericStore{}
+	for _, name := range []string{"vault", "aws"} {
+		ref, s := store(name)
+		stores[ref] = s
+	}
+	const template = "template:\n  data:\n    db-dsn: '{{ index . \"db-user\" }}@db'\n"
+
+	for name, tt := range map[string]struct {
+		spec      string
+		want      map[string][]string // per store: "source key -> remote key"
+		wantErr   string
+		wantCalls int
+	}{
+		"templates, filters and rewrites of two stores": {
+			spec: template + `
+dataTo:
+  - storeRef: {name: vault}
+    match: {regexp: "^db-"}
+    rewrite:
+      - regexp: {source: "^db-", target: "app/"}
+  - storeRef: {name: aws}
+    match: {regexp: "^tls"}
+`,
+			want: map[string][]string{
+				"vault": {"db-dsn -> app/dsn", "db-pass -> app/pass", "db-user -> app/user"},
+				"aws":   {"tls.crt -> tls.crt"},
+			},
+			wantCalls: 4, // one render, two filters, one rewrite
+		},
+		"a spec without template, filter and rewrite calls no session": {
+			spec: `data: [{match: {secretKey: db-user, remoteRef: {remoteKey: user}}}]`,
+			want: map[string][]string{"vault": {"db-user -> user"}, "aws": {"db-user -> user"}},
+		},
+		"a key filter that fails for one store leaves nothing to push": {
+			spec:    "dataTo:\n  - storeRef: {name: vault}\n  - storeRef: {name: aws}\n    match: {regexp: \"(\"}\n",
+			wantErr: "failed to expand dataTo: dataTo[0]: match failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			renderer := &countingRenderer{Renderer: testRenderer}
+			r := characterizationReconciler()
+			r.Renderer = renderer
+
+			payload, err := characterizationPayload(t, r, characterizationPS(t, tt.spec), stores)
+			assert.Equal(t, 1, renderer.opened, "one session per source Secret")
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.Nil(t, payload)
+				return
+			}
 			require.NoError(t, err)
-			assert.JSONEq(t, tt.want, string(got))
+			assert.Equal(t, tt.wantCalls, renderer.calls)
+
+			got := map[string][]string{}
+			for _, store := range payload.Stores() {
+				for _, entry := range store.Entries {
+					got[store.Name] = append(got[store.Name], fmt.Sprintf("%s -> %s", entry.GetSecretKey(), entry.GetRemoteKey()))
+				}
+			}
+			assert.Equal(t, tt.want, got)
+
+			// The payload hands out copies: a writer or a provider cannot change what the next store receives.
+			payload.Secret().Data["db-user"][0] = 'X'
+			payload.PushSecret().Spec.UpdatePolicy = "changed"
+			assert.Equal(t, "admin", string(payload.Secret().Data["db-user"]))
+			assert.Empty(t, payload.PushSecret().Spec.UpdatePolicy)
 		})
 	}
 }

@@ -222,6 +222,8 @@ spec:
 - **Duplicate remote keys**: Operation fails if rewrites produce duplicate keys
 - **No matching keys**: Warning logged, PushSecret remains Ready
 
+For each source Secret, ESO evaluates the template, then the `match` and `rewrite` entries of every store, before it pushes anything. A failure in any of them therefore pushes nothing from that Secret, to any store.
+
 See the [PushSecret dataTo guide](../guides/pushsecret-datato.md) for more examples and use cases.
 
 ## Template

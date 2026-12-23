@@ -281,6 +281,8 @@ var rootCmd = &cobra.Command{
 				RestConfig:                mgr.GetConfig(),
 				RequeueInterval:           time.Hour,
 				Renderer:                  renderer,
+				TemplateLeftDelimiter:     templateLeftDelimiter,
+				TemplateRightDelimiter:    templateRightDelimiter,
 			}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 				setupLog.Error(err, errCreateController, "controller", "PushSecret")
 				os.Exit(1)
