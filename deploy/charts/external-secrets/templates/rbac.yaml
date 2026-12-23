@@ -290,6 +290,7 @@ rules:
     - "quayaccesstokens"
     - "passwords"
     - "sshkeys"
+    - "stssessiontokens"
     - "vaultdynamicsecrets"
     - "webhooks"
     - "grafanas"
@@ -300,37 +301,6 @@ rules:
       - "get"
       - "watch"
       - "list"
----
-apiVersion: rbac.authorization.k8s.io/v1
-{{- if .Values.scopedRBAC }}
-kind: Role
-{{- else }}
-kind: ClusterRole
-{{- end }}
-metadata:
-  name: {{ include "external-secrets.fullname" . }}-generatorstate
-  {{- if .Values.scopedRBAC }}
-  namespace: {{ .Values.scopedNamespace | default .Release.Namespace | quote }}
-  {{- end }}
-  labels:
-    {{- include "external-secrets.labels" . | nindent 4 }}
-    {{- if .Values.rbac.aggregateToAdmin }}
-    rbac.authorization.k8s.io/aggregate-to-admin: "true"
-    {{- end }}
-rules:
-  - apiGroups:
-    - "generators.external-secrets.io"
-    resources:
-    - "generatorstates"
-    verbs:
-      - "get"
-      - "list"
-      - "watch"
-      - "create"
-      - "update"
-      - "patch"
-      - "delete"
-      - "deletecollection"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 {{- if .Values.scopedRBAC }}
@@ -356,50 +326,96 @@ rules:
       - "external-secrets.io"
     resources:
       - "externalsecrets"
+      {{- if .Values.processPushSecret }}
+      - "pushsecrets"
+      {{- end }}
+    verbs:
+      - "create"
+      - "patch"
+      - "update"
+      - "delete"
+      - "deletecollection"
+---
+# These resources are related to the serviceAccount of the controller (Some Stores need it for identification/auth). It is therefore high privileged.
+apiVersion: rbac.authorization.k8s.io/v1
+{{- if .Values.scopedRBAC }}
+kind: Role
+{{- else }}
+kind: ClusterRole
+{{- end }}
+metadata:
+  name: {{ include "external-secrets.fullname" . }}-platform-admin
+  {{- if .Values.scopedRBAC }}
+  namespace: {{ .Values.scopedNamespace | default .Release.Namespace | quote }}
+  {{- end }}
+  labels:
+    {{- include "external-secrets.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - "external-secrets.io"
+    resources:
       - "secretstores"
       {{- if .Values.processClusterStore }}
       - "clustersecretstores"
       {{- end }}
-      {{- if .Values.processPushSecret }}
-      - "pushsecrets"
+      {{- if .Values.processClusterExternalSecret }}
+      - "clusterexternalsecrets"
       {{- end }}
       {{- if .Values.processClusterPushSecret }}
       - "clusterpushsecrets"
       {{- end }}
     verbs:
+      - "get"
+      - "list"
+      - "watch"
       - "create"
       - "delete"
       - "deletecollection"
       - "patch"
       - "update"
   - apiGroups:
-    - "generators.external-secrets.io"
+      - "generators.external-secrets.io"
     resources:
-    - "acraccesstokens"
-    - "cloudsmithaccesstokens"
-    {{- if .Values.processClusterGenerator }}
-    - "clustergenerators"
-    {{- end }}
-    - "ecrauthorizationtokens"
-    - "fakes"
-    - "gcraccesstokens"
-    - "githubaccesstokens"
-    - "gitlabdeploytokens"
-    - "quayaccesstokens"
-    - "passwords"
-    - "sshkeys"
-    - "vaultdynamicsecrets"
-    - "webhooks"
-    - "grafanas"
-    - "mfas"
-    - "beyondtrustworkloadcredentialsdynamicsecrets"
-    - "uuids"
+      {{- if .Values.processClusterGenerator }}
+      - "clustergenerators"
+      {{- end }}
+      - "acraccesstokens"
+      - "cloudsmithaccesstokens"
+      - "ecrauthorizationtokens"
+      - "fakes"
+      - "gcraccesstokens"
+      - "githubaccesstokens"
+      - "gitlabdeploytokens"
+      - "quayaccesstokens"
+      - "passwords"
+      - "sshkeys"
+      - "stssessiontokens"
+      - "vaultdynamicsecrets"
+      - "webhooks"
+      - "grafanas"
+      - "mfas"
+      - "beyondtrustworkloadcredentialsdynamicsecrets"
+      - "uuids"
     verbs:
+      - "get"
+      - "list"
+      - "watch"
       - "create"
+      - "update"
+      - "patch"
       - "delete"
       - "deletecollection"
+  # Only the controller creates GeneratorStates. An admin removes a stuck finalizer or deletes one.
+  - apiGroups:
+      - "generators.external-secrets.io"
+    resources:
+      - "generatorstates"
+    verbs:
+      - "get"
+      - "list"
+      - "watch"
       - "patch"
-      - "update"
+      - "delete"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 {{- if .Values.scopedRBAC }}

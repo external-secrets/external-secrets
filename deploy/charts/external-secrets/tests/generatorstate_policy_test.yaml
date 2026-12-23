@@ -21,6 +21,10 @@ tests:
           value: request.userInfo.username in ["system:serviceaccount:eso:eso-sa"]
         documentIndex: 0
       - equal:
+          path: spec.validations[0].expression
+          value: variables.isController || (request.operation == "UPDATE" && object.spec == oldObject.spec)
+        documentIndex: 0
+      - equal:
           path: spec.policyName
           value: RELEASE-NAME-external-secrets-generatorstate
         documentIndex: 1
@@ -55,3 +59,11 @@ tests:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: team-a
         documentIndex: 1
+  - it: should refuse an additional username that is not a string
+    set:
+      generatorStatePolicy.create: true
+      generatorStatePolicy.additionalUsernames:
+        - 123
+    asserts:
+      - failedTemplate:
+          errorPattern: additionalUsernames

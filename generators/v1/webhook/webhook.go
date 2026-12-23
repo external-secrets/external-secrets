@@ -30,28 +30,26 @@ import (
 )
 
 // Webhook represents a generator that calls external webhooks to generate secrets.
-type Webhook struct {
-	wh  webhook.Webhook
-	url string
-}
+// A single instance serves every Generate call, so it must not hold per-call state.
+type Webhook struct{}
 
 // Generate creates secrets by making webhook calls to external services.
 func (w *Webhook) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kclient client.Client, ns string) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	w.wh = webhook.Webhook{}
-	w.wh.EnforceLabels = true
-	w.wh.ClusterScoped = false
 	provider, err := parseSpec(jsonSpec.Raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse provider spec: %w", err)
 	}
-	w.wh.Namespace = ns
-	w.url = provider.URL
-	w.wh.Kube = kclient
-	w.wh.HTTP, err = w.wh.GetHTTPClient(ctx, provider)
+	wh := webhook.Webhook{
+		EnforceLabels: true,
+		ClusterScoped: false,
+		Namespace:     ns,
+		Kube:          kclient,
+	}
+	wh.HTTP, err = wh.GetHTTPClient(ctx, provider)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to prepare provider http client: %w", err)
 	}
-	data, err := w.wh.GetSecretMap(ctx, provider, nil)
+	data, err := wh.GetSecretMap(ctx, provider, nil)
 	return data, nil, err
 }
 
