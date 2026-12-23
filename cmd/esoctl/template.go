@@ -19,19 +19,21 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	"github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/target"
 	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
-	"github.com/external-secrets/external-secrets/runtime/template"
 	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
 )
 
@@ -86,7 +88,7 @@ func templateRun(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("could not unmarshal template: %w", err)
 	}
 
-	tmpl, err := fetchTemplateFromSourceObject(obj)
+	es, path, err := externalSecretFromSourceObject(obj)
 	if err != nil {
 		return err
 	}
@@ -101,29 +103,34 @@ func templateRun(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("could not unmarshal secret: %w", err)
 	}
 
-	execute, err := template.EngineForVersion(tmpl.EngineVersion)
+	var reader fileReader
+	if err := setupFromConfigAndFromSecret(&reader); err != nil {
+		return fmt.Errorf("could not setup from secret: %w", err)
+	}
+
+	// The steps of the controller, with three replacements: the files as the source of the
+	// templates, the inline renderer, and a writer that prints.
+	loaded, err := templating.Load(ctx, reader, templating.Spec{Template: es.Spec.Target.Template, Namespace: es.Namespace, Path: path})
 	if err != nil {
-		return err
+		return fmt.Errorf("could not load template: %w", err)
 	}
 
 	// No time limit: the user watches the run and can interrupt it.
 	session := inline.New("", "", 0).Open(ctx)
 	defer session.Close()
-
-	targetSecret := &corev1.Secret{}
-	p := &templating.Parser{
-		TargetSecret: targetSecret,
-		DataMap:      data,
-		Exec:         execute,
-		Session:      session,
+	templated, labels, annotations, err := session.RenderSecret(data, loaded.Templates())
+	if err != nil {
+		return fmt.Errorf("could not render template: %w", loaded.Explain(err))
 	}
 
-	if err := setupFromConfigAndFromSecret(p); err != nil {
-		return fmt.Errorf("could not setup from secret: %w", err)
+	// The scheme tells the owner reference of creationPolicy Owner what an ExternalSecret is.
+	scheme := runtime.NewScheme()
+	if err := esv1.AddToScheme(scheme); err != nil {
+		return err
 	}
-
-	if err := executeTemplate(ctx, p, tmpl); err != nil {
-		return fmt.Errorf("could not render template: %w", err)
+	secret, err := target.BuildSecret(scheme, es, nil, data, templated, labels, annotations)
+	if err != nil {
+		return fmt.Errorf("could not build secret: %w", err)
 	}
 
 	out := os.Stdout
@@ -139,73 +146,78 @@ func templateRun(_ *cobra.Command, _ []string) error {
 		out = f
 	}
 
-	// display the resulting secret
-	content, err = yaml.Marshal(targetSecret)
+	return YAMLSecretWriter{Out: out}.Write(secret)
+}
+
+// YAMLSecretWriter prints a Secret as YAML. It holds no validating client and applies none of
+// its rules: nothing reaches a cluster, and the user reads the output.
+type YAMLSecretWriter struct{ Out io.Writer }
+
+// Write prints the Secret.
+func (w YAMLSecretWriter) Write(secret *corev1.Secret) error {
+	content, err := yaml.Marshal(secret)
 	if err != nil {
 		return fmt.Errorf("could not marshal secret: %w", err)
 	}
 
-	_, err = fmt.Fprintln(out, string(content))
+	_, err = fmt.Fprintln(w.Out, string(content))
 
 	return err
 }
 
-func fetchTemplateFromSourceObject(obj *unstructured.Unstructured) (*esv1.ExternalSecretTemplate, error) {
-	var tmpl *esv1.ExternalSecretTemplate
+// externalSecretFromSourceObject returns the ExternalSecret to build a Secret from, and where
+// the source object holds its template.
+// shortcut: a PushSecret is built as an ExternalSecret with the same template, so the output
+// has the managed label and the data hash of an ExternalSecret target, and not the keys of
+// the source Secret that the template leaves alone; upgrade when users debug PushSecret
+// metadata with esoctl.
+func externalSecretFromSourceObject(obj *unstructured.Unstructured) (*esv1.ExternalSecret, string, error) {
+	es := &esv1.ExternalSecret{}
 	switch obj.GetKind() {
 	case "ExternalSecret":
-		es := &esv1.ExternalSecret{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, es); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 
-		tmpl = es.Spec.Target.Template
+		return es, "spec.target.template", nil
 	case "PushSecret":
 		ps := &v1alpha1.PushSecret{}
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, ps); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 
-		tmpl = ps.Spec.Template
+		es.ObjectMeta = ps.ObjectMeta
+		es.Spec.Target.Template = ps.Spec.Template
+		return es, "spec.template", nil
 	default:
-		return nil, fmt.Errorf("unsupported template kind %s", obj.GetKind())
+		return nil, "", fmt.Errorf("unsupported template kind %s", obj.GetKind())
 	}
-
-	return tmpl, nil
 }
 
-func executeTemplate(ctx context.Context, p *templating.Parser, tmpl *esv1.ExternalSecretTemplate) error {
-	// apply templates defined in template.templateFrom
-	err := p.MergeTemplateFrom(ctx, "default", tmpl)
-	if err != nil {
-		return fmt.Errorf("could not merge template: %w", err)
-	}
-
-	// apply data templates
-	// NOTE: explicitly defined template.data templates take precedence over templateFrom
-	err = p.MergeMap(tmpl.Data, esv1.TemplateTargetData)
-	if err != nil {
-		return fmt.Errorf("could not merge data: %w", err)
-	}
-
-	// apply templates for labels
-	// NOTE: this only works for v2 templates
-	err = p.MergeMap(tmpl.Metadata.Labels, esv1.TemplateTargetLabels)
-	if err != nil {
-		return fmt.Errorf("could not merge labels: %w", err)
-	}
-
-	// apply template for annotations
-	// NOTE: this only works for v2 templates
-	err = p.MergeMap(tmpl.Metadata.Annotations, esv1.TemplateTargetAnnotations)
-	if err != nil {
-		return fmt.Errorf("could not merge annotations: %w", err)
-	}
-
-	return err
+// fileReader serves the template sources from the files that the flags name. One file answers
+// every ConfigMap that the templates name, and one every Secret.
+type fileReader struct {
+	configMap *corev1.ConfigMap // nil without --template-from-config-map
+	secret    *corev1.Secret    // nil without --template-from-secret
 }
 
-func setupFromConfigAndFromSecret(p *templating.Parser) error {
+// ConfigMap returns the ConfigMap of --template-from-config-map.
+func (r fileReader) ConfigMap(_ context.Context, _, name string) (*corev1.ConfigMap, error) {
+	if r.configMap == nil {
+		return nil, apierrors.NewNotFound(corev1.Resource("configmaps"), name)
+	}
+	return r.configMap, nil
+}
+
+// Secret returns the Secret of --template-from-secret.
+func (r fileReader) Secret(_ context.Context, _, name string) (*corev1.Secret, error) {
+	if r.secret == nil {
+		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), name)
+	}
+	return r.secret, nil
+}
+
+func setupFromConfigAndFromSecret(r *fileReader) error {
 	if templateFromConfigMapFile != "" {
 		var configMap corev1.ConfigMap
 		configMapContent, err := os.ReadFile(filepath.Clean(templateFromConfigMapFile))
@@ -217,7 +229,7 @@ func setupFromConfigAndFromSecret(p *templating.Parser) error {
 			return fmt.Errorf("could not unmarshal configmap: %w", err)
 		}
 
-		p.TemplateFromConfigMap = &configMap
+		r.configMap = &configMap
 	}
 
 	if templateFromSecretFile != "" {
@@ -231,7 +243,7 @@ func setupFromConfigAndFromSecret(p *templating.Parser) error {
 			return fmt.Errorf("could not unmarshal secret: %w", err)
 		}
 
-		p.TemplateFromSecret = &secret
+		r.secret = &secret
 	}
 	return nil
 }

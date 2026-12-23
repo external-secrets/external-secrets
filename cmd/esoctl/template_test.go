@@ -23,9 +23,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/external-secrets/external-secrets/runtime/esutils"
 )
 
-// TestCharacterizeTemplateCommand records what `esoctl template` prints today.
+// TestCharacterizeTemplateCommand records what `esoctl template` prints: the Secret that the
+// controller would build, without what only a cluster adds.
 func TestCharacterizeTemplateCommand(t *testing.T) {
 	const secretData = "token: dG9rZW4=\n" // base64 of "token"
 	const configMap = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: tpl\ndata:\n  from-cm: 'cm-{{ .token }}'\n"
@@ -52,7 +55,10 @@ spec:
       token: "{{ .token | toString | upper }} was templated"
 `,
 			// VE9LRU4gd2FzIHRlbXBsYXRlZA== is base64 of "TOKEN was templated".
-			want: "data:\n  token: VE9LRU4gd2FzIHRlbXBsYXRlZA==\nmetadata: {}\n\n",
+			want: "data:\n  token: VE9LRU4gd2FzIHRlbXBsYXRlZA==\n" +
+				"metadata:\n  annotations:\n    reconcile.external-secrets.io/data-hash: " +
+				esutils.ObjectHash(map[string][]byte{"token": []byte("TOKEN was templated")}) + "\n" +
+				"  labels:\n    reconcile.external-secrets.io/managed: \"true\"\n  name: example\n\n",
 		},
 		{
 			name: "ExternalSecret with every kind of template",
@@ -89,9 +95,14 @@ spec:
           literal: "from-literal: {{ .token }}"
 `,
 			sources: true,
-			// The data values are base64 of "cm-token", "sec-token" and "token". The type is not printed.
+			// The data values are base64 of "cm-token", "sec-token" and "token".
 			want: "data:\n  from-cm: Y20tdG9rZW4=\n  from-secret: c2VjLXRva2Vu\n  inline: dG9rZW4=\n" +
-				"metadata:\n  annotations:\n    from-annotation: token\n    from-literal: token\n  labels:\n    from-label: token\n\n",
+				"metadata:\n  annotations:\n    from-annotation: token\n    from-literal: token\n" +
+				"    reconcile.external-secrets.io/data-hash: " + esutils.ObjectHash(map[string][]byte{
+				"from-cm": []byte("cm-token"), "from-secret": []byte("sec-token"), "inline": []byte("token"),
+			}) + "\n" +
+				"  labels:\n    from-label: token\n    reconcile.external-secrets.io/managed: \"true\"\n  name: example\n" +
+				"type: kubernetes.io/basic-auth\n\n",
 		},
 		{
 			name:    "a missing key fails",
@@ -99,6 +110,20 @@ spec:
 			wantErr: true,
 		},
 		{name: "another kind fails", object: "apiVersion: v1\nkind: ConfigMap\n", wantErr: true},
+		{
+			name: "a template from a ConfigMap without its file fails",
+			object: "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nspec:\n  target:\n    template:\n      engineVersion: v2\n" +
+				"      templateFrom:\n        - configMap:\n            name: tpl\n            items:\n              - key: from-cm\n",
+			wantErr: true,
+		},
+		{
+			name:   "no template prints the data",
+			object: "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata:\n  name: example\n",
+			want: "data:\n  token: dG9rZW4=\n" +
+				"metadata:\n  annotations:\n    reconcile.external-secrets.io/data-hash: " +
+				esutils.ObjectHash(map[string][]byte{"token": []byte("token")}) + "\n" +
+				"  labels:\n    reconcile.external-secrets.io/managed: \"true\"\n  name: example\n\n",
+		},
 	}
 
 	for _, tt := range tests {
