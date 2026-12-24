@@ -52,6 +52,7 @@ The example policy below shows the minimum required permissions for pushing SSM 
         "ssm:GetParameter*",
         "ssm:PutParameter*",
         "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource",
         "ssm:ListTagsForResource"
     ],
     "Effect": "Allow",
@@ -143,6 +144,7 @@ To control this behaviour you can set the following provider's `metadata`:
 - tier & policies contains advanced policy configs such as `ExpirationNotification`.
 - encodeAsDecoded if set to true will get the secrets and push them as plain values when pushing the entire secret (instead of encoding them)
 instead of base64 encoding the []byte values from the secret.
+- `tags` are synced on every push, also when the value did not change. Tags on the parameter that are not in `tags` are removed. Without `tags` in the metadata, the tags of an existing parameter are left as they are.
 
 #### Check successful secret sync
 
