@@ -19,7 +19,7 @@ The **Kubernetes Version** column is not a test result. When a release is cut, [
 The versions we do run tests against are pinned in the repository, separately from this table:
 
 - unit and integration tests (envtest): `KUBERNETES_VERSION` in the [`Makefile`](https://github.com/external-secrets/external-secrets/blob/main/Makefile) and in [`ci.yml`](https://github.com/external-secrets/external-secrets/blob/main/.github/workflows/ci.yml)
-- end-to-end tests on kind: `KIND_IMG` in [`e2e/Makefile`](https://github.com/external-secrets/external-secrets/blob/main/e2e/Makefile) and `KIND_IMAGE` in [`e2e.yml`](https://github.com/external-secrets/external-secrets/blob/main/.github/workflows/e2e.yml)
+- end-to-end tests on kind: `KIND_IMG` in [`e2e/Makefile`](https://github.com/external-secrets/external-secrets/blob/main/e2e/Makefile) and `KIND_IMAGE` in [`e2e-reusable.yml`](https://github.com/external-secrets/external-secrets/blob/main/.github/workflows/e2e-reusable.yml), the workflow the e2e jobs call
 - end-to-end tests against the AWS managed cluster: `cluster_version` in [`terraform/aws/infrastructure/modules/cluster/main.tf`](https://github.com/external-secrets/external-secrets/blob/main/terraform/aws/infrastructure/modules/cluster/main.tf)
 
 To see which Kubernetes version a given release was tested on, read those values at that release's tag.
