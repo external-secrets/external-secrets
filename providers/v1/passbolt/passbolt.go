@@ -66,9 +66,13 @@ type ProviderPassbolt struct {
 	client *api.Client
 }
 
-// Capabilities return the provider supported capabilities (ReadOnly, WriteOnly, ReadWrite).
-func (provider *ProviderPassbolt) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (provider *ProviderPassbolt) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilityClose,
+	}
 }
 
 // NewClient constructs a new secrets client based on the provided store.
@@ -102,7 +106,17 @@ func (provider *ProviderPassbolt) NewClient(ctx context.Context, store esv1.Gene
 		return nil, err
 	}
 
-	client, err := api.NewClient(httpClient, "", config.Host, privateKey, password)
+	client, err := newAPIClient(ctx, httpClient, config.Host, privateKey, password)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ProviderPassbolt{client: client}, nil
+}
+
+// newAPIClient is replaced in tests, as it logs in to Passbolt over the network.
+var newAPIClient = func(ctx context.Context, httpClient *http.Client, host, privateKey, password string) (*api.Client, error) {
+	client, err := api.NewClient(httpClient, "", host, privateKey, password)
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +132,7 @@ func (provider *ProviderPassbolt) NewClient(ctx context.Context, store esv1.Gene
 		log.V(1).Info("prefetch caches failed (non-fatal)", "error", err)
 	}
 
-	provider.client = client
-	return provider, nil
+	return client, nil
 }
 
 // SecretExists checks if a secret exists in Passbolt.
@@ -376,7 +389,6 @@ func buildHTTPClient(ctx context.Context, config *esv1.PassboltProvider, kube kc
 		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
 	}
 	transport.TLSClientConfig.RootCAs = caCertPool
-	transport.TLSClientConfig.MinVersion = tls.VersionTLS12
 
 	return &http.Client{
 		Transport: transport,

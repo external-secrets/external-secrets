@@ -70,6 +70,69 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-external-secrets-edit
 
+  - it: should grant the edit ClusterRole write access to ExternalSecret and PushSecret only
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-external-secrets-edit
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups:
+                - external-secrets.io
+              resources:
+                - externalsecrets
+                - pushsecrets
+              verbs:
+                - create
+                - patch
+                - update
+                - delete
+                - deletecollection
+
+  - it: should not aggregate the platform-admin ClusterRole and only let it patch and delete generatorstates
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-external-secrets-platform-admin
+    asserts:
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-view"]
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-edit"]
+      - notExists:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"]
+      - notContains:
+          path: rules[1].resources
+          content: generatorstates
+      - equal:
+          path: rules[2]
+          value:
+            apiGroups:
+              - generators.external-secrets.io
+            resources:
+              - generatorstates
+            verbs:
+              - get
+              - list
+              - watch
+              - patch
+              - delete
+
+  - it: should include stssessiontokens in the view and platform-admin ClusterRoles
+    asserts:
+      - contains:
+          path: rules[1].resources
+          content: stssessiontokens
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-view
+      - contains:
+          path: rules[1].resources
+          content: stssessiontokens
+        documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-external-secrets-platform-admin
+
   - it: should not create auth delegator ClusterRoleBinding by default
     documentSelector:
       path: kind
@@ -223,6 +286,57 @@ tests:
             - "update"
             - "delete"
 
+  - it: should include namespaces patch when processClusterExternalSecret is true
+    set:
+      processClusterExternalSecret: true
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+            - ""
+            resources:
+            - "namespaces"
+            verbs:
+            - "patch"
+
+  - it: should not include namespaces patch when processClusterExternalSecret is false
+    set:
+      processClusterExternalSecret: false
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+            - ""
+            resources:
+            - "namespaces"
+            verbs:
+            - "patch"
+
+  - it: should not include namespaces patch when scopedRBAC is true
+    set:
+      scopedRBAC: true
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: Role
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+            - ""
+            resources:
+            - "namespaces"
+            verbs:
+            - "patch"
+
   - it: should render controller Role with explicit scopedNamespace when scopedRBAC is true
     set:
       scopedRBAC: true
@@ -292,6 +406,19 @@ tests:
           path: metadata.namespace
           value: NAMESPACE
 
+  - it: should render platform-admin Role with release namespace when scopedRBAC is true
+    set:
+      scopedRBAC: true
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-external-secrets-platform-admin
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+
   - it: should render ClusterRole when scopedNamespace is set without scopedRBAC
     set:
       scopedRBAC: false
@@ -310,7 +437,7 @@ tests:
     set:
       scopedRBAC: true
       scopedNamespace: ""
-    documentIndex: 3
+    documentIndex: 4
     asserts:
       - isKind:
           of: RoleBinding
@@ -331,7 +458,7 @@ tests:
     set:
       scopedRBAC: true
       scopedNamespace: "my-ns"
-    documentIndex: 3
+    documentIndex: 4
     asserts:
       - isKind:
           of: RoleBinding
@@ -351,7 +478,7 @@ tests:
   - it: should render controller ClusterRoleBinding when scopedRBAC is false
     set:
       scopedRBAC: false
-    documentIndex: 3
+    documentIndex: 4
     asserts:
       - isKind:
           of: ClusterRoleBinding

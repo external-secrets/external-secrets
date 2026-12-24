@@ -18,6 +18,10 @@ package chef
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"strings"
@@ -397,7 +401,7 @@ func TestValidate(t *testing.T) {
 
 func TestCapabilities(t *testing.T) {
 	pc := Providerchef{}
-	capabilities := pc.Capabilities()
+	capabilities := pc.Capabilities(nil)
 	t.Log(capabilities)
 }
 
@@ -423,4 +427,57 @@ func TestDeleteSecret(_ *testing.T) {
 func TestPushSecret(_ *testing.T) {
 	pc := Providerchef{}
 	pc.PushSecret(context.Background(), &corev1.Secret{}, nil)
+}
+
+func TestNewClientDoesNotShareStateBetweenStores(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+
+	newStore := func(userName string) *esv1.SecretStore {
+		return &esv1.SecretStore{
+			Kind: esv1.SecretStoreKind,
+			Spec: esv1.SecretStoreSpec{
+				Provider: &esv1.SecretStoreProvider{
+					Chef: &esv1.ChefProvider{
+						Auth:      &esv1.ChefAuth{SecretRef: esv1.ChefAuthSecretRef{SecretKey: v1.SecretKeySelector{Name: authName, Key: authKey}}},
+						UserName:  userName,
+						ServerURL: baseURL,
+					},
+				},
+			},
+		}
+	}
+	newCreds := func(namespace string) *corev1.Secret {
+		return &corev1.Secret{
+			Name:      authName,
+			Namespace: namespace,
+			Data:      map[string][]byte{authKey: keyPEM},
+		}
+	}
+	kube := clientfake.NewClientBuilder().WithObjects(newCreds("ns-a"), newCreds("ns-b")).Build()
+
+	provider := NewProvider()
+	ctx := context.Background()
+	clientA, err := provider.NewClient(ctx, newStore("user-a"), kube, "ns-a")
+	if err != nil {
+		t.Fatalf("NewClient for ns-a: %v", err)
+	}
+	clientB, err := provider.NewClient(ctx, newStore("user-b"), kube, "ns-b")
+	if err != nil {
+		t.Fatalf("NewClient for ns-b: %v", err)
+	}
+
+	if any(clientA) == any(provider) || any(clientB) == any(provider) {
+		t.Fatal("NewClient returned the shared provider instance")
+	}
+	a, b := clientA.(*Providerchef), clientB.(*Providerchef)
+	if a.clientName != "user-a" {
+		t.Errorf("client for ns-a uses user %q, want %q", a.clientName, "user-a")
+	}
+	if a.databagService == b.databagService {
+		t.Error("clients for ns-a and ns-b share a data bag service")
+	}
 }

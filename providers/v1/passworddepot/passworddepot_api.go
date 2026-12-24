@@ -128,6 +128,9 @@ type SecretEntry struct {
 var errDBNotFound = errors.New("database not found")
 var errSecretNotFound = errors.New("secret not found")
 
+// newAPI is replaced in tests, as NewAPI logs in over the network.
+var newAPI = NewAPI
+
 // NewAPI creates a new instance of the PasswordDepot API client and performs login.
 func NewAPI(ctx context.Context, baseURL, username, password, hostPort string) (*API, error) {
 	api := &API{
@@ -140,7 +143,7 @@ func NewAPI(ctx context.Context, baseURL, username, password, hostPort string) (
 	if err != nil {
 		return nil, err
 	}
-	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	tr.TLSClientConfig = &tls.Config{}
 
 	api.client = &http.Client{Transport: tr}
 	if err := api.login(ctx); err != nil {

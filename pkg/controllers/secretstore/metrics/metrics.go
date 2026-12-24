@@ -45,25 +45,25 @@ func UpdateStatusCondition(ss esapi.GenericStore, condition esapi.SecretStoreSta
 	if condition.Type == esapi.SecretStoreReady {
 		switch condition.Status {
 		case v1.ConditionFalse:
-			secretStoreCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			ctrlmetrics.SetConditionSeries(secretStoreCondition, ctrlmetrics.RefineLabels(conditionLabels,
 				map[string]string{
 					"condition": string(esapi.SecretStoreReady),
 					"status":    string(v1.ConditionTrue),
-				})).Set(0)
+				}), 0)
 		case v1.ConditionTrue:
-			secretStoreCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+			ctrlmetrics.SetConditionSeries(secretStoreCondition, ctrlmetrics.RefineLabels(conditionLabels,
 				map[string]string{
 					"condition": string(esapi.SecretStoreReady),
 					"status":    string(v1.ConditionFalse),
-				})).Set(0)
+				}), 0)
 		case v1.ConditionUnknown:
 			break
 		}
 	}
 
-	secretStoreCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+	ctrlmetrics.SetConditionSeries(secretStoreCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
-		})).Set(1)
+		}), 1)
 }
