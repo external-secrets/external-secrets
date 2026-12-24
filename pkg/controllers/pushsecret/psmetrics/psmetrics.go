@@ -67,9 +67,11 @@ func SetUpMetrics() {
 // UpdatePushSecretCondition updates the condition metrics for a PushSecret.
 func UpdatePushSecretCondition(ps *esapi.PushSecret, condition *esapi.PushSecretStatusCondition, value float64) {
 	psInfo := make(map[string]string)
+	maps.Copy(psInfo, ps.Labels)
+	// Set these last, so that labels called name or namespace can't replace the
+	// identity that RemoveMetrics uses to find the series.
 	psInfo["name"] = ps.Name
 	psInfo["namespace"] = ps.Namespace
-	maps.Copy(psInfo, ps.Labels)
 	conditionLabels := ctrlmetrics.RefineConditionMetricLabels(psInfo)
 	pushSecretCondition := GetGaugeVec(PushSecretStatusConditionKey)
 
@@ -126,6 +128,16 @@ func UpdatePushSecretCondition(ps *esapi.PushSecret, condition *esapi.PushSecret
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
 		}), value)
+}
+
+// RemoveMetrics deletes all metrics published for the PushSecret with the
+// given namespace and name, regardless of any additional labels.
+func RemoveMetrics(namespace, name string) {
+	ctrlmetrics.RemoveResourceMetrics(
+		GetGaugeVec(PushSecretStatusConditionKey),
+		GetGaugeVec(PushSecretReconcileDurationKey),
+		namespace, name,
+	)
 }
 
 // GetGaugeVec returns a GaugeVec for the given metric key.
