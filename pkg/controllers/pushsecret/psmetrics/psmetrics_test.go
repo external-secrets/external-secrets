@@ -47,7 +47,7 @@ func TestRemoveMetrics(t *testing.T) {
 		PushSecretReconcileDurationKey: duration,
 	}
 
-	deleted := &esapi.PushSecret{ObjectMeta: metav1.ObjectMeta{Name: "deleted", Namespace: "ns"}}
+	deleted := &esapi.PushSecret{ObjectMeta: metav1.ObjectMeta{Name: "deleted", Namespace: "ns", Labels: map[string]string{"name": "other", "namespace": "other"}}}
 	kept := &esapi.PushSecret{ObjectMeta: metav1.ObjectMeta{Name: "kept", Namespace: "ns"}}
 	for _, ps := range []*esapi.PushSecret{deleted, kept} {
 		UpdatePushSecretCondition(ps, &esapi.PushSecretStatusCondition{
