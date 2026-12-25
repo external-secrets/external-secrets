@@ -96,7 +96,8 @@ For `Login` items, push to the `username` and `password` properties to fill the 
 the `text` and `concealed` field types required by 1Password, whatever the `fieldType`. Set `websites` so 1Password
 suggests the item on these websites. Websites are only supported on `Login` and `Password` items: the push fails if
 `websites` is set for another category. Like `tags`, `websites` are set on the whole item and the last write wins if
-entries targeting the same item differ.
+entries targeting the same item differ. They are applied whenever a field is written to an existing item, including
+when `updatePolicy: IfNotExists` adds a missing field to it.
 
 ```yaml
   data:
