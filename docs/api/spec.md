@@ -15912,6 +15912,22 @@ PushSecretDeletionPolicy
 </tr>
 <tr>
 <td>
+<code>failurePolicy</code></br>
+<em>
+<a href="#external-secrets.io/v1alpha1.PushSecretFailurePolicy">
+PushSecretFailurePolicy
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>FailurePolicy defines how entry push failures are handled.
+FailFast (the default) stops at the first failed entry.
+FailContinue attempts every entry and still reports failure if any entry failed.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>selector</code></br>
 <em>
 <a href="#external-secrets.io/v1alpha1.PushSecretSelector">
@@ -16245,6 +16261,32 @@ If not specified, all keys are matched.</p>
 </td>
 </tr><tr><td><p>&#34;None&#34;</p></td>
 <td><p>PushSecretDeletionPolicyNone keeps secrets in the provider when the PushSecret is deleted.</p>
+</td>
+</tr></tbody>
+</table>
+<h3 id="external-secrets.io/v1alpha1.PushSecretFailurePolicy">PushSecretFailurePolicy
+(<code>string</code> alias)</p></h3>
+<p>
+(<em>Appears on:</em>
+<a href="#external-secrets.io/v1alpha1.PushSecretSpec">PushSecretSpec</a>)
+</p>
+<p>
+<p>PushSecretFailurePolicy defines how a PushSecret handles a failed entry push.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;FailContinue&#34;</p></td>
+<td><p>PushSecretFailurePolicyFailContinue attempts every entry even if an
+earlier entry failed. The PushSecret still reports failure afterwards.</p>
+</td>
+</tr><tr><td><p>&#34;FailFast&#34;</p></td>
+<td><p>PushSecretFailurePolicyFailFast stops pushing at the first failed entry.
+This is the default and preserves the historical behavior.</p>
 </td>
 </tr></tbody>
 </table>
@@ -16584,6 +16626,22 @@ PushSecretDeletionPolicy
 <td>
 <em>(Optional)</em>
 <p>Deletion Policy to handle Secrets in the provider.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>failurePolicy</code></br>
+<em>
+<a href="#external-secrets.io/v1alpha1.PushSecretFailurePolicy">
+PushSecretFailurePolicy
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>FailurePolicy defines how entry push failures are handled.
+FailFast (the default) stops at the first failed entry.
+FailContinue attempts every entry and still reports failure if any entry failed.</p>
 </td>
 </tr>
 <tr>

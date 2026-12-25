@@ -1211,6 +1211,16 @@ spec:
                         - Delete
                         - None
                       type: string
+                    failurePolicy:
+                      default: FailFast
+                      description: |-
+                        FailurePolicy defines how entry push failures are handled.
+                        FailFast (the default) stops at the first failed entry.
+                        FailContinue attempts every entry and still reports failure if any entry failed.
+                      enum:
+                        - FailFast
+                        - FailContinue
+                      type: string
                     refreshInterval:
                       default: 1h0m0s
                       description: The Interval to which External Secrets will try to push a secret definition
@@ -10294,6 +10304,16 @@ spec:
                   enum:
                     - Delete
                     - None
+                  type: string
+                failurePolicy:
+                  default: FailFast
+                  description: |-
+                    FailurePolicy defines how entry push failures are handled.
+                    FailFast (the default) stops at the first failed entry.
+                    FailContinue attempts every entry and still reports failure if any entry failed.
+                  enum:
+                    - FailFast
+                    - FailContinue
                   type: string
                 refreshInterval:
                   default: 1h0m0s
