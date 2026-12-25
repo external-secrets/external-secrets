@@ -87,9 +87,14 @@ func newProvider() *Provider {
 	}
 }
 
-// Capabilities returns ReadOnly - this provider never writes secrets.
-func (p *Provider) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityGetAllSecrets,
+		esv1.CapabilitySecretExists,
+	}
 }
 
 // NewClient constructs a CRD client from the store configuration.

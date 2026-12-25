@@ -756,10 +756,6 @@ type fakeClient struct {
 	resolveAllError error
 	listAllResult   []onepassword.VaultOverview
 	listAllError    error
-
-	envVariables         []onepassword.EnvironmentVariable
-	envError             error
-	envGetVariablesCalls int
 }
 
 func (f *fakeClient) List(ctx context.Context, params ...onepassword.VaultListParams) ([]onepassword.VaultOverview, error) {
@@ -806,7 +802,15 @@ func (f *fakeClient) ResolveAll(ctx context.Context, secretReferences []string) 
 	return f.resolveAll, f.resolveAllError
 }
 
-func (f *fakeClient) GetVariables(ctx context.Context, environmentID string) (onepassword.GetVariablesResponse, error) {
+// Environment and vault methods have conflicting signatures in the SDK.
+type fakeEnvironmentsClient struct {
+	onepassword.EnvironmentsAPI // Unexpected calls to unimplemented methods panic.
+	envVariables                []onepassword.EnvironmentVariable
+	envError                    error
+	envGetVariablesCalls        int
+}
+
+func (f *fakeEnvironmentsClient) GetVariables(ctx context.Context, environmentID string) (onepassword.GetVariablesResponse, error) {
 	f.envGetVariablesCalls++
 	if f.envError != nil {
 		return onepassword.GetVariablesResponse{}, f.envError
@@ -817,7 +821,7 @@ func (f *fakeClient) GetVariables(ctx context.Context, environmentID string) (on
 var (
 	_ onepassword.VaultsAPI       = (*fakeClient)(nil)
 	_ onepassword.SecretsAPI      = (*fakeClient)(nil)
-	_ onepassword.EnvironmentsAPI = (*fakeClient)(nil)
+	_ onepassword.EnvironmentsAPI = (*fakeEnvironmentsClient)(nil)
 )
 
 func TestDeleteMultipleFieldsFromSameItem(t *testing.T) {
@@ -2414,9 +2418,9 @@ func TestPushAllKeys(t *testing.T) {
 	})
 }
 
-func newEnvClient(fc *fakeClient) *SecretsClient {
+func newEnvClient(fc *fakeEnvironmentsClient) *SecretsClient {
 	return &SecretsClient{
-		client:       &onepassword.Client{EnvironmentsAPI: fc, SecretsAPI: fc, VaultsAPI: fc},
+		client:       &onepassword.Client{EnvironmentsAPI: fc},
 		source:       sourceEnvironment,
 		targetID:     "env-id",
 		targetPrefix: "op://env/env-id/",
@@ -2425,7 +2429,7 @@ func newEnvClient(fc *fakeClient) *SecretsClient {
 
 func TestEnvironmentGetSecret(t *testing.T) {
 	t.Run("returns variable value", func(t *testing.T) {
-		fc := &fakeClient{
+		fc := &fakeEnvironmentsClient{
 			envVariables: []onepassword.EnvironmentVariable{
 				{Name: "DB_PASSWORD", Value: "s3cret"},
 				{Name: "API_KEY", Value: "xyz"},
@@ -2439,7 +2443,7 @@ func TestEnvironmentGetSecret(t *testing.T) {
 	})
 
 	t.Run("returns ErrKeyNotFound when variable absent", func(t *testing.T) {
-		fc := &fakeClient{
+		fc := &fakeEnvironmentsClient{
 			envVariables: []onepassword.EnvironmentVariable{
 				{Name: "OTHER", Value: "v"},
 			},
@@ -2451,7 +2455,7 @@ func TestEnvironmentGetSecret(t *testing.T) {
 	})
 
 	t.Run("propagates SDK errors", func(t *testing.T) {
-		fc := &fakeClient{envError: errors.New("upstream boom")}
+		fc := &fakeEnvironmentsClient{envError: errors.New("upstream boom")}
 		p := newEnvClient(fc)
 
 		_, err := p.GetSecret(t.Context(), v1.ExternalSecretDataRemoteRef{Key: "ANY"})
@@ -2459,13 +2463,13 @@ func TestEnvironmentGetSecret(t *testing.T) {
 	})
 
 	t.Run("rejects ref.Version", func(t *testing.T) {
-		p := newEnvClient(&fakeClient{})
+		p := newEnvClient(&fakeEnvironmentsClient{})
 		_, err := p.GetSecret(t.Context(), v1.ExternalSecretDataRemoteRef{Key: "K", Version: "1"})
 		require.ErrorContains(t, err, "is not implemented")
 	})
 
 	t.Run("uses cache on subsequent reads", func(t *testing.T) {
-		fc := &fakeClient{
+		fc := &fakeEnvironmentsClient{
 			envVariables: []onepassword.EnvironmentVariable{
 				{Name: "K1", Value: "v1"},
 				{Name: "K2", Value: "v2"},
@@ -2483,7 +2487,7 @@ func TestEnvironmentGetSecret(t *testing.T) {
 }
 
 func TestEnvironmentGetSecretMap(t *testing.T) {
-	fc := &fakeClient{
+	fc := &fakeEnvironmentsClient{
 		envVariables: []onepassword.EnvironmentVariable{
 			{Name: "K1", Value: "v1"},
 			{Name: "K2", Value: "v2"},
@@ -2510,7 +2514,7 @@ func TestEnvironmentGetSecretMap(t *testing.T) {
 }
 
 func TestEnvironmentGetAllSecrets(t *testing.T) {
-	fc := &fakeClient{
+	fc := &fakeEnvironmentsClient{
 		envVariables: []onepassword.EnvironmentVariable{
 			{Name: "K1", Value: "v1"},
 			{Name: "K2", Value: "v2"},
@@ -2524,7 +2528,7 @@ func TestEnvironmentGetAllSecrets(t *testing.T) {
 }
 
 func TestEnvironmentRejectsWrites(t *testing.T) {
-	p := newEnvClient(&fakeClient{})
+	p := newEnvClient(&fakeEnvironmentsClient{})
 
 	t.Run("PushSecret", func(t *testing.T) {
 		err := p.PushSecret(t.Context(), &corev1.Secret{Data: map[string][]byte{"k": []byte("v")}}, &fakePushSecretData{secretKey: "k", remoteKey: "rk"})
@@ -2558,22 +2562,22 @@ func (f *fakePushSecretData) GetProperty() string                { return f.prop
 func (f *fakePushSecretData) GetMetadata() *apiextensionsv1.JSON { return f.metadata }
 
 func TestEnvironmentVsVaultCacheIsolation(t *testing.T) {
-	fc := &fakeClient{
-		resolveResult: "from-vault",
+	fc := &fakeClient{resolveResult: "from-vault"}
+	efc := &fakeEnvironmentsClient{
 		envVariables: []onepassword.EnvironmentVariable{
 			{Name: "shared", Value: "from-env"},
 		},
 	}
 
 	vault := &SecretsClient{
-		client:       &onepassword.Client{SecretsAPI: fc, VaultsAPI: fc, EnvironmentsAPI: fc},
+		client:       &onepassword.Client{SecretsAPI: fc, VaultsAPI: fc},
 		source:       sourceVault,
 		targetID:     "vault-id",
 		targetPrefix: "op://myvault/",
 		cache:        expirable.NewLRU[string, []byte](100, nil, time.Minute),
 	}
 	env := &SecretsClient{
-		client:       &onepassword.Client{SecretsAPI: fc, VaultsAPI: fc, EnvironmentsAPI: fc},
+		client:       &onepassword.Client{EnvironmentsAPI: efc},
 		source:       sourceEnvironment,
 		targetID:     "env-id",
 		targetPrefix: "op://env/env-id/",
@@ -2642,4 +2646,14 @@ func TestProviderValidateStore(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestCapabilitiesEnvironmentIsReadOnly(t *testing.T) {
+	store := func(config v1.OnePasswordSDKProvider) v1.GenericStore {
+		return &v1.SecretStore{Spec: v1.SecretStoreSpec{Provider: &v1.SecretStoreProvider{OnePasswordSDK: &config}}}
+	}
+	p := &Provider{}
+	assert.Contains(t, p.Capabilities(store(v1.OnePasswordSDKProvider{Vault: "vault"})), v1.CapabilityPushSecret)
+	assert.NotContains(t, p.Capabilities(store(v1.OnePasswordSDKProvider{Environment: "env"})), v1.CapabilityPushSecret)
+	assert.Contains(t, p.Capabilities(store(v1.OnePasswordSDKProvider{Environment: "env"})), v1.CapabilityGetSecret)
 }

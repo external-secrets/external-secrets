@@ -56,19 +56,21 @@ func (s *SecretManager) NewClient(ctx context.Context, store esv1.GenericStore, 
 		return nil, fmt.Errorf(accessToken, err)
 	}
 
-	s.VaultClient, err = previderclient.NewVaultClient(storeSpec.BaseURI, accessToken)
+	vaultClient, err := previderclient.NewVaultClient(storeSpec.BaseURI, accessToken)
 
 	if err != nil {
 		return nil, err
 	}
 
-	tokenInfo, err := s.VaultClient.GetTokenInfo()
+	tokenInfo, err := vaultClient.GetTokenInfo()
 	if err != nil {
 		return nil, err
 	}
-	s.TokenType = tokenInfo.TokenType
 
-	return s, nil
+	return &SecretManager{
+		VaultClient: vaultClient,
+		TokenType:   tokenInfo.TokenType,
+	}, nil
 }
 
 // ValidateStore validates the Previder Vault store configuration.
@@ -93,9 +95,13 @@ func (s *SecretManager) ValidateStore(store esv1.GenericStore) (admission.Warnin
 	return nil, nil
 }
 
-// Capabilities returns the capabilities of the Previder Vault provider.
-func (s *SecretManager) Capabilities() esv1.SecretStoreCapabilities {
-	return esv1.SecretStoreReadOnly
+// Capabilities returns the SecretsClient methods this provider implements.
+func (s *SecretManager) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabilities {
+	return esv1.SecretStoreFineCapabilities{
+		esv1.CapabilityGetSecret,
+		esv1.CapabilityGetSecretMap,
+		esv1.CapabilityValidate,
+	}
 }
 
 // GetSecret retrieves a secret from Previder Vault.

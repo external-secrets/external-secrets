@@ -1,0 +1,56 @@
+{{- if and .Values.createOperator .Values.generatorStatePolicy.create }}
+{{- $name := printf "%s-generatorstate" (include "external-secrets.fullname" .) }}
+{{- $scoped := or .Values.scopedNamespace .Values.scopedRBAC }}
+{{- $scope := .Values.scopedNamespace | default .Release.Namespace }}
+{{- if $scoped }}
+{{- /* This object is cluster-scoped, while scoped releases may share a name across namespaces. */}}
+{{- $name = printf "%s-%s" $name $scope }}
+{{- end }}
+{{- $controller := printf "system:serviceaccount:%s:%s" (include "external-secrets.namespace" .) (include "external-secrets.serviceAccountName" .) }}
+{{- $writers := prepend .Values.generatorStatePolicy.additionalUsernames $controller }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "external-secrets.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["generators.external-secrets.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["generatorstates"]
+  variables:
+    - name: isController
+      expression: {{ printf "request.userInfo.username in %s" ($writers | toJson) | quote }}
+  validations:
+    # Updates that keep the spec stay open: the garbage collector and admins must be able
+    # to drop finalizers. The spec includes the gc deadline, which is more than a delete:
+    # moving it revokes a credential early, or keeps it from ever being revoked.
+    - expression: >-
+        variables.isController ||
+        (request.operation == "UPDATE" && object.spec == oldObject.spec)
+      reason: Forbidden
+      message: >-
+        GeneratorState is an internal record of the external-secrets controller:
+        only the controller may create it or change its spec.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "external-secrets.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: ["Deny"]
+  {{- if $scoped }}
+  # A scoped controller ignores GeneratorStates outside of its namespace.
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $scope | quote }}
+  {{- end }}
+{{- end }}
