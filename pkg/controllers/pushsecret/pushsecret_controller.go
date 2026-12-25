@@ -326,7 +326,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var pushErrs []error
 	for _, secret := range secrets {
 		if err := r.applyTemplate(ctx, &ps, &secret); err != nil {
-			return ctrl.Result{}, err
+			if !continueOnFailure {
+				return ctrl.Result{}, err
+			}
+			detail := ctrlutil.SafeMessage(err)
+			if detail == "" {
+				detail = errFailedSetSecret
+			}
+			r.Log.Error(errors.New(detail), "failed to render template; continuing with remaining secrets", "secret", secret.Name)
+			pushErrs = append(pushErrs, ctrlutil.Safe(fmt.Errorf("secret %q: %s", secret.Name, detail)))
+			continue
 		}
 
 		syncedSecrets, err := r.PushSecretToProviders(ctx, secretStores, ps, &secret, mgr)
@@ -344,26 +353,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			}
 
 			// FailContinue: record the failure, keep the entries that did
-			// succeed, and attempt the remaining source secrets. The
-			// deletion cleanup below is skipped for this secret because
-			// syncedSecrets is partial: cleaning up against it would
-			// delete the provider secrets of the failed entries.
+			// succeed, and attempt the remaining source secrets. Deletion
+			// cleanup is skipped for the whole reconcile because the
+			// synced state is partial.
 			log.Error(err, "failed to push entries; continuing with remaining secrets", "secret", secret.Name)
 			pushErrs = append(pushErrs, err)
 			allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
 			continue
 		}
-		switch ps.Spec.DeletionPolicy {
-		case esapi.PushSecretDeletionPolicyDelete:
-			badSyncState, err := r.DeleteSecretFromProviders(ctx, &ps, syncedSecrets, mgr)
-			if err != nil {
-				r.markAsFailed("failed to delete secrets from provider", err, &ps, badSyncState)
-				return ctrl.Result{}, err
-			}
-		case esapi.PushSecretDeletionPolicyNone:
-		default:
-		}
-
 		allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
 	}
 
@@ -378,6 +375,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		r.markAsFailed(errFailedSetSecret, summary, &ps, totalSecrets)
 
 		return ctrl.Result{}, aggregated
+	}
+
+	if ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
+		badSyncState, err := r.DeleteSecretFromProviders(ctx, &ps, allSyncedSecrets, mgr)
+		if err != nil {
+			r.markAsFailed("failed to delete secrets from provider", err, &ps, badSyncState)
+			return ctrl.Result{}, err
+		}
 	}
 
 	r.markAsDone(&ps, allSyncedSecrets, start)
@@ -592,8 +597,12 @@ func (r *Reconciler) PushSecretToProviders(
 			if !continueOnFailure || errors.Is(err, locks.ErrConflict) {
 				return out, err
 			}
-			r.Log.Error(err, "failed to push to store; continuing with remaining stores", "store", si.Name, "storeKind", si.Kind)
-			errs = append(errs, err)
+			if ctrlutil.SafeMessage(err) != "" {
+				errs = append(errs, err)
+				continue
+			}
+			r.Log.Error(errors.New(errFailedSetSecret), "failed to push to store; continuing with remaining stores", "store", si.Name, "storeKind", si.Kind)
+			errs = append(errs, ctrlutil.Safe(fmt.Errorf("store %q (%s): %s", si.Name, si.Kind, errFailedSetSecret)))
 		}
 	}
 	if len(errs) > 0 {
@@ -659,13 +668,13 @@ func (r *Reconciler) handlePushSecretDataForStore(
 			// The collected error is a Safe summary of references plus
 			// safe detail only, so it can be published to the status
 			// condition; the raw error stays in the log line above.
-			r.Log.Error(err, "failed to push entry; continuing with remaining entries",
-				"secretKey", data.GetSecretKey(), "remoteKey", data.GetRemoteKey(),
-				"property", data.GetProperty(), "store", si.Name)
 			detail := ctrlutil.SafeMessage(err)
 			if detail == "" {
 				detail = errFailedSetSecret
 			}
+			r.Log.Error(errors.New(detail), "failed to push entry; continuing with remaining entries",
+				"secretKey", data.GetSecretKey(), "remoteKey", data.GetRemoteKey(),
+				"property", data.GetProperty(), "store", si.Name)
 			entryErrs = append(entryErrs, ctrlutil.Safe(fmt.Errorf(
 				"remoteKey %q property %q secretKey %q store %q: %s",
 				data.GetRemoteKey(), data.GetProperty(), data.GetSecretKey(), si.Name, detail)))

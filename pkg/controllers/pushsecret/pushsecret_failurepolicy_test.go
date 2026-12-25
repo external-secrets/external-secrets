@@ -265,3 +265,30 @@ func TestPushSecretFailurePolicyFailFastStopsAtFirstFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestPushSecretFailurePolicyStoreLevelFailureNamesStore(t *testing.T) {
+	fakeProvider.Reset()
+	r, stores, mgr, ps, secret := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, []esapi.PushSecretData{
+		failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+	})
+	missingRef := esapi.PushSecretStoreRef{Name: "missing-store", Kind: "SecretStore"}
+	stores[missingRef] = &esv1.SecretStore{Name: "missing-store", Namespace: "test-ns"}
+
+	_, err := r.PushSecretToProviders(context.Background(), stores, ps, secret, mgr)
+	if err == nil {
+		t.Fatal("expected error for the missing store")
+	}
+	msgs := pushErrorMessages(err)
+	var found bool
+	for _, msg := range msgs {
+		if strings.Contains(msg, "missing-store") {
+			found = true
+		}
+		if strings.Contains(msg, errBoomForTest.Error()) {
+			t.Errorf("vetted message must not publish raw provider errors, got: %q", msg)
+		}
+	}
+	if !found {
+		t.Errorf("vetted messages should identify the failed store, got %v", msgs)
+	}
+}
