@@ -4,6 +4,7 @@ metadata: {}
 spec:
   generator:
     acrAccessTokenSpec:
+      audience: string
       auth:
         managedIdentity:
           identityId: string

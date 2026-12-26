@@ -123,6 +123,7 @@ func (g *Generator) generate(
 			crClient,
 			namespace,
 			res.Spec.EnvironmentType,
+			res.Spec.Audience,
 			res.Spec.TenantID,
 			res.Spec.Auth.ServicePrincipal.SecretRef.ClientID,
 			res.Spec.Auth.ServicePrincipal.SecretRef.ClientSecret,
@@ -131,6 +132,7 @@ func (g *Generator) generate(
 		accessToken, err = accessTokenForManagedIdentity(
 			ctx,
 			res.Spec.EnvironmentType,
+			res.Spec.Audience,
 			res.Spec.Auth.ManagedIdentity.IdentityID,
 		)
 	} else if res.Spec.Auth.WorkloadIdentity != nil {
@@ -139,6 +141,7 @@ func (g *Generator) generate(
 			crClient,
 			kubeClient.CoreV1(),
 			res.Spec.EnvironmentType,
+			res.Spec.Audience,
 			res.Spec.Auth.WorkloadIdentity.ServiceAccountRef,
 			namespace,
 		)
@@ -243,11 +246,12 @@ func accessTokenForWorkloadIdentity(
 	crClient client.Client,
 	kubeClient kcorev1.CoreV1Interface,
 	envType esv1.AzureEnvironmentType,
+	audience string,
 	serviceAccountRef *smmeta.ServiceAccountSelector,
 	namespace string,
 ) (string, error) {
 	aadEndpoint := keyvault.AadEndpointForType(envType)
-	scope := keyvault.ServiceManagementEndpointForType(envType)
+	scope := resolveAudience(audience, workloadIdentityDefaultAudience(envType))
 	// if no serviceAccountRef was provided
 	// we expect certain env vars to be present.
 	// They are set by the azure workload identity webhook.
@@ -300,7 +304,7 @@ func accessTokenForWorkloadIdentity(
 	return tp.OAuthToken(), nil
 }
 
-func accessTokenForManagedIdentity(ctx context.Context, envType esv1.AzureEnvironmentType, identityID string) (string, error) {
+func accessTokenForManagedIdentity(ctx context.Context, envType esv1.AzureEnvironmentType, audience, identityID string) (string, error) {
 	// handle managed identity
 	var opts *azidentity.ManagedIdentityCredentialOptions
 	if strings.Contains(identityID, "/") {
@@ -317,7 +321,7 @@ func accessTokenForManagedIdentity(ctx context.Context, envType esv1.AzureEnviro
 	if err != nil {
 		return "", err
 	}
-	aud := audienceForType(envType)
+	aud := resolveAudience(audience, audienceForType(envType))
 	accessToken, err := creds.GetToken(ctx, policy.TokenRequestOptions{
 		Scopes: []string{aud},
 	})
@@ -332,6 +336,7 @@ func (g *Generator) accessTokenForServicePrincipal(
 	crClient client.Client,
 	namespace string,
 	envType esv1.AzureEnvironmentType,
+	audience string,
 	tenantID string,
 	idRef, secretRef smmeta.SecretKeySelector,
 ) (string, error) {
@@ -354,7 +359,7 @@ func (g *Generator) accessTokenForServicePrincipal(
 	if err != nil {
 		return "", err
 	}
-	aud := audienceForType(envType)
+	aud := resolveAudience(audience, audienceForType(envType))
 	accessToken, err := creds.GetToken(ctx, policy.TokenRequestOptions{
 		Scopes: []string{aud},
 	})
@@ -381,6 +386,35 @@ func secretKeyRef(ctx context.Context, crClient client.Client, namespace string,
 	}
 	value := strings.TrimSpace(string(keyBytes))
 	return value, nil
+}
+
+// resolveAudience returns the audience (scope) for the Microsoft Entra ID
+// access token in its canonical form: the full token scope, including the
+// "/.default" suffix, e.g. "https://containerregistry.azure.net/.default".
+// A custom audience from the spec is used as-is (surrounding whitespace is
+// trimmed); if none is configured, the given default audience for the
+// authentication method and cloud environment is returned unchanged.
+func resolveAudience(custom, defaultAudience string) string {
+	if audience := strings.TrimSpace(custom); audience != "" {
+		return audience
+	}
+	return defaultAudience
+}
+
+// workloadIdentityDefaultAudience returns the default audience for workload
+// identity in canonical form. It preserves the scope this path has always
+// requested: the service management endpoint of the cloud environment with
+// the "/.default" suffix. Note that this endpoint differs from the token
+// audience used by the managed identity and service principal paths (see
+// audienceForType), although both are Azure Resource Manager audiences.
+// For Azure Stack Cloud the endpoint is empty (unsupported), and the empty
+// string is returned as before.
+func workloadIdentityDefaultAudience(envType esv1.AzureEnvironmentType) string {
+	endpoint := keyvault.ServiceManagementEndpointForType(envType)
+	if endpoint == "" {
+		return ""
+	}
+	return endpoint + ".default"
 }
 
 func audienceForType(t esv1.AzureEnvironmentType) string {

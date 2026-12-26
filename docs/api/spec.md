@@ -17008,6 +17008,25 @@ The following endpoints are available, also see here: <a href="https://github.co
 PublicCloud, USGovernmentCloud, ChinaCloud, GermanCloud</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>audience</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Audience overrides the audience (scope) of the Microsoft Entra ID access
+token that is exchanged for an ACR token, for all authentication methods.
+Specify the full token scope, including the &ldquo;/.default&rdquo; suffix,
+e.g. &ldquo;<a href="https://containerregistry.azure.net/.default&quot;">https://containerregistry.azure.net/.default&rdquo;</a> to request a token
+for Azure Container Registry instead of Azure Resource Manager, or the
+equivalent audience of a sovereign cloud.
+If not specified, the Azure Resource Manager audience for the configured
+environmentType is used.</p>
+</td>
+</tr>
 </table>
 </td>
 </tr>
@@ -17100,6 +17119,25 @@ AzureEnvironmentType
 connecting and authenticating with Azure. By default, it points to the public cloud AAD endpoint.
 The following endpoints are available, also see here: <a href="https://github.com/Azure/go-autorest/blob/main/autorest/azure/environments.go#L152">https://github.com/Azure/go-autorest/blob/main/autorest/azure/environments.go#L152</a>
 PublicCloud, USGovernmentCloud, ChinaCloud, GermanCloud</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>audience</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Audience overrides the audience (scope) of the Microsoft Entra ID access
+token that is exchanged for an ACR token, for all authentication methods.
+Specify the full token scope, including the &ldquo;/.default&rdquo; suffix,
+e.g. &ldquo;<a href="https://containerregistry.azure.net/.default&quot;">https://containerregistry.azure.net/.default&rdquo;</a> to request a token
+for Azure Container Registry instead of Azure Resource Manager, or the
+equivalent audience of a sovereign cloud.
+If not specified, the Azure Resource Manager audience for the configured
+environmentType is used.</p>
 </td>
 </tr>
 </tbody>
