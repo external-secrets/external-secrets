@@ -67,7 +67,7 @@ const (
 	errPatchStatus             = "error merging"
 	errGetSecretStore          = "could not get SecretStore %q, %w"
 	errGetClusterSecretStore   = "could not get ClusterSecretStore %q, %w"
-	errSetSecretFailed         = "could not write remote ref %v to target secretstore %v: %v"
+	errSetSecretFailed         = "could not write remote ref %v to target secretstore %v: %w"
 	errFailedSetSecret         = "set secret failed"
 	errConvert                 = "could not apply conversion strategy to keys: %v"
 	pushSecretFinalizer        = "pushsecret.externalsecrets.io/finalizer"
@@ -321,72 +321,75 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	continueOnFailure := ps.Spec.FailurePolicy == esapi.PushSecretFailurePolicyFailContinue
+	tracker := newPushFailureTracker(ps.Spec.FailurePolicy)
 	allSyncedSecrets := make(esapi.SyncedPushSecretsMap)
-	var pushErrs []error
+	allAttemptedSecrets := make(esapi.SyncedPushSecretsMap)
 	for _, secret := range secrets {
 		if err := r.applyTemplate(ctx, &ps, &secret); err != nil {
-			if !continueOnFailure {
-				return ctrl.Result{}, err
-			}
 			detail := ctrlutil.SafeMessage(err)
 			if detail == "" {
 				detail = errFailedSetSecret
 			}
-			r.Log.Error(errors.New(detail), "failed to render template; continuing with remaining secrets", "secret", secret.Name)
-			pushErrs = append(pushErrs, ctrlutil.Safe(fmt.Errorf("secret %q: %s", secret.Name, detail)))
-			continue
+			vetted := ctrlutil.Safe(fmt.Errorf("secret %q: %s", secret.Name, detail))
+			if tracker.handleError(err, vetted, log, "failed to render template; continuing with remaining secrets", "secret", secret.Name) {
+				tracker.cleanupBlocked = true
+				continue
+			}
+			return ctrl.Result{}, err
 		}
 
-		syncedSecrets, err := r.PushSecretToProviders(ctx, secretStores, ps, &secret, mgr)
+		syncedSecrets, attemptedSecrets, err := r.pushSecretToProvidersWithAttempted(ctx, secretStores, ps, &secret, mgr, tracker)
+		allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
+		allAttemptedSecrets = mergeSecretState(allAttemptedSecrets, attemptedSecrets)
 		if err != nil {
 			if errors.Is(err, locks.ErrConflict) {
 				log.Info("retry to acquire lock to update the secret later", "error", err)
 				return ctrl.Result{Requeue: true}, nil
 			}
-
-			if !continueOnFailure {
-				totalSecrets := mergeSecretState(syncedSecrets, ps.Status.SyncedPushSecrets)
-				r.markAsFailed(errFailedSetSecret, err, &ps, totalSecrets)
-
-				return ctrl.Result{}, err
-			}
-
-			// FailContinue: record the failure, keep the entries that did
-			// succeed, and attempt the remaining source secrets. Deletion
-			// cleanup is skipped for the whole reconcile because the
-			// synced state is partial.
-			log.Error(err, "failed to push entries; continuing with remaining secrets", "secret", secret.Name)
-			pushErrs = append(pushErrs, err)
-			allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
-			continue
-		}
-		allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
-	}
-
-	if len(pushErrs) > 0 {
-		aggregated := errors.Join(pushErrs...)
-		// Publish only vetted text to the condition: the failed entry
-		// references collected as Safe errors, plus generic detail for
-		// errors that were never marked safe. Raw provider errors may
-		// carry secret payloads and must not reach the status.
-		summary := ctrlutil.Safe(fmt.Errorf("%s", strings.Join(pushErrorMessages(aggregated), "; ")))
-		totalSecrets := mergeSecretState(allSyncedSecrets, ps.Status.SyncedPushSecrets)
-		r.markAsFailed(errFailedSetSecret, summary, &ps, totalSecrets)
-
-		return ctrl.Result{}, aggregated
-	}
-
-	if ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
-		badSyncState, err := r.DeleteSecretFromProviders(ctx, &ps, allSyncedSecrets, mgr)
-		if err != nil {
-			r.markAsFailed("failed to delete secrets from provider", err, &ps, badSyncState)
+			totalSecrets := mergeSecretState(syncedSecrets, ps.Status.SyncedPushSecrets)
+			r.markAsFailed(errFailedSetSecret, err, &ps, totalSecrets)
 			return ctrl.Result{}, err
 		}
 	}
 
-	r.markAsDone(&ps, allSyncedSecrets, start)
+	return r.finishReconcile(ctx, &ps, mgr, start, refreshInt, allSyncedSecrets, allAttemptedSecrets, tracker)
+}
 
+func (r *Reconciler) finishReconcile(
+	ctx context.Context,
+	ps *esapi.PushSecret,
+	mgr *secretstore.Manager,
+	start time.Time,
+	refreshInt time.Duration,
+	synced esapi.SyncedPushSecretsMap,
+	attempted esapi.SyncedPushSecretsMap,
+	tracker *pushFailureTracker,
+) (ctrl.Result, error) {
+	aggregated := tracker.aggregated()
+	if aggregated != nil {
+		r.reportPushFailure(ps, aggregated, synced)
+	}
+
+	if !tracker.cleanupBlocked && ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
+		desired := mergeSecretState(attempted, synced)
+		badSyncState, err := r.DeleteSecretFromProviders(ctx, ps, desired, mgr)
+		if err != nil {
+			r.markAsFailed("failed to delete secrets from provider", err, ps, badSyncState)
+			return ctrl.Result{}, err
+		}
+	}
+
+	if aggregated != nil {
+		if tracker.conflict {
+			return ctrl.Result{Requeue: true}, aggregated
+		}
+		return ctrl.Result{}, aggregated
+	}
+	if tracker.conflict {
+		return ctrl.Result{Requeue: true}, nil
+	}
+
+	r.markAsDone(ps, synced, start)
 	return ctrl.Result{RequeueAfter: refreshInt}, nil
 }
 
@@ -503,6 +506,57 @@ func pushErrorMessages(err error) []string {
 	return []string{errFailedSetSecret}
 }
 
+type pushFailureTracker struct {
+	policy         esapi.PushSecretFailurePolicy
+	errs           []error
+	conflict       bool
+	cleanupBlocked bool
+}
+
+func newPushFailureTracker(policy esapi.PushSecretFailurePolicy) *pushFailureTracker {
+	return &pushFailureTracker{policy: policy}
+}
+
+// handleError centralizes the failure-policy decision. It returns true when the
+// caller should continue with the remaining work instead of aborting.
+func (t *pushFailureTracker) handleError(
+	err error,
+	vetted error,
+	log logr.Logger,
+	msg string,
+	keysAndValues ...any,
+) bool {
+	switch t.policy {
+	case esapi.PushSecretFailurePolicyFailContinue:
+		if errors.Is(err, locks.ErrConflict) {
+			t.conflict = true
+			t.errs = append(t.errs, err)
+		} else {
+			if vetted == nil {
+				vetted = ctrlutil.Safe(fmt.Errorf("%s", strings.Join(pushErrorMessages(err), "; ")))
+			}
+			t.errs = append(t.errs, vetted)
+		}
+		log.Error(err, msg, keysAndValues...)
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *pushFailureTracker) aggregated() error {
+	if len(t.errs) == 0 {
+		return nil
+	}
+	return errors.Join(t.errs...)
+}
+
+func (r *Reconciler) reportPushFailure(ps *esapi.PushSecret, aggregated error, synced esapi.SyncedPushSecretsMap) {
+	summary := ctrlutil.Safe(fmt.Errorf("%s", strings.Join(pushErrorMessages(aggregated), "; ")))
+	totalSecrets := mergeSecretState(synced, ps.Status.SyncedPushSecrets)
+	r.markAsFailed(errFailedSetSecret, summary, ps, totalSecrets)
+}
+
 func mergeSecretState(newMap, old esapi.SyncedPushSecretsMap) esapi.SyncedPushSecretsMap {
 	if newMap == nil {
 		return old
@@ -586,29 +640,44 @@ func (r *Reconciler) PushSecretToProviders(
 	secret *v1.Secret,
 	mgr *secretstore.Manager,
 ) (esapi.SyncedPushSecretsMap, error) {
-	out := make(esapi.SyncedPushSecretsMap)
-	continueOnFailure := ps.Spec.FailurePolicy == esapi.PushSecretFailurePolicyFailContinue
-	var errs []error
+	tracker := newPushFailureTracker(ps.Spec.FailurePolicy)
+	synced, _, abortErr := r.pushSecretToProvidersWithAttempted(ctx, stores, ps, secret, mgr, tracker)
+	if abortErr != nil {
+		return synced, abortErr
+	}
+	return synced, tracker.aggregated()
+}
+
+func (r *Reconciler) pushSecretToProvidersWithAttempted(
+	ctx context.Context,
+	stores map[esapi.PushSecretStoreRef]esv1.GenericStore,
+	ps esapi.PushSecret,
+	secret *v1.Secret,
+	mgr *secretstore.Manager,
+	tracker *pushFailureTracker,
+) (esapi.SyncedPushSecretsMap, esapi.SyncedPushSecretsMap, error) {
+	synced := make(esapi.SyncedPushSecretsMap)
+	attempted := make(esapi.SyncedPushSecretsMap)
 	for ref, store := range stores {
 		si := storeInfo{Name: store.GetName(), Kind: ref.Kind, Labels: store.GetLabels()}
-		var err error
-		out, err = r.handlePushSecretDataForStore(ctx, ps, secret, out, mgr, si)
+		var (
+			storeSynced    esapi.SyncedPushSecretsMap
+			storeAttempted esapi.SyncedPushSecretsMap
+			err            error
+		)
+		storeSynced, storeAttempted, err = r.handlePushSecretDataForStore(ctx, ps, secret, synced, mgr, si, tracker)
+		synced = storeSynced
+		attempted = mergeSecretState(attempted, storeAttempted)
 		if err != nil {
-			if !continueOnFailure || errors.Is(err, locks.ErrConflict) {
-				return out, err
-			}
-			if ctrlutil.SafeMessage(err) != "" {
-				errs = append(errs, err)
+			vetted := ctrlutil.Safe(fmt.Errorf("store %q (%s): %s", si.Name, si.Kind, errFailedSetSecret))
+			if tracker.handleError(err, vetted, r.Log, "failed to push to store; continuing with remaining stores", "store", si.Name, "storeKind", si.Kind) {
+				tracker.cleanupBlocked = true
 				continue
 			}
-			r.Log.Error(errors.New(errFailedSetSecret), "failed to push to store; continuing with remaining stores", "store", si.Name, "storeKind", si.Kind)
-			errs = append(errs, ctrlutil.Safe(fmt.Errorf("store %q (%s): %s", si.Name, si.Kind, errFailedSetSecret)))
+			return synced, attempted, err
 		}
 	}
-	if len(errs) > 0 {
-		return out, errors.Join(errs...)
-	}
-	return out, nil
+	return synced, attempted, nil
 }
 
 func (r *Reconciler) handlePushSecretDataForStore(
@@ -618,40 +687,43 @@ func (r *Reconciler) handlePushSecretDataForStore(
 	out esapi.SyncedPushSecretsMap,
 	mgr *secretstore.Manager,
 	si storeInfo,
-) (esapi.SyncedPushSecretsMap, error) {
+	tracker *pushFailureTracker,
+) (esapi.SyncedPushSecretsMap, esapi.SyncedPushSecretsMap, error) {
 	storeKey := fmt.Sprintf("%v/%v", si.Kind, si.Name)
 	out[storeKey] = make(map[string]esapi.PushSecretData)
+	attempted := esapi.SyncedPushSecretsMap{
+		storeKey: make(map[string]esapi.PushSecretData),
+	}
 	storeRef := esv1.SecretStoreRef{
 		Name: si.Name,
 		Kind: si.Kind,
 	}
 	secretClient, err := mgr.Get(ctx, storeRef, ps.GetNamespace(), nil)
 	if err != nil {
-		return out, fmt.Errorf("could not get secrets client for store %v: %w", si.Name, err)
+		return out, attempted, fmt.Errorf("could not get secrets client for store %v: %w", si.Name, err)
 	}
 
 	storeSecret := secret.DeepCopy()
 
 	filteredDataTo, err := filterDataToForStore(ps.Spec.DataTo, si.Name, si.Kind, si.Labels)
 	if err != nil {
-		return out, fmt.Errorf("failed to filter dataTo: %w", err)
+		return out, attempted, fmt.Errorf("failed to filter dataTo: %w", err)
 	}
 
 	dataToEntries, bundleOverrides, err := r.expandDataTo(storeSecret, filteredDataTo)
 	if err != nil {
-		return out, fmt.Errorf("failed to expand dataTo: %w", err)
+		return out, attempted, fmt.Errorf("failed to expand dataTo: %w", err)
 	}
 
 	allData, err := mergeDataEntries(dataToEntries, ps.Spec.Data, storeSecret)
 	if err != nil {
-		return out, fmt.Errorf("failed to merge data entries: %w", err)
+		return out, attempted, fmt.Errorf("failed to merge data entries: %w", err)
 	}
 
 	originalStoreSecretData := storeSecret.Data
 
-	continueOnFailure := ps.Spec.FailurePolicy == esapi.PushSecretFailurePolicyFailContinue
-	var entryErrs []error
 	for _, data := range allData {
+		attempted[storeKey][statusRef(data)] = data
 		params := pushEntryParams{
 			data:         data,
 			updatePolicy: ps.Spec.UpdatePolicy,
@@ -660,32 +732,23 @@ func (r *Reconciler) handlePushSecretDataForStore(
 			storeName:    si.Name,
 		}
 		if err := r.pushSecretEntry(ctx, secretClient, storeSecret, params); err != nil {
-			if !continueOnFailure || errors.Is(err, locks.ErrConflict) {
-				return out, err
-			}
-			// FailContinue: log the failure by entry reference (never
-			// secret values) and keep attempting the remaining entries.
-			// The collected error is a Safe summary of references plus
-			// safe detail only, so it can be published to the status
-			// condition; the raw error stays in the log line above.
 			detail := ctrlutil.SafeMessage(err)
 			if detail == "" {
 				detail = errFailedSetSecret
 			}
-			r.Log.Error(errors.New(detail), "failed to push entry; continuing with remaining entries",
-				"secretKey", data.GetSecretKey(), "remoteKey", data.GetRemoteKey(),
-				"property", data.GetProperty(), "store", si.Name)
-			entryErrs = append(entryErrs, ctrlutil.Safe(fmt.Errorf(
+			vetted := ctrlutil.Safe(fmt.Errorf(
 				"remoteKey %q property %q secretKey %q store %q: %s",
-				data.GetRemoteKey(), data.GetProperty(), data.GetSecretKey(), si.Name, detail)))
-			continue
+				data.GetRemoteKey(), data.GetProperty(), data.GetSecretKey(), si.Name, detail))
+			if tracker.handleError(err, vetted, r.Log, "failed to push entry; continuing with remaining entries",
+				"secretKey", data.GetSecretKey(), "remoteKey", data.GetRemoteKey(),
+				"property", data.GetProperty(), "store", si.Name) {
+				continue
+			}
+			return out, attempted, err
 		}
 		out[storeKey][statusRef(data)] = data
 	}
-	if len(entryErrs) > 0 {
-		return out, errors.Join(entryErrs...)
-	}
-	return out, nil
+	return out, attempted, nil
 }
 
 // pushEntryParams groups the parameters for pushSecretEntry to keep the

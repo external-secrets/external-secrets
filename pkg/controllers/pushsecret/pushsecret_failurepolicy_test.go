@@ -31,6 +31,7 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
+	"github.com/external-secrets/external-secrets/runtime/util/locks"
 )
 
 var errBoomForTest = errors.New("boom-provider")
@@ -290,5 +291,76 @@ func TestPushSecretFailurePolicyStoreLevelFailureNamesStore(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("vetted messages should identify the failed store, got %v", msgs)
+	}
+}
+
+func TestPushSecretFailurePolicyConflictContinues(t *testing.T) {
+	fakeProvider.Reset()
+	var calls atomic.Int32
+	fakeProvider.WithSetSecretFn(func() error {
+		if calls.Add(1) == 1 {
+			return locks.ErrConflict
+		}
+		return nil
+	})
+	defer fakeProvider.Reset()
+
+	r, stores, mgr, ps, secret := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, []esapi.PushSecretData{
+		failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		failurePolicyData(failurePolicyOtherKey, failurePolicyOtherPath),
+		failurePolicyData(failurePolicySecretKey, "path/to/third"),
+	})
+
+	_, err := r.PushSecretToProviders(context.Background(), stores, ps, secret, mgr)
+	if !errors.Is(err, locks.ErrConflict) {
+		t.Fatalf("expected aggregated conflict error, got %v", err)
+	}
+	if calls.Load() != 3 {
+		t.Errorf("expected all 3 entries to be attempted after a conflict, got %d", calls.Load())
+	}
+	pushed := fakeProvider.GetPushSecretData()
+	for _, key := range []string{failurePolicyGoodPath, failurePolicyOtherPath, "path/to/third"} {
+		if _, ok := pushed[key]; !ok {
+			t.Errorf("expected later entry %q to be attempted after a conflict, got %v", key, pushed)
+		}
+	}
+}
+
+func TestPushSecretFailurePolicyCleanupKeepsFailedAndDeletesRemoved(t *testing.T) {
+	fakeProvider.Reset()
+	var deletes atomic.Int32
+	fakeProvider.WithDeleteSecretFn(func() error {
+		deletes.Add(1)
+		return nil
+	})
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyDelete
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			"path/to/removed":        failurePolicyData(failurePolicySecretKey, "path/to/removed"),
+			failurePolicyMissingPath: failurePolicyData(failurePolicyMissingKey, failurePolicyMissingPath),
+		},
+	}
+	desired := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath:    failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+			failurePolicyMissingPath: failurePolicyData(failurePolicyMissingKey, failurePolicyMissingPath),
+		},
+	}
+
+	out, err := r.DeleteSecretFromProviders(context.Background(), &ps, desired, mgr)
+	if err != nil {
+		t.Fatalf("unexpected cleanup error: %v", err)
+	}
+	if deletes.Load() != 1 {
+		t.Errorf("expected only the removed entry to be deleted, got %d deletions", deletes.Load())
+	}
+	if _, ok := out[failurePolicyStoreKey][failurePolicyMissingPath]; !ok {
+		t.Errorf("failed entry must be kept in synced state, got %v", out[failurePolicyStoreKey])
+	}
+	if _, ok := out[failurePolicyStoreKey]["path/to/removed"]; ok {
+		t.Errorf("removed entry must not remain in synced state, got %v", out[failurePolicyStoreKey])
 	}
 }
