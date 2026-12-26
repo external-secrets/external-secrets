@@ -76,6 +76,19 @@ const (
 	PushSecretDeletionPolicyNone PushSecretDeletionPolicy = "None"
 )
 
+// PushSecretFailurePolicy defines how a PushSecret handles a failed entry push.
+// +kubebuilder:validation:Enum=FailFast;FailContinue
+type PushSecretFailurePolicy string
+
+const (
+	// PushSecretFailurePolicyFailFast stops pushing at the first failed entry.
+	// This is the default and preserves the historical behavior.
+	PushSecretFailurePolicyFailFast PushSecretFailurePolicy = "FailFast"
+	// PushSecretFailurePolicyFailContinue attempts every entry even if an
+	// earlier entry failed. The PushSecret still reports failure afterwards.
+	PushSecretFailurePolicyFailContinue PushSecretFailurePolicy = "FailContinue"
+)
+
 // PushSecretConversionStrategy defines how secret values are converted when pushed to providers.
 // +kubebuilder:validation:Enum=None;ReverseUnicode
 type PushSecretConversionStrategy string
@@ -104,6 +117,13 @@ type PushSecretSpec struct {
 	// +kubebuilder:default="None"
 	// +optional
 	DeletionPolicy PushSecretDeletionPolicy `json:"deletionPolicy,omitempty"`
+
+	// FailurePolicy defines how entry push failures are handled.
+	// FailFast (the default) stops at the first failed entry.
+	// FailContinue attempts every entry and still reports failure if any entry failed.
+	// +kubebuilder:default="FailFast"
+	// +optional
+	FailurePolicy PushSecretFailurePolicy `json:"failurePolicy,omitempty"`
 
 	// The Secret Selector (k8s source) for the Push Secret
 	Selector PushSecretSelector `json:"selector"`

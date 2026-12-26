@@ -5,6 +5,8 @@ The update behavior of `PushSecret` is controlled by `spec.updatePolicy`. The de
 
 By default, the secret created in the secret provided will not be deleted even after deleting the `PushSecret`, unless you set `spec.deletionPolicy` to `Delete`.
 
+How a failed entry push affects the remaining entries is controlled by `spec.failurePolicy`. The default `FailFast` stops at the first failed entry, preserving the historical behavior. With `FailContinue`, every entry is attempted: each failure is logged by entry reference (secret values are never logged), entries that succeed are recorded in `status.syncedPushSecrets`, and the `PushSecret` still reports `Ready=False` with the failed entry references in the condition message. Failed entries are retried by normal reconciliation. This isolates one bad entry (for example a certificate rejected by a provider policy) from the rest of a multi-entry `PushSecret` without hiding the failure.
+
 When a `PushSecret` changes a remote key from a whole-secret entry to `property` entries, the old entry is not deleted, since that would also delete the properties just pushed. Property pushes merge into the existing value, so keys from the old secret that no new property overwrites can stay in the provider. They are no longer tracked in `status.syncedPushSecrets`, so on providers that delete single properties, such as Vault, deleting the `PushSecret` with `spec.deletionPolicy=Delete` does not remove them either.
 
 

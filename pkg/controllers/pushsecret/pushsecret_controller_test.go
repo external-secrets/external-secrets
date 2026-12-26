@@ -1309,6 +1309,127 @@ var _ = Describe("PushSecret controller", func() {
 		}
 	}
 	// if target Secret name is not specified it should use the ExternalSecret name.
+	failContinueAttemptsRemainingEntries := func(tc *testCase) {
+		tc.pushsecret.Spec.FailurePolicy = v1alpha1.PushSecretFailurePolicyFailContinue
+		tc.secret.Data[otherKey] = []byte(otherVal)
+		tc.pushsecret.Spec.Data = []v1alpha1.PushSecretData{
+			{
+				Match: v1alpha1.PushSecretMatch{
+					SecretKey: "unexisting",
+					RemoteRef: v1alpha1.PushSecretRemoteRef{
+						RemoteKey: "path/to/missing",
+					},
+				},
+			},
+			{
+				Match: v1alpha1.PushSecretMatch{
+					SecretKey: defaultKey,
+					RemoteRef: v1alpha1.PushSecretRemoteRef{
+						RemoteKey: defaultPath,
+					},
+				},
+			},
+			{
+				Match: v1alpha1.PushSecretMatch{
+					SecretKey: otherKey,
+					RemoteRef: v1alpha1.PushSecretRemoteRef{
+						RemoteKey: otherPath,
+					},
+				},
+			},
+		}
+		tc.assert = func(ps *v1alpha1.PushSecret, _ *v1.Secret) bool {
+			updatedPS := &v1alpha1.PushSecret{}
+			psKey := types.NamespacedName{Name: PushSecretName, Namespace: PushSecretNamespace}
+			Eventually(func() bool {
+				By("checking remaining entries were pushed despite the first entry failing")
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				setSecretArgs := fakeProvider.GetPushSecretData()
+				if _, ok := setSecretArgs[defaultPath]; !ok {
+					return false
+				}
+				if _, ok := setSecretArgs[otherPath]; !ok {
+					return false
+				}
+				if _, ok := setSecretArgs["path/to/missing"]; ok {
+					return false
+				}
+				By("checking the PushSecret still reports failure with the failed entry reference")
+				expected := v1alpha1.PushSecretStatusCondition{
+					Type:    v1alpha1.PushSecretReady,
+					Status:  v1.ConditionFalse,
+					Reason:  v1alpha1.ReasonErrored,
+					Message: `set secret failed: remoteKey "path/to/missing" property "" secretKey "unexisting" store "test-store": secret key unexisting does not exist`,
+				}
+				if !checkCondition(updatedPS.Status, expected) {
+					return false
+				}
+				By("checking succeeded entries are retained in status")
+				synced := updatedPS.Status.SyncedPushSecrets[fmt.Sprintf(storePrefixTemplate, PushSecretStore)]
+				if _, ok := synced[defaultPath]; !ok {
+					return false
+				}
+				if _, ok := synced[otherPath]; !ok {
+					return false
+				}
+				_, ok := synced["path/to/missing"]
+				return !ok
+			}, time.Second*10, time.Second).Should(BeTrue())
+			return true
+		}
+	}
+	// if target Secret name is not specified it should use the ExternalSecret name.
+	failFastStopsAtFirstFailure := func(tc *testCase) {
+		tc.pushsecret.Spec.FailurePolicy = v1alpha1.PushSecretFailurePolicyFailFast
+		tc.pushsecret.Spec.Data = []v1alpha1.PushSecretData{
+			{
+				Match: v1alpha1.PushSecretMatch{
+					SecretKey: "unexisting",
+					RemoteRef: v1alpha1.PushSecretRemoteRef{
+						RemoteKey: "path/to/missing",
+					},
+				},
+			},
+			{
+				Match: v1alpha1.PushSecretMatch{
+					SecretKey: defaultKey,
+					RemoteRef: v1alpha1.PushSecretRemoteRef{
+						RemoteKey: defaultPath,
+					},
+				},
+			},
+		}
+		tc.assert = func(ps *v1alpha1.PushSecret, _ *v1.Secret) bool {
+			updatedPS := &v1alpha1.PushSecret{}
+			psKey := types.NamespacedName{Name: PushSecretName, Namespace: PushSecretNamespace}
+			Eventually(func() bool {
+				By("checking the PushSecret reports the first failure")
+				if err := k8sClient.Get(context.Background(), psKey, updatedPS); err != nil {
+					return false
+				}
+				expected := v1alpha1.PushSecretStatusCondition{
+					Type:    v1alpha1.PushSecretReady,
+					Status:  v1.ConditionFalse,
+					Reason:  v1alpha1.ReasonErrored,
+					Message: "set secret failed: secret key unexisting does not exist",
+				}
+				if !checkCondition(updatedPS.Status, expected) {
+					return false
+				}
+				By("checking later entries were not attempted")
+				if len(fakeProvider.GetPushSecretData()) != 0 {
+					return false
+				}
+				synced := updatedPS.Status.SyncedPushSecrets[fmt.Sprintf(storePrefixTemplate, PushSecretStore)]
+				_, ok := synced[defaultPath]
+				return !ok
+			}, time.Second*10, time.Second).Should(BeTrue())
+			return true
+		}
+	}
+	// if target Secret name is not specified it should use the ExternalSecret name.
 	newClientFail := func(tc *testCase) {
 		fakeProvider.WithNew(func(_ context.Context, _ esv1.GenericStore, _ client.Client, _ string) (esv1.SecretsClient, error) {
 			return nil, errors.New("boom")
@@ -2439,6 +2560,8 @@ var _ = Describe("PushSecret controller", func() {
 		Entry("should fail if Secret is not created", failNoSecret),
 		Entry("should fail if Secret Key does not exist", failNoSecretKey),
 		Entry("should fail if SetSecret fails", setSecretFail),
+		Entry("should attempt remaining entries and still report failure with FailurePolicy=FailContinue", failContinueAttemptsRemainingEntries),
+		Entry("should stop at the first failure with FailurePolicy=FailFast", failFastStopsAtFirstFailure),
 		Entry("should fail if no valid SecretStore", failNoSecretStore),
 		Entry("should fail if no valid ClusterSecretStore", failNoClusterStore),
 		Entry("should fail if NewClient fails", newClientFail),
