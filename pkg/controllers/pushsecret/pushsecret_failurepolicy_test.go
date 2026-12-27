@@ -22,15 +22,18 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/record"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esapi "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
+	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/util/locks"
 )
 
@@ -318,6 +321,9 @@ func TestPushSecretFailurePolicyConflictContinues(t *testing.T) {
 	if calls.Load() != 3 {
 		t.Errorf("expected all 3 entries to be attempted after a conflict, got %d", calls.Load())
 	}
+	if msgs := strings.Join(pushErrorMessages(err), "; "); !strings.Contains(msgs, failurePolicyGoodPath) {
+		t.Errorf("conflict should retain the vetted entry reference, got %q", msgs)
+	}
 	pushed := fakeProvider.GetPushSecretData()
 	for _, key := range []string{failurePolicyGoodPath, failurePolicyOtherPath, "path/to/third"} {
 		if _, ok := pushed[key]; !ok {
@@ -362,5 +368,61 @@ func TestPushSecretFailurePolicyCleanupKeepsFailedAndDeletesRemoved(t *testing.T
 	}
 	if _, ok := out[failurePolicyStoreKey]["path/to/removed"]; ok {
 		t.Errorf("removed entry must not remain in synced state, got %v", out[failurePolicyStoreKey])
+	}
+}
+
+func TestPushSecretFailurePolicyFinishReconcilePersistsCleanupState(t *testing.T) {
+	fakeProvider.Reset()
+	var deletes atomic.Int32
+	fakeProvider.WithDeleteSecretFn(func() error {
+		deletes.Add(1)
+		return nil
+	})
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	r.recorder = record.NewFakeRecorder(10)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyDelete
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			"path/to/removed":  failurePolicyData(failurePolicySecretKey, "path/to/removed"),
+			"path/to/previous": failurePolicyData(failurePolicySecretKey, "path/to/previous"),
+		},
+	}
+	synced := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		},
+	}
+	attempted := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath:    failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+			failurePolicyMissingPath: failurePolicyData(failurePolicyMissingKey, failurePolicyMissingPath),
+			"path/to/previous":       failurePolicyData(failurePolicySecretKey, "path/to/previous"),
+		},
+	}
+	tracker := newPushFailureTracker(esapi.PushSecretFailurePolicyFailContinue)
+	tracker.handleError(errBoomForTest,
+		ctrlutil.Safe(errors.New(`remoteKey "path/to/missing" store "test-store": set secret failed`)),
+		logr.Discard(), "failed to push entry")
+
+	if _, err := r.finishReconcile(context.Background(), &ps, mgr, time.Now(), time.Minute, synced, attempted, tracker); err == nil {
+		t.Fatal("expected aggregated error to be returned")
+	}
+	if deletes.Load() != 1 {
+		t.Errorf("expected only the removed entry to be deleted, got %d", deletes.Load())
+	}
+	status := ps.Status.SyncedPushSecrets[failurePolicyStoreKey]
+	if _, ok := status[failurePolicyGoodPath]; !ok {
+		t.Errorf("successful entry must be persisted, got %v", status)
+	}
+	if _, ok := status["path/to/previous"]; !ok {
+		t.Errorf("previous surviving entry must be persisted, got %v", status)
+	}
+	if _, ok := status["path/to/removed"]; ok {
+		t.Errorf("deleted entry must be removed from status, got %v", status)
+	}
+	if _, ok := status[failurePolicyMissingPath]; ok {
+		t.Errorf("attempted-only failed entry must not be stored, got %v", status)
 	}
 }

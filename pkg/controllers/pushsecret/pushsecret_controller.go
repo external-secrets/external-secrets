@@ -346,7 +346,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 				log.Info("retry to acquire lock to update the secret later", "error", err)
 				return ctrl.Result{Requeue: true}, nil
 			}
-			totalSecrets := mergeSecretState(syncedSecrets, ps.Status.SyncedPushSecrets)
+			totalSecrets := mergeSecretState(allSyncedSecrets, ps.Status.SyncedPushSecrets)
 			r.markAsFailed(errFailedSetSecret, err, &ps, totalSecrets)
 			return ctrl.Result{}, err
 		}
@@ -366,20 +366,21 @@ func (r *Reconciler) finishReconcile(
 	tracker *pushFailureTracker,
 ) (ctrl.Result, error) {
 	aggregated := tracker.aggregated()
-	if aggregated != nil {
-		r.reportPushFailure(ps, aggregated, synced)
-	}
+	statusState := mergeSecretState(synced, ps.Status.SyncedPushSecrets)
 
 	if !tracker.cleanupBlocked && ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
 		desired := mergeSecretState(attempted, synced)
-		badSyncState, err := r.DeleteSecretFromProviders(ctx, ps, desired, mgr)
+		cleaned, err := r.DeleteSecretFromProviders(ctx, ps, desired, mgr)
 		if err != nil {
-			r.markAsFailed("failed to delete secrets from provider", err, ps, badSyncState)
+			r.markAsFailed("failed to delete secrets from provider", err, ps,
+				syncedAfterCleanup(synced, ps.Status.SyncedPushSecrets, cleaned))
 			return ctrl.Result{}, err
 		}
+		statusState = syncedAfterCleanup(synced, ps.Status.SyncedPushSecrets, cleaned)
 	}
 
 	if aggregated != nil {
+		r.reportPushFailure(ps, aggregated, statusState)
 		if tracker.conflict {
 			return ctrl.Result{Requeue: true}, aggregated
 		}
@@ -389,7 +390,7 @@ func (r *Reconciler) finishReconcile(
 		return ctrl.Result{Requeue: true}, nil
 	}
 
-	r.markAsDone(ps, synced, start)
+	r.markAsDone(ps, statusState, start)
 	return ctrl.Result{RequeueAfter: refreshInt}, nil
 }
 
@@ -489,9 +490,22 @@ func (r *Reconciler) setSecrets(ps *esapi.PushSecret, status esapi.SyncedPushSec
 // failed entry. Safe-marked errors contribute their summary text (entry
 // references and safe detail); anything else contributes only the generic
 // failure text, mirroring how markAsFailed treats unmarked provider errors.
+type vettedConflictError struct {
+	vetted   error
+	conflict error
+}
+
+func (e *vettedConflictError) Error() string { return e.vetted.Error() }
+func (e *vettedConflictError) Unwrap() []error {
+	return []error{e.vetted, e.conflict}
+}
+
 func pushErrorMessages(err error) []string {
 	if err == nil {
 		return nil
+	}
+	if vc, ok := err.(*vettedConflictError); ok {
+		return pushErrorMessages(vc.vetted)
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		var msgs []string
@@ -530,7 +544,11 @@ func (t *pushFailureTracker) handleError(
 	case esapi.PushSecretFailurePolicyFailContinue:
 		if errors.Is(err, locks.ErrConflict) {
 			t.conflict = true
-			t.errs = append(t.errs, err)
+			if vetted != nil {
+				t.errs = append(t.errs, &vettedConflictError{vetted: vetted, conflict: err})
+			} else {
+				t.errs = append(t.errs, err)
+			}
 		} else {
 			if vetted == nil {
 				vetted = ctrlutil.Safe(fmt.Errorf("%s", strings.Join(pushErrorMessages(err), "; ")))
@@ -551,10 +569,9 @@ func (t *pushFailureTracker) aggregated() error {
 	return errors.Join(t.errs...)
 }
 
-func (r *Reconciler) reportPushFailure(ps *esapi.PushSecret, aggregated error, synced esapi.SyncedPushSecretsMap) {
+func (r *Reconciler) reportPushFailure(ps *esapi.PushSecret, aggregated error, statusState esapi.SyncedPushSecretsMap) {
 	summary := ctrlutil.Safe(fmt.Errorf("%s", strings.Join(pushErrorMessages(aggregated), "; ")))
-	totalSecrets := mergeSecretState(synced, ps.Status.SyncedPushSecrets)
-	r.markAsFailed(errFailedSetSecret, summary, ps, totalSecrets)
+	r.markAsFailed(errFailedSetSecret, summary, ps, statusState)
 }
 
 func mergeSecretState(newMap, old esapi.SyncedPushSecretsMap) esapi.SyncedPushSecretsMap {
@@ -569,6 +586,28 @@ func mergeSecretState(newMap, old esapi.SyncedPushSecretsMap) esapi.SyncedPushSe
 			out[k] = make(map[string]esapi.PushSecretData)
 		}
 		maps.Insert(out[k], maps.All(v))
+	}
+	return out
+}
+
+// syncedAfterCleanup combines successful pushes with previously synced entries
+// that survived cleanup. It excludes attempted-only entries (never written) and
+// drops previous entries that cleanup deleted.
+func syncedAfterCleanup(
+	synced esapi.SyncedPushSecretsMap,
+	oldStatus esapi.SyncedPushSecretsMap,
+	cleaned esapi.SyncedPushSecretsMap,
+) esapi.SyncedPushSecretsMap {
+	out := mergeSecretState(synced, oldStatus)
+	for storeName, oldData := range oldStatus {
+		cleanedData := cleaned[storeName]
+		for entry := range oldData {
+			if _, ok := cleanedData[entry]; !ok {
+				if data, exists := out[storeName]; exists {
+					delete(data, entry)
+				}
+			}
+		}
 	}
 	return out
 }
