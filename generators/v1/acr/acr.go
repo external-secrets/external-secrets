@@ -402,9 +402,11 @@ func resolveAudience(custom, defaultAudience string) string {
 }
 
 // workloadIdentityDefaultAudience returns the default audience for workload
-// identity in canonical form. It preserves the scope this path has always
-// requested: the service management endpoint of the cloud environment with
-// the "/.default" suffix. Note that this endpoint differs from the token
+// identity. It preserves byte-for-byte the scope this path has always
+// requested: the service management endpoint of the cloud environment (which
+// itself ends in "/") with "/.default" appended, exactly as
+// keyvault.NewTokenProvider appended it to the bare endpoint before. Note
+// that this endpoint differs from the token
 // audience used by the managed identity and service principal paths (see
 // audienceForType), although both are Azure Resource Manager audiences.
 // For Azure Stack Cloud the endpoint is empty (unsupported), and the empty
@@ -414,7 +416,7 @@ func workloadIdentityDefaultAudience(envType esv1.AzureEnvironmentType) string {
 	if endpoint == "" {
 		return ""
 	}
-	return endpoint + ".default"
+	return endpoint + "/.default"
 }
 
 func audienceForType(t esv1.AzureEnvironmentType) string {

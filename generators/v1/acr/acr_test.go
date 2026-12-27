@@ -229,7 +229,10 @@ func TestResolveAudience(t *testing.T) {
 		envType esv1.AzureEnvironmentType
 		// want is the audience for the managed identity and service
 		// principal paths, wantWorkloadIdentity for workload identity.
-		// The defaults differ per path and must not change.
+		// The defaults differ per path and must not change. The workload
+		// identity defaults keep the double slash produced by appending
+		// "/.default" to an endpoint that already ends in "/", matching
+		// the scope requested before the audience option existed.
 		want                 string
 		wantWorkloadIdentity string
 	}{
@@ -237,31 +240,31 @@ func TestResolveAudience(t *testing.T) {
 			name:                 "public cloud default",
 			envType:              esv1.AzureEnvironmentPublicCloud,
 			want:                 "https://management.azure.com/.default",
-			wantWorkloadIdentity: "https://management.core.windows.net/.default",
+			wantWorkloadIdentity: "https://management.core.windows.net//.default",
 		},
 		{
 			name:                 "empty environment type defaults to public cloud",
 			envType:              "",
 			want:                 "https://management.azure.com/.default",
-			wantWorkloadIdentity: "https://management.core.windows.net/.default",
+			wantWorkloadIdentity: "https://management.core.windows.net//.default",
 		},
 		{
 			name:                 "us government cloud default",
 			envType:              esv1.AzureEnvironmentUSGovernmentCloud,
 			want:                 "https://management.usgovcloudapi.net/.default",
-			wantWorkloadIdentity: "https://management.core.usgovcloudapi.net/.default",
+			wantWorkloadIdentity: "https://management.core.usgovcloudapi.net//.default",
 		},
 		{
 			name:                 "china cloud default",
 			envType:              esv1.AzureEnvironmentChinaCloud,
 			want:                 "https://management.chinacloudapi.cn/.default",
-			wantWorkloadIdentity: "https://management.core.chinacloudapi.cn/.default",
+			wantWorkloadIdentity: "https://management.core.chinacloudapi.cn//.default",
 		},
 		{
 			name:                 "german cloud default",
 			envType:              esv1.AzureEnvironmentGermanCloud,
 			want:                 "https://management.microsoftazure.de/.default",
-			wantWorkloadIdentity: "https://management.core.cloudapi.de/.default",
+			wantWorkloadIdentity: "https://management.core.cloudapi.de//.default",
 		},
 		{
 			name:                 "azure stack cloud has no default audience",
@@ -295,7 +298,7 @@ func TestResolveAudience(t *testing.T) {
 			custom:               " ",
 			envType:              esv1.AzureEnvironmentPublicCloud,
 			want:                 "https://management.azure.com/.default",
-			wantWorkloadIdentity: "https://management.core.windows.net/.default",
+			wantWorkloadIdentity: "https://management.core.windows.net//.default",
 		},
 	}
 	for _, tt := range tests {
