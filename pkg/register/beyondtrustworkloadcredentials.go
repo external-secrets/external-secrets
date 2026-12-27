@@ -21,6 +21,8 @@ package register
 
 import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	beyondtrustworkloadcredentialsgen "github.com/external-secrets/external-secrets/generators/v1/beyondtrustworkloadcredentials"
 	beyondtrustworkloadcredentials "github.com/external-secrets/external-secrets/providers/v1/beyondtrustworkloadcredentials"
 )
 
@@ -31,4 +33,5 @@ func init() {
 		beyondtrustworkloadcredentials.ProviderSpec(),
 		beyondtrustworkloadcredentials.MaintenanceStatus(),
 	)
+	genv1alpha1.Register(beyondtrustworkloadcredentialsgen.Kind(), beyondtrustworkloadcredentialsgen.NewGenerator())
 }

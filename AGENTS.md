@@ -136,8 +136,9 @@ Maintenance values: `MaintenanceStatusMaintained`, `NotMaintained`, `Deprecated`
 
 ## Adding a Generator
 
-A generator is its own Go module under `generators/v1/<name>/`. Generators are **v1alpha1 only** and are
-**unconditionally compiled** into the binary (no build tags, unlike providers).
+A generator is its own Go module under `generators/v1/<name>/`. Generators are **v1alpha1 only**.
+A generator that imports a provider module is compiled in with that provider's build tag; all others are always
+compiled in.
 
 The repo ships a scaffold: `esoctl bootstrap generator --name <Name>` (`cmd/esoctl/generator/bootstrap.go`).
 Run it first; the manual steps below are the audit checklist for what it produced and what it skipped.
@@ -209,7 +210,7 @@ No generator currently uses `runtime/cache.Must` style client caching.
 ### Registration
 
 Generator package exports two symbols: `NewGenerator() genv1alpha1.Generator` and `Kind() string`. Registration lives in
-`pkg/register/generators.go`:
+`pkg/register/generators.go`, or in the provider's `pkg/register/<provider>.go` if the generator imports a provider module:
 
 ```go
 import (
@@ -242,6 +243,8 @@ pattern, but expect to be the first.
 
 ### Manual checklist after bootstrap
 
+- If the generator imports a provider module, move its registration from `pkg/register/generators.go` to
+  `pkg/register/<provider>.go`.
 - ClusterRole rules in `deploy/charts/external-secrets/templates/rbac.yaml` for any new resources the generator reads.
 - Docs page + snippets.
 - mkdocs nav entry.

@@ -21,10 +21,13 @@ package register
 
 import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	gcr "github.com/external-secrets/external-secrets/generators/v1/gcr"
 	gcp "github.com/external-secrets/external-secrets/providers/v1/gcp/secretmanager"
 )
 
 func init() {
 	// Register gcp provider
 	esv1.Register(gcp.NewProvider(), gcp.ProviderSpec(), gcp.MaintenanceStatus())
+	genv1alpha1.Register(gcr.Kind(), gcr.NewGenerator())
 }
