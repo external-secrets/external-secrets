@@ -536,11 +536,11 @@ func (pm *ParameterStore) GetSecret(ctx context.Context, ref esv1.ExternalSecret
 	if err != nil {
 		return nil, awsutil.SanitizeErr(err)
 	}
-	if ref.Property == "" {
-		if out.Parameter.Value != nil {
-			return []byte(*out.Parameter.Value), nil
-		}
+	if out == nil || out.Parameter == nil || out.Parameter.Value == nil {
 		return nil, fmt.Errorf("invalid secret received. parameter value is nil for key: %s", ref.Key)
+	}
+	if ref.Property == "" {
+		return []byte(*out.Parameter.Value), nil
 	}
 	idx := strings.Index(ref.Property, ".")
 	if idx > -1 {

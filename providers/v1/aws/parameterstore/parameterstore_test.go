@@ -851,6 +851,27 @@ func TestGetSecret(t *testing.T) {
 		pstc.expectError = "parameter value is nil for key"
 	}
 
+	// bad case: parameter.Value is nil when extracting a property
+	setParameterValueNilWithProperty := func(pstc *parameterstoreTestCase) {
+		pstc.apiOutput.Parameter.Value = nil
+		pstc.remoteRef.Property = "foo"
+		pstc.expectError = "parameter value is nil for key"
+	}
+
+	// bad case: parameter.Value is nil when extracting a dotted property
+	setParameterValueNilWithDottedProperty := func(pstc *parameterstoreTestCase) {
+		pstc.apiOutput.Parameter.Value = nil
+		pstc.remoteRef.Property = "foo.bar"
+		pstc.expectError = "parameter value is nil for key"
+	}
+
+	// bad case: parameter itself is nil when extracting a property
+	setParameterNilWithProperty := func(pstc *parameterstoreTestCase) {
+		pstc.apiOutput.Parameter = nil
+		pstc.remoteRef.Property = "foo"
+		pstc.expectError = "parameter value is nil for key"
+	}
+
 	// base case: api output return error
 	setAPIError := func(pstc *parameterstoreTestCase) {
 		pstc.apiOutput = &ssm.GetParameterOutput{}
@@ -897,6 +918,9 @@ func TestGetSecret(t *testing.T) {
 		makeValidParameterStoreTestCaseCustom(setMissingProperty),
 		makeValidParameterStoreTestCaseCustom(setPropertyFail),
 		makeValidParameterStoreTestCaseCustom(setParameterValueNil),
+		makeValidParameterStoreTestCaseCustom(setParameterValueNilWithProperty),
+		makeValidParameterStoreTestCaseCustom(setParameterValueNilWithDottedProperty),
+		makeValidParameterStoreTestCaseCustom(setParameterNilWithProperty),
 		makeValidParameterStoreTestCaseCustom(setAPIError),
 		makeValidParameterStoreTestCaseCustom(setExtractPropertyWithDot),
 		makeValidParameterStoreTestCaseCustom(setParameterValueNotFound),
