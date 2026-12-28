@@ -4110,6 +4110,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#deletion-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deletion policy
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5338,6 +5349,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#deletion-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deletion policy
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5515,6 +5537,12 @@ Oracle SecretStore. You can find your compartment and encryption key OCIDs in th
 <span class="w">      </span><span class="nt">encryptionKey</span><span class="p">:</span><span class="w"> </span><span class="c1"># The OCID of the master encryption key that will be used for PushSecret encryption. Must exist in the vault, required when using PushSecrets.</span>
 <span class="w">      </span><span class="nt">principalType</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Workload</span>
 </code></pre></div>
+<h2 id="deletion-policy">Deletion policy</h2>
+<p><code>spec.target.deletionPolicy: Delete</code> and <code>Merge</code> are supported. When OCI Vault returns HTTP 404 for a secret, the provider reports it as missing and the policy applies.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>OCI returns <code>NotAuthorizedOrNotFound</code> (HTTP 404) both when a secret does not exist and when the caller is not allowed to read it. With <code>deletionPolicy: Delete</code>, a policy change that removes read access also deletes the Kubernetes Secret. Keep the default <code>Retain</code> if you would rather keep the Secret when access is lost.</p>
+</div>
 
 
 
