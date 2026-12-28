@@ -18,6 +18,7 @@ package infisical
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -412,6 +413,28 @@ func TestPushSecretOverTLSWithCABundle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, mock.slugLookups)
 	assert.Equal(t, "value", mock.secrets["remote"])
+}
+
+func TestLookupProjectIDAgainstHTTP2ServerWithoutCABundle(t *testing.T) {
+	server := httptest.NewUnstartedServer(newInfisicalMock().handler())
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	p := &Provider{apiScope: &ClientScope{ProjectSlug: "first-project"}}
+	client, err := p.lookupHTTPClient()
+	require.NoError(t, err)
+	t.Cleanup(client.CloseIdleConnections)
+
+	// Trust the test certificate without configuring a CA bundle.
+	transport, ok := client.Transport.(*http.Transport)
+	require.True(t, ok)
+	transport.TLSClientConfig.RootCAs = x509.NewCertPool()
+	transport.TLSClientConfig.RootCAs.AddCert(server.Certificate())
+
+	id, _, err := p.lookupProjectID(context.Background(), client, "", server.URL+"/api/v1/projects/slug/first-project")
+	require.NoError(t, err)
+	assert.Equal(t, testProjectID, id)
 }
 
 func TestResolveProjectIDFallsBackToWorkspaceRoute(t *testing.T) {
