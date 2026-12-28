@@ -1043,6 +1043,27 @@ func TestFetchValueFromMetadata(t *testing.T) {
 			assert.Equal(t, tt.wantT, gotT)
 		})
 	}
+
+	t.Run("type mismatch returns error", func(t *testing.T) {
+		data := &apiextensionsv1.JSON{Raw: []byte(`{"key": 123}`)}
+		got, err := FetchValueFromMetadata[string]("key", data, "def")
+		assert.Error(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("digging across sibling nested maps", func(t *testing.T) {
+		data := &apiextensionsv1.JSON{Raw: []byte(`{"a": {"other": 1}, "b": {"other2": 2}, "c": {"target": "found"}}`)}
+		got, err := FetchValueFromMetadata[string]("target", data, "def")
+		assert.NoError(t, err)
+		assert.Equal(t, "found", got)
+	})
+
+	t.Run("nested type mismatch returns error", func(t *testing.T) {
+		data := &apiextensionsv1.JSON{Raw: []byte(`{"a": {"other": 1}, "b": {"target": 42}}`)}
+		got, err := FetchValueFromMetadata[string]("target", data, "def")
+		assert.Error(t, err)
+		assert.Empty(t, got)
+	})
 }
 
 func TestJSONToSecretDataMap(t *testing.T) {

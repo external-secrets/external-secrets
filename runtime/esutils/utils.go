@@ -602,6 +602,7 @@ func FetchValueFromMetadata[T any](key string, data *apiextensionsv1.JSON, def T
 		if errors.Is(err, errKeyNotFound) {
 			return def, nil
 		}
+		return t, err
 	}
 
 	return v, nil
@@ -619,7 +620,13 @@ func dig[T any](key string, data map[string]any) (t T, _ error) {
 
 	for _, v := range data {
 		if ty, ok := v.(map[string]any); ok {
-			return dig[T](key, ty)
+			res, err := dig[T](key, ty)
+			if err == nil {
+				return res, nil
+			}
+			if !errors.Is(err, errKeyNotFound) {
+				return t, err
+			}
 		}
 	}
 
