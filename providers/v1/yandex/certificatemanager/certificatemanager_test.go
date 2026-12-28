@@ -1008,8 +1008,8 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 }
 
 func fakeIAMTokenCreators(server *client.FakeCertificateManagerServer) ydxcommon.NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, sdk transport.Connector, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificate, clk)
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, sdk transport.Connector, caCertificate []byte) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificate)
 		if err != nil {
 			return nil, err
 		}

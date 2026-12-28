@@ -45,7 +45,6 @@ var _ esv1.Provider = &YandexCloudProvider{}
 // YandexCloudProvider implements the Provider interface for Yandex.Cloud services.
 type YandexCloudProvider struct {
 	logger              logr.Logger
-	clock               clock.Clock
 	adaptInputFunc      AdaptInputFunc
 	newSDK              NewSDKFunc
 	newSecretGetterFunc NewSecretGetterFunc
@@ -67,7 +66,6 @@ func InitYandexCloudProvider(
 ) *YandexCloudProvider {
 	provider := &YandexCloudProvider{
 		logger:              logger,
-		clock:               clock,
 		adaptInputFunc:      adaptInputFunc,
 		newSDK:              newSDK,
 		newSecretGetterFunc: newSecretGetterFunc,
@@ -108,7 +106,6 @@ type NewIAMTokenCreatorFunc func(
 	input *SecretsClientInput,
 	sdk transport.Connector,
 	caCertificate []byte,
-	clk clock.Clock,
 ) (iamtokencreator.Creator, error)
 
 // IamToken represents an authentication token for Yandex Cloud API.
@@ -174,7 +171,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
-	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificateData, p.clock)
+	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificateData)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +196,6 @@ func NewIAMTokenCreator(
 	input *SecretsClientInput,
 	sdk transport.Connector,
 	caCertificate []byte,
-	clk clock.Clock,
 ) (iamtokencreator.Creator, error) {
 	switch {
 	case input.Auth.WorkloadIdentity != nil:
@@ -212,7 +208,7 @@ func NewIAMTokenCreator(
 			return nil, err
 		}
 		transport.TLSClientConfig = tlsConf
-		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clk, transport, caCertificate)
+		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clock.NewRealClock(), transport, caCertificate)
 		if err != nil {
 			return nil, err
 		}
