@@ -733,6 +733,17 @@ func (sm *SecretsManager) fetchWithBatch(ctx context.Context, filters []types.Fi
 		if err != nil {
 			return nil, err
 		}
+		if len(it.Errors) > 0 {
+			var batchErrs []error
+			for _, apiErr := range it.Errors {
+				batchErrs = append(batchErrs, fmt.Errorf("secret %s: %s: %s",
+					aws.ToString(apiErr.SecretId),
+					aws.ToString(apiErr.ErrorCode),
+					aws.ToString(apiErr.Message),
+				))
+			}
+			return nil, fmt.Errorf("failed to fetch secrets in batch: %w", errors.Join(batchErrs...))
+		}
 		log.V(1).Info("aws sm findByName found", "secrets", len(it.SecretValues))
 		for _, secret := range it.SecretValues {
 			if matcher != nil && !matcher.MatchName(*secret.Name) {

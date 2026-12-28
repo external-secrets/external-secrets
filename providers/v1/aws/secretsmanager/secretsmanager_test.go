@@ -2230,6 +2230,34 @@ func TestSecretsManagerGetAllSecrets(t *testing.T) {
 			expectedError: "",
 		},
 		{
+			name: "tags: BatchGetSecretValue returns partial per-secret errors",
+			ref: esv1.ExternalSecretFind{
+				Tags: secretTags,
+			},
+			secretName:    secretName,
+			secretVersion: secretVersion,
+			secretValue:   secretValue,
+			batchGetSecretValueFn: func(_ context.Context, _ *awssm.BatchGetSecretValueInput, _ ...func(*awssm.Options)) (*awssm.BatchGetSecretValueOutput, error) {
+				return &awssm.BatchGetSecretValueOutput{
+					SecretValues: []types.SecretValueEntry{
+						{
+							Name:         new(secretName),
+							SecretString: new(secretValue),
+						},
+					},
+					Errors: []types.APIErrorType{
+						{
+							SecretId:  new("prod/db-pass"),
+							ErrorCode: new("AccessDeniedException"),
+							Message:   new("User is not authorized to perform secretsmanager:GetSecretValue"),
+						},
+					},
+				}, nil
+			},
+			expectedData:  nil,
+			expectedError: "failed to fetch secrets in batch: secret prod/db-pass: AccessDeniedException: User is not authorized to perform secretsmanager:GetSecretValue",
+		},
+		{
 			name: "name and tags: matching secrets found",
 			ref: esv1.ExternalSecretFind{
 				Name: &esv1.FindName{
