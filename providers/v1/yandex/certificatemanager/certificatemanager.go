@@ -18,15 +18,17 @@ limitations under the License.
 package certificatemanager
 
 import (
-	"context"
 	"errors"
+	"time"
 
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/certificatemanager/client"
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
 )
 
 var log = ctrl.Log.WithName("provider").WithName("yandex").WithName("certificatemanager")
@@ -72,20 +74,20 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 	}, nil
 }
 
-func newSecretGetter(ctx context.Context, apiEndpoint string, creds ydxcommon.Credentials, caCertificate []byte) (ydxcommon.SecretGetter, error) {
-	grpcClient, err := client.NewGrpcCertificateManagerClient(ctx, apiEndpoint, creds, caCertificate)
-	if err != nil {
-		return nil, err
-	}
-	return newCertificateManagerSecretGetter(grpcClient)
+func newSecretGetter(sdk transport.Connector) (ydxcommon.SecretGetter, error) {
+	return newCertificateManagerSecretGetter(client.NewGrpcCertificateManagerClient(sdk))
 }
 
 // NewProvider creates a new Provider instance.
 func NewProvider() esv1.Provider {
 	return ydxcommon.InitYandexCloudProvider(
 		log,
+		clock.NewRealClock(),
 		adaptInput,
+		ydxcommon.NewSDK,
 		newSecretGetter,
+		ydxcommon.NewIAMTokenCreator,
+		time.Hour,
 	)
 }
 

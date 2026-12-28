@@ -21,16 +21,22 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	certapi "github.com/yandex-cloud/go-genproto/yandex/cloud/certificatemanager/v1"
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/endpoint"
@@ -58,12 +64,14 @@ import (
 type discovery struct {
 	endpoint.UnimplementedApiEndpointServiceServer
 	address string
+	calls   atomic.Int32
 }
 
-func (s discovery) List(ctx context.Context, _ *endpoint.ListApiEndpointsRequest) (*endpoint.ListApiEndpointsResponse, error) {
+func (s *discovery) List(ctx context.Context, _ *endpoint.ListApiEndpointsRequest) (*endpoint.ListApiEndpointsResponse, error) {
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 3*time.Second {
 		return nil, status.Error(codes.FailedPrecondition, "endpoint discovery without a 3s deadline")
 	}
+	s.calls.Add(1)
 	return &endpoint.ListApiEndpointsResponse{Endpoints: []*endpoint.ApiEndpoint{
 		{Id: "iam", Address: s.address},
 		{Id: "lockbox-payload", Address: s.address},
@@ -71,20 +79,37 @@ func (s discovery) List(ctx context.Context, _ *endpoint.ListApiEndpointsRequest
 	}}, nil
 }
 
-func (s discovery) Get(context.Context, *endpoint.GetApiEndpointRequest) (*endpoint.ApiEndpoint, error) {
-	return &endpoint.ApiEndpoint{Address: s.address}, nil
+// connections records the client connection of each request.
+type connections struct {
+	mu    sync.Mutex
+	peers []string
 }
 
+func (c *connections) record(ctx context.Context) {
+	p, _ := peer.FromContext(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.peers = append(c.peers, p.Addr.String())
+}
+
+func (c *connections) distinct() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Compact(slices.Sorted(slices.Values(c.peers)))
+}
+
+// lockboxPayload returns a secret with the caller's authorization header next to the password.
 type lockboxPayload struct {
 	lockapi.UnimplementedPayloadServiceServer
+	connections
 }
 
-func (lockboxPayload) Get(context.Context, *lockapi.GetPayloadRequest) (*lockapi.Payload, error) {
-	entry := &lockapi.Payload_Entry{
-		Key:   "password",
-		Value: &lockapi.Payload_Entry_TextValue{TextValue: "test-password"},
-	}
-	return &lockapi.Payload{Entries: []*lockapi.Payload_Entry{entry}}, nil
+func (s *lockboxPayload) Get(ctx context.Context, _ *lockapi.GetPayloadRequest) (*lockapi.Payload, error) {
+	s.record(ctx)
+	return &lockapi.Payload{Entries: []*lockapi.Payload_Entry{
+		{Key: "password", Value: &lockapi.Payload_Entry_TextValue{TextValue: "test-password"}},
+		{Key: "caller", Value: &lockapi.Payload_Entry_TextValue{TextValue: metadata.ValueFromIncomingContext(ctx, "authorization")[0]}},
+	}}, nil
 }
 
 type certificateContent struct {
@@ -95,22 +120,28 @@ func (certificateContent) Get(context.Context, *certapi.GetCertificateContentReq
 	return &certapi.GetCertificateContentResponse{CertificateChain: []string{"test-certificate"}}, nil
 }
 
-// iamTokens issues the token the fake API accepts and records the connection of each request.
+// iamTokens issues a token named after the service account that signed the JWT.
 type iamTokens struct {
 	iamapi.UnimplementedIamTokenServiceServer
-	mu    sync.Mutex
-	peers []string
+	connections
 }
 
-func (s *iamTokens) Create(ctx context.Context, _ *iamapi.CreateIamTokenRequest) (*iamapi.CreateIamTokenResponse, error) {
+func (s *iamTokens) Create(ctx context.Context, req *iamapi.CreateIamTokenRequest) (*iamapi.CreateIamTokenResponse, error) {
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 5*time.Second {
 		return nil, status.Error(codes.FailedPrecondition, "IAM token request without a 5s deadline")
 	}
-	p, _ := peer.FromContext(ctx)
-	s.mu.Lock()
-	s.peers = append(s.peers, p.Addr.String())
-	s.mu.Unlock()
-	return &iamapi.CreateIamTokenResponse{IamToken: "federated", ExpiresAt: timestamppb.New(time.Now().Add(time.Hour))}, nil
+	s.record(ctx)
+	var claims struct {
+		Issuer string `json:"iss"`
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(req.GetJwt(), ".")[1])
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, err
+	}
+	return &iamapi.CreateIamTokenResponse{IamToken: "iam-" + claims.Issuer, ExpiresAt: timestamppb.New(time.Now().Add(time.Hour))}, nil
 }
 
 func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
@@ -124,7 +155,7 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 	}))
 	t.Cleanup(exchange.Close)
 
-	api, _ := startProviderAPI(t)
+	api := startProviderAPI(t)
 	addr := api.Listener.Addr().String()
 	// The system pool trusts neither test server: caProvider must apply to the API and the token exchange.
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
@@ -227,69 +258,99 @@ func TestWorkloadIdentityRejectsInvalidCAProvider(t *testing.T) {
 	}
 }
 
-func TestAuthorizedKeyTokensReusePooledConnection(t *testing.T) {
-	api, iam := startProviderAPI(t)
+func TestStoresShareConnectionsAndTokens(t *testing.T) {
+	api := startProviderAPI(t)
+	credentials := &corev1.Secret{
+		Name: "credentials", Namespace: "identity",
+		Data: map[string][]byte{"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})},
+	}
+	cloudSAs := []string{"cloud-sa-0", "cloud-sa-1", "cloud-sa-2", "cloud-sa-3"}
+	for _, cloudSA := range cloudSAs {
+		credentials.Data[cloudSA] = authorizedKey(t, cloudSA)
+	}
+	kube := fake.NewClientBuilder().WithObjects(credentials).Build()
+	provider := lockbox.NewProvider()
+
+	const stores = 150
+	open := func(i int, cloudSA string) (esv1.SecretsClient, error) {
+		store := &esv1.SecretStore{Name: fmt.Sprintf("store-%d", i), Namespace: "identity"}
+		store.Spec.Provider = &esv1.SecretStoreProvider{YandexLockbox: &esv1.YandexLockboxProvider{
+			APIEndpoint: api.Listener.Addr().String(),
+			CAProvider:  &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "credentials", Key: "ca.crt"}},
+			Auth:        esv1.YandexAuth{AuthorizedKey: esmeta.SecretKeySelector{Name: "credentials", Key: cloudSA}},
+		}}
+		return provider.NewClient(t.Context(), store, kube, "identity")
+	}
+
+	// The SecretStore and ExternalSecret controllers open the same stores concurrently after a restart.
+	var group sync.WaitGroup
+	for i := range stores {
+		group.Go(func() {
+			client, err := open(i, cloudSAs[i%2])
+			if assert.NoError(t, err) {
+				assert.NoError(t, client.Close(context.Background()))
+			}
+		})
+	}
+	group.Wait()
+	for i := range stores {
+		cloudSA := cloudSAs[i%len(cloudSAs)]
+		client, err := open(i, cloudSA)
+		require.NoError(t, err)
+		data, err := client.GetSecret(t.Context(), esv1.ExternalSecretDataRemoteRef{Key: "resource", Property: "caller"})
+		require.NoError(t, err)
+		require.Equal(t, "Bearer iam-"+cloudSA, string(data), "a store must read with its own identity")
+		require.NoError(t, client.Close(context.Background()))
+	}
+
+	require.EqualValues(t, 1, api.discovery.calls.Load(), "endpoint discovery calls")
+	require.Len(t, api.iam.peers, len(cloudSAs), "IAM token requests")
+	// The first two requests may race to dial (yandex-cloud/go-sdk#55); later ones must not dial again.
+	require.Equal(t, api.iam.peers[2], api.iam.peers[3], "IAM connections")
+	require.Len(t, api.lockbox.distinct(), 1, "Lockbox connections")
+}
+
+func authorizedKey(t *testing.T, cloudSA string) []byte {
+	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	key, err := json.Marshal(&iamkey.Key{
 		Id:         "key",
-		Subject:    &iamkey.Key_ServiceAccountId{ServiceAccountId: "cloud-sa"},
+		Subject:    &iamkey.Key_ServiceAccountId{ServiceAccountId: cloudSA},
 		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(privateKey)})),
 	})
 	require.NoError(t, err)
-	kube := fake.NewClientBuilder().WithObjects(&corev1.Secret{
-		Name: "credentials", Namespace: "identity",
-		Data: map[string][]byte{
-			"key":    key,
-			"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}),
-		},
-	}).Build()
-	store := &esv1.SecretStore{Name: "authorized-key", Namespace: "identity"}
-	store.Spec.Provider = &esv1.SecretStoreProvider{YandexLockbox: &esv1.YandexLockboxProvider{
-		APIEndpoint: api.Listener.Addr().String(),
-		CAProvider:  &esv1.YandexCAProvider{Certificate: esmeta.SecretKeySelector{Name: "credentials", Key: "ca.crt"}},
-		Auth:        esv1.YandexAuth{AuthorizedKey: esmeta.SecretKeySelector{Name: "credentials", Key: "key"}},
-	}}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	client, err := lockbox.NewProvider().NewClient(ctx, store, kube, "identity")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, client.Close(context.Background())) })
-	data, err := client.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: "resource", Property: "password"})
-	require.NoError(t, err)
-	require.Equal(t, "test-password", string(data))
-
-	// Store validation and the first read each request a token. Both must use the SDK's pooled
-	// IAM connection, which Shutdown closes, instead of dialing a connection per token.
-	iam.mu.Lock()
-	defer iam.mu.Unlock()
-	require.Len(t, iam.peers, 2)
-	require.Equal(t, iam.peers[0], iam.peers[1])
+	return key
 }
 
-func startProviderAPI(t *testing.T) (*httptest.Server, *iamTokens) {
+type providerAPI struct {
+	*httptest.Server
+	discovery *discovery
+	iam       *iamTokens
+	lockbox   *lockboxPayload
+}
+
+func startProviderAPI(t *testing.T) *providerAPI {
 	t.Helper()
 	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		if info.FullMethod != "/yandex.cloud.endpoint.ApiEndpointService/List" && info.FullMethod != "/yandex.cloud.iam.v1.IamTokenService/Create" {
 			values := metadata.ValueFromIncomingContext(ctx, "authorization")
-			if len(values) != 1 || values[0] != "Bearer federated" {
-				return nil, status.Error(codes.Unauthenticated, "expected federated IAM token")
+			if len(values) != 1 || (values[0] != "Bearer federated" && !strings.HasPrefix(values[0], "Bearer iam-")) {
+				return nil, status.Error(codes.Unauthenticated, "expected an issued IAM token")
 			}
 		}
 		return handler(ctx, req)
 	}))
-	api := httptest.NewUnstartedServer(server)
+	api := &providerAPI{Server: httptest.NewUnstartedServer(server), iam: &iamTokens{}, lockbox: &lockboxPayload{}}
 	api.EnableHTTP2 = true
-	addr := api.Listener.Addr().String()
-	endpoint.RegisterApiEndpointServiceServer(server, discovery{address: addr})
-	lockapi.RegisterPayloadServiceServer(server, lockboxPayload{})
+	api.discovery = &discovery{address: api.Listener.Addr().String()}
+	endpoint.RegisterApiEndpointServiceServer(server, api.discovery)
+	lockapi.RegisterPayloadServiceServer(server, api.lockbox)
 	certapi.RegisterCertificateContentServiceServer(server, certificateContent{})
-	iam := &iamTokens{}
-	iamapi.RegisterIamTokenServiceServer(server, iam)
+	iamapi.RegisterIamTokenServiceServer(server, api.iam)
 	api.StartTLS()
 	t.Cleanup(api.Close)
 	t.Cleanup(server.Stop)
 
-	return api, iam
+	return api
 }

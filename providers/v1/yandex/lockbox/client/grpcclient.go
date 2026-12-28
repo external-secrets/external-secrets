@@ -21,33 +21,30 @@ import (
 
 	api "github.com/yandex-cloud/go-genproto/yandex/cloud/lockbox/v1"
 	lockboxsdk "github.com/yandex-cloud/go-sdk/services/lockbox/v1"
-	ycsdk "github.com/yandex-cloud/go-sdk/v2"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
+	"google.golang.org/grpc"
 
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
 )
 
 // Real/gRPC implementation of LockboxClient.
 type grpcLockboxClient struct {
-	sdk                  *ycsdk.SDK
 	lockboxPayloadClient lockboxsdk.PayloadClient
 }
 
 // NewGrpcLockboxClient creates a new LockboxClient.
-func NewGrpcLockboxClient(ctx context.Context, apiEndpoint string, creds ydxcommon.Credentials, caCertificate []byte) (LockboxClient, error) {
-	sdk, err := ydxcommon.NewSDK(ctx, apiEndpoint, creds, caCertificate)
-	if err != nil {
-		return nil, err
-	}
-	return &grpcLockboxClient{sdk, lockboxsdk.NewPayloadClient(sdk)}, nil
+func NewGrpcLockboxClient(sdk transport.Connector) LockboxClient {
+	return &grpcLockboxClient{lockboxsdk.NewPayloadClient(sdk)}
 }
 
-func (c *grpcLockboxClient) GetPayloadEntries(ctx context.Context, secretID, versionID string) ([]*api.Payload_Entry, error) {
+func (c *grpcLockboxClient) GetPayloadEntries(ctx context.Context, iamToken, secretID, versionID string) ([]*api.Payload_Entry, error) {
 	payload, err := c.lockboxPayloadClient.Get(
 		ctx,
 		&api.GetPayloadRequest{
 			SecretId:  secretID,
 			VersionId: versionID,
 		},
+		grpc.PerRPCCredentials(ydxcommon.PerRPCCredentials{IamToken: iamToken}),
 	)
 	if err != nil {
 		return nil, err
@@ -55,7 +52,7 @@ func (c *grpcLockboxClient) GetPayloadEntries(ctx context.Context, secretID, ver
 	return payload.Entries, nil
 }
 
-func (c *grpcLockboxClient) GetExPayload(ctx context.Context, folderID, name, versionID string) (map[string][]byte, error) {
+func (c *grpcLockboxClient) GetExPayload(ctx context.Context, iamToken, folderID, name, versionID string) (map[string][]byte, error) {
 	request := &api.GetExRequest{
 		Identifier: &api.GetExRequest_FolderAndName{
 			FolderAndName: &api.FolderAndName{
@@ -66,14 +63,14 @@ func (c *grpcLockboxClient) GetExPayload(ctx context.Context, folderID, name, ve
 		VersionId: versionID,
 	}
 
-	response, err := c.lockboxPayloadClient.GetEx(ctx, request)
+	response, err := c.lockboxPayloadClient.GetEx(
+		ctx,
+		request,
+		grpc.PerRPCCredentials(ydxcommon.PerRPCCredentials{IamToken: iamToken}),
+	)
 	if err != nil {
 		return nil, err
 	}
 
 	return response.Entries, nil
-}
-
-func (c *grpcLockboxClient) Close(ctx context.Context) error {
-	return c.sdk.Shutdown(ctx)
 }

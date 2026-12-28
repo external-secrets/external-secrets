@@ -21,33 +21,30 @@ import (
 
 	api "github.com/yandex-cloud/go-genproto/yandex/cloud/certificatemanager/v1"
 	certificatemanagersdk "github.com/yandex-cloud/go-sdk/services/certificatemanager/v1"
-	ycsdk "github.com/yandex-cloud/go-sdk/v2"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
+	"google.golang.org/grpc"
 
 	ydxcommon "github.com/external-secrets/external-secrets/providers/v1/yandex/common"
 )
 
 // Real/gRPC implementation of CertificateManagerClient.
 type grpcCertificateManagerClient struct {
-	sdk                             *ycsdk.SDK
 	certificateContentServiceClient certificatemanagersdk.CertificateContentClient
 }
 
 // NewGrpcCertificateManagerClient creates a new gRPC client for Yandex Certificate Manager.
-func NewGrpcCertificateManagerClient(ctx context.Context, apiEndpoint string, creds ydxcommon.Credentials, caCertificate []byte) (CertificateManagerClient, error) {
-	sdk, err := ydxcommon.NewSDK(ctx, apiEndpoint, creds, caCertificate)
-	if err != nil {
-		return nil, err
-	}
-	return &grpcCertificateManagerClient{sdk, certificatemanagersdk.NewCertificateContentClient(sdk)}, nil
+func NewGrpcCertificateManagerClient(sdk transport.Connector) CertificateManagerClient {
+	return &grpcCertificateManagerClient{certificatemanagersdk.NewCertificateContentClient(sdk)}
 }
 
-func (c *grpcCertificateManagerClient) GetCertificateContent(ctx context.Context, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {
+func (c *grpcCertificateManagerClient) GetCertificateContent(ctx context.Context, iamToken, certificateID, versionID string) (*api.GetCertificateContentResponse, error) {
 	response, err := c.certificateContentServiceClient.Get(
 		ctx,
 		&api.GetCertificateContentRequest{
 			CertificateId: certificateID,
 			VersionId:     versionID,
 		},
+		grpc.PerRPCCredentials(ydxcommon.PerRPCCredentials{IamToken: iamToken}),
 	)
 	if err != nil {
 		return nil, err
@@ -55,7 +52,7 @@ func (c *grpcCertificateManagerClient) GetCertificateContent(ctx context.Context
 	return response, nil
 }
 
-func (c *grpcCertificateManagerClient) GetExCertificateContent(ctx context.Context, folderID, name, versionID string) (*api.GetExCertificateContentResponse, error) {
+func (c *grpcCertificateManagerClient) GetExCertificateContent(ctx context.Context, iamToken, folderID, name, versionID string) (*api.GetExCertificateContentResponse, error) {
 	response, err := c.certificateContentServiceClient.GetEx(
 		ctx,
 		&api.GetExCertificateContentRequest{
@@ -67,13 +64,10 @@ func (c *grpcCertificateManagerClient) GetExCertificateContent(ctx context.Conte
 			},
 			VersionId: versionID,
 		},
+		grpc.PerRPCCredentials(ydxcommon.PerRPCCredentials{IamToken: iamToken}),
 	)
 	if err != nil {
 		return nil, err
 	}
 	return response, nil
-}
-
-func (c *grpcCertificateManagerClient) Close(ctx context.Context) error {
-	return c.sdk.Shutdown(ctx)
 }

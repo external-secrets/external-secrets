@@ -27,65 +27,25 @@ import (
 	endpointpb "github.com/yandex-cloud/go-genproto/yandex/cloud/endpoint"
 	ycsdk "github.com/yandex-cloud/go-sdk/v2"
 	"github.com/yandex-cloud/go-sdk/v2/credentials"
-	"github.com/yandex-cloud/go-sdk/v2/pkg/authentication"
 	"github.com/yandex-cloud/go-sdk/v2/pkg/endpoints"
-	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
 	"github.com/yandex-cloud/go-sdk/v2/pkg/options"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
 	dynamicendpoints "github.com/yandex-cloud/go-sdk/v2/services/endpoints"
-	iamsdk "github.com/yandex-cloud/go-sdk/v2/services/iam/v1"
-	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	grpccreds "google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/protobuf/reflect/protoreflect"
-
-	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
-const (
-	endpointDiscoveryTimeout = 3 * time.Second
-	iamTokenTimeout          = 5 * time.Second
-)
-
-// Credentials selects how the SDK authenticates. With neither field set, the instance service account is used.
-type Credentials struct {
-	AuthorizedKey    *iamkey.Key
-	WorkloadIdentity *iamtokencreator.WorkloadIdentity
-}
-
-// NewSDK creates a Yandex.Cloud SDK instance bound to the given API endpoint and credentials.
-// The caller owns the SDK and must eventually call Shutdown on it.
-func NewSDK(ctx context.Context, apiEndpoint string, creds Credentials, caCertificate []byte) (*ycsdk.SDK, error) {
-	tlsConf, err := tlsConfig(caCertificate)
-	if err != nil {
-		return nil, err
-	}
-
-	var sdkCreds credentials.Credentials
-	switch {
-	case creds.WorkloadIdentity != nil:
-		sdkCreds = creds.WorkloadIdentity
-	case creds.AuthorizedKey != nil:
-		sdkCreds, err = credentials.ServiceAccountKey(creds.AuthorizedKey)
-		if err != nil {
-			return nil, err
-		}
-	default:
-		sdkCreds = credentials.InstanceServiceAccount()
-	}
-
+// NewSDK connects to the given API endpoint. The SDK resolves service endpoints and pools connections,
+// but does not authenticate: stores with different identities share it, so each call brings its own IAM token.
+func NewSDK(ctx context.Context, apiEndpoint string, tlsConf *tls.Config) (transport.Connector, error) {
 	resolver, err := newEndpointsResolver(ctx, apiEndpoint, tlsConf)
 	if err != nil {
 		return nil, err
 	}
-
-	// The SDK's default authenticator dials a new IAM connection for every token and never closes it.
-	// Request tokens over the SDK's own pool instead, which Shutdown closes.
-	iamConn := &sdkConnector{}
-	auth := timeoutAuthenticator{authentication.NewAuthenticator(zap.NewNop(), sdkCreds, iamsdk.NewIamTokenClient(iamConn))}
-	sdk, err := ycsdk.Build(ctx,
-		options.WithCredentials(sdkCreds),
-		options.WithAuthenticator(auth),
+	return ycsdk.Build(ctx,
+		options.WithCredentials(credentials.NoAuthentication()),
 		options.WithTLSConfig(tlsConf),
 		options.WithEndpointsResolver(resolver),
 		options.WithKeepalive(keepalive.ClientParameters{
@@ -95,37 +55,6 @@ func NewSDK(ctx context.Context, apiEndpoint string, creds Credentials, caCertif
 		}),
 		options.WithCustomDialOptions(grpc.WithUserAgent("external-secrets")),
 	)
-	if err != nil {
-		return nil, err
-	}
-	iamConn.sdk = sdk
-	// Validate the credentials up front so a bad key fails store validation.
-	if _, err := sdk.CreateIAMToken(ctx); err != nil {
-		_ = sdk.Shutdown(ctx)
-		return nil, fmt.Errorf("failed to create IAM token: %w", err)
-	}
-	return sdk, nil
-}
-
-// sdkConnector hands the authenticator the pool of the SDK it is built into.
-type sdkConnector struct {
-	sdk *ycsdk.SDK
-}
-
-func (c *sdkConnector) GetConnection(ctx context.Context, method protoreflect.FullName, opts ...grpc.CallOption) (grpc.ClientConnInterface, error) {
-	return c.sdk.GetConnection(ctx, method, opts...)
-}
-
-// timeoutAuthenticator bounds each IAM token request. The SDK refreshes a token
-// with the context of the call that needs it, which has no deadline of its own.
-type timeoutAuthenticator struct {
-	authentication.Authenticator
-}
-
-func (a timeoutAuthenticator) CreateIAMToken(ctx context.Context) (authentication.IamToken, error) {
-	ctx, cancel := context.WithTimeout(ctx, iamTokenTimeout)
-	defer cancel()
-	return a.Authenticator.CreateIAMToken(ctx)
 }
 
 func tlsConfig(caCertificate []byte) (*tls.Config, error) {
@@ -161,8 +90,6 @@ func newEndpointsResolver(ctx context.Context, apiEndpoint string, tlsConf *tls.
 	}
 	defer func() { _ = conn.Close() }()
 
-	ctx, cancel := context.WithTimeout(ctx, endpointDiscoveryTimeout)
-	defer cancel()
 	resp, err := endpointpb.NewApiEndpointServiceClient(conn).List(ctx, &endpointpb.ListApiEndpointsRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("unable to list API endpoints of %q: %w", apiEndpoint, err)
@@ -198,4 +125,19 @@ func (r *staticEndpointsResolver) Endpoint(_ context.Context, method protoreflec
 		}
 	}
 	return nil, fmt.Errorf("no API endpoint for service %q", method)
+}
+
+// PerRPCCredentials implements the grpc.PerRPCCredentials interface for IAM token authentication.
+type PerRPCCredentials struct {
+	IamToken string
+}
+
+// GetRequestMetadata returns the request metadata to be used in gRPC requests.
+func (t PerRPCCredentials) GetRequestMetadata(_ context.Context, _ ...string) (map[string]string, error) {
+	return map[string]string{"Authorization": "Bearer " + t.IamToken}, nil
+}
+
+// RequireTransportSecurity indicates whether the credentials require transport security.
+func (PerRPCCredentials) RequireTransportSecurity() bool {
+	return true
 }
