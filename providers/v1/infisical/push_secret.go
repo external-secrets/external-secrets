@@ -440,10 +440,12 @@ func (p *Provider) lookupHTTPClient() (*http.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to clone default HTTP transport: %w", err)
 	}
+	// Drop the cloned h2 ALPN offer: this transport only speaks HTTP/1.1 (#7324).
+	transport.TLSClientConfig = &tls.Config{}
 	if p.caCertificate != "" {
 		pool := x509.NewCertPool()
 		if pool.AppendCertsFromPEM([]byte(p.caCertificate)) {
-			transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+			transport.TLSClientConfig.RootCAs = pool
 		}
 	}
 	return &http.Client{Timeout: projectLookupTimeout, Transport: transport}, nil
