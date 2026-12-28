@@ -16,8 +16,8 @@ limitations under the License.
 
 package pushsecret
 
-import "github.com/external-secrets/external-secrets/runtime/template/v2/inline"
+import ctest "github.com/external-secrets/external-secrets/pkg/controllers/commontest"
 
-// testRenderer is the renderer of this package's tests. The inline renderer keeps no state
-// between two sessions, so the tests can share it.
-var testRenderer = inline.New("", "", 0)
+// testRenderer is the renderer of this package's tests: inline, and wasm in the second run of
+// "make test". A renderer keeps no state between two sessions, so the tests can share it.
+var testRenderer = ctest.TemplateRenderer()

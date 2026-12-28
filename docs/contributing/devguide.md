@@ -37,6 +37,8 @@ make lint
 
 The `wasm` template renderer embeds a WebAssembly program that git does not hold. `make build`, `make test` and `make lint` build it first. Before a plain `go build`, run `make template.wasm` once.
 
+`make test` runs the tests of the ExternalSecret and PushSecret controllers twice: on the `inline` template renderer, then on `wasm`. A test in these packages that needs a renderer takes `testRenderer`, so that it runs on both.
+
 The tests that run hostile templates against that renderer are too slow for `make test`. Run them when you change `runtime/template`:
 ```console
 make test.sandbox

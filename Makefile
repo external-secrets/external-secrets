@@ -118,8 +118,11 @@ test: generate envtest ## Run tests
 	./hack/modfiles.sh snapshot "$$snap"; \
 	trap "./hack/modfiles.sh restore $$snap" EXIT INT TERM; \
 	$(MAKE) go-work; \
-	KUBEBUILDER_ASSETS="$$($(ENVTEST) use $(KUBERNETES_VERSION) -p path --bin-dir $(LOCALBIN))" \
-	    go test -tags $(PROVIDER) work -v -race -coverprofile cover.out
+	export KUBEBUILDER_ASSETS="$$($(ENVTEST) use $(KUBERNETES_VERSION) -p path --bin-dir $(LOCALBIN))"; \
+	go test -tags $(PROVIDER) work -v -race -coverprofile cover.out; \
+	$(INFO) go test the controllers on the wasm template renderer; \
+	TEST_TEMPLATE_RENDERER=wasm go test -tags $(PROVIDER) -v -race \
+	    ./pkg/controllers/externalsecret ./pkg/controllers/pushsecret
 	@$(OK) go test unit-tests
 
 .PHONY: test.sandbox
