@@ -18,6 +18,7 @@ package iamtokencreator
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,9 +58,11 @@ type workloadIdentityKey struct {
 	cloudSA      string
 	audiences    string
 	endpoint     string
+	caHash       [sha256.Size]byte
 }
 
 // NewWorkloadIdentity requests a Kubernetes service account token for the store's identity.
+// The transport must trust caCertificate.
 func NewWorkloadIdentity(
 	ctx context.Context,
 	kube kclient.Client,
@@ -67,6 +70,7 @@ func NewWorkloadIdentity(
 	auth *esv1.YandexWorkloadIdentity,
 	clk clock.Clock,
 	transport http.RoundTripper,
+	caCertificate []byte,
 ) (*WorkloadIdentity, error) {
 	endpoint, err := tokenExchangeURL(auth.TokenExchangeEndpoint)
 	if err != nil {
@@ -85,6 +89,7 @@ func NewWorkloadIdentity(
 		cloudSA:      auth.IAMServiceAccountID,
 		audiences:    fmt.Sprintf("%q", auth.ServiceAccountRef.Audiences),
 		endpoint:     endpoint,
+		caHash:       sha256.Sum256(caCertificate),
 	}
 	return &WorkloadIdentity{clock: clk, client: newTokenExchangeClient(transport), key: key, subjectToken: subjectToken}, nil
 }
@@ -105,7 +110,8 @@ func ValidateWorkloadIdentity(store esv1.GenericStore, auth *esv1.YandexWorkload
 	return err
 }
 
-// CacheKey identifies both service accounts, the audiences, and the exchange endpoint.
+// CacheKey identifies both service accounts, the audiences, the exchange endpoint, and the CA that verifies it.
+// Without the CA, a token cached for another store would hide a CA that rejects the endpoint.
 func (c *WorkloadIdentity) CacheKey() CacheKey {
 	return c.key
 }

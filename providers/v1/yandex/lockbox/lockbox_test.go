@@ -964,8 +964,8 @@ func newLockboxProvider(clock clock.Clock, fakeLockboxServer *client.FakeLockbox
 }
 
 func fakeIAMTokenCreators(server *client.FakeLockboxServer) ydxcommon.NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, sdk transport.Connector, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, sdk, tlsConf, clk)
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, sdk transport.Connector, caCertificate []byte, clk clock.Clock) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificate, clk)
 		if err != nil {
 			return nil, err
 		}

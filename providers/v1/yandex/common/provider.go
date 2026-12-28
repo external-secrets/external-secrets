@@ -107,7 +107,7 @@ type NewIAMTokenCreatorFunc func(
 	namespace string,
 	input *SecretsClientInput,
 	sdk transport.Connector,
-	tlsConf *tls.Config,
+	caCertificate []byte,
 	clk clock.Clock,
 ) (iamtokencreator.Creator, error)
 
@@ -174,7 +174,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
-	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, sdk, tlsConf, p.clock)
+	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificateData, p.clock)
 	if err != nil {
 		return nil, err
 	}
@@ -198,17 +198,21 @@ func NewIAMTokenCreator(
 	namespace string,
 	input *SecretsClientInput,
 	sdk transport.Connector,
-	tlsConf *tls.Config,
+	caCertificate []byte,
 	clk clock.Clock,
 ) (iamtokencreator.Creator, error) {
 	switch {
 	case input.Auth.WorkloadIdentity != nil:
+		tlsConf, err := tlsConfig(caCertificate)
+		if err != nil {
+			return nil, err
+		}
 		transport, err := esutils.CloneDefaultHTTPTransport()
 		if err != nil {
 			return nil, err
 		}
 		transport.TLSClientConfig = tlsConf
-		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clk, transport)
+		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clk, transport, caCertificate)
 		if err != nil {
 			return nil, err
 		}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -51,6 +52,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	certutil "k8s.io/client-go/util/cert"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -145,7 +147,7 @@ func (s *iamTokens) Create(ctx context.Context, req *iamapi.CreateIamTokenReques
 }
 
 func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
-	exchange := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	exchange := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/oauth/token" || r.PostFormValue("subject_token") != "test-jwt" {
 			http.Error(w, "unexpected token exchange request", http.StatusBadRequest)
 			return
@@ -153,16 +155,22 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"access_token":"federated","token_type":"Bearer","expires_in":3600}`)
 	}))
+	// httptest servers share one certificate by default. The exchange needs its own to be trusted separately.
+	exchangeCert, exchangeKey, err := certutil.GenerateSelfSignedCertKey("127.0.0.1", nil, nil)
+	require.NoError(t, err)
+	exchangeKeyPair, err := tls.X509KeyPair(exchangeCert, exchangeKey)
+	require.NoError(t, err)
+	exchange.TLS = &tls.Config{Certificates: []tls.Certificate{exchangeKeyPair}}
+	exchange.StartTLS()
 	t.Cleanup(exchange.Close)
 
 	api := startProviderAPI(t)
 	addr := api.Listener.Addr().String()
 	// The system pool trusts neither test server: caProvider must apply to the API and the token exchange.
-	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
-	cert = append(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: exchange.Certificate().Raw})...)
+	apiCert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw})
 	caSecret := &corev1.Secret{
 		Name: "api-ca", Namespace: "identity",
-		Data: map[string][]byte{"ca.crt": cert},
+		Data: map[string][]byte{"ca.crt": slices.Concat(apiCert, exchangeCert), "api-only.crt": apiCert},
 	}
 	kube := fake.NewClientBuilder().WithObjects(caSecret).WithInterceptorFuncs(interceptor.Funcs{
 		SubResourceCreate: func(_ context.Context, _ kclient.Client, sub string, sa, body kclient.Object, _ ...kclient.SubResourceCreateOption) error {
@@ -218,6 +226,16 @@ func TestProvidersReadWithWorkloadIdentity(t *testing.T) {
 			require.Equal(t, tc.want, string(data))
 		})
 	}
+	t.Run("cached token does not hide a CA that rejects the exchange", func(t *testing.T) {
+		provider := lockbox.NewProvider()
+		_, err := provider.NewClient(t.Context(), lockStore, kube, "identity")
+		require.NoError(t, err)
+		untrusting := lockStore.DeepCopy()
+		untrusting.Name = "untrusting"
+		untrusting.Spec.Provider.YandexLockbox.CAProvider.Certificate.Key = "api-only.crt"
+		_, err = provider.NewClient(t.Context(), untrusting, kube, "identity")
+		require.ErrorContains(t, err, "certificate signed by unknown authority")
+	})
 }
 
 func TestWorkloadIdentityRejectsInvalidCAProvider(t *testing.T) {
