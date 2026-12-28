@@ -1,5 +1,5 @@
 # Pinned release: golang:1.27.5-bookworm (Go; tracking 1.x on Debian Bookworm)
-FROM golang@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS builder
+FROM golang@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS builder
 RUN go install github.com/onsi/ginkgo/v2/ginkgo@v2.1.6
 
 # Pinned release: alpine:3.24.3 (Alpine; tracking 3.x)
