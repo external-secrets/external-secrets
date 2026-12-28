@@ -411,6 +411,8 @@ func (w *Webhook) GetHTTPClient(ctx context.Context, provider *Spec) (*http.Clie
 				if err != nil {
 					return nil, err
 				}
+				// Drop the cloned h2 ALPN offer: NTLM needs HTTP/1.1 (#7324).
+				cloned.TLSClientConfig = &tls.Config{}
 				transport = cloned
 			}
 			transport.TLSNextProto = map[string]func(authority string, c *tls.Conn) http.RoundTripper{} // Needed to disable HTTP/2

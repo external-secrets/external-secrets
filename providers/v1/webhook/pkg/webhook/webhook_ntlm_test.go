@@ -18,6 +18,7 @@ package webhook
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,44 @@ func TestGetHTTPClientPreservesCustomCAWithNTLM(t *testing.T) {
 	response, err := client.Get(server.URL)
 	if err != nil {
 		t.Fatalf("custom CA was not preserved with NTLM: %v", err)
+	}
+	_ = response.Body.Close()
+}
+
+func TestGetHTTPClientNTLMWithoutCAAgainstHTTP2Server(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+
+	webhook := &Webhook{}
+	client, err := webhook.GetHTTPClient(context.Background(), &Spec{
+		Auth: &AuthorizationProtocol{
+			NTLM: &NTLMProtocol{},
+		},
+	})
+	if err != nil {
+		t.Fatalf("GetHTTPClient() error = %v", err)
+	}
+	negotiator, ok := client.Transport.(*ntlmssp.Negotiator)
+	if !ok {
+		t.Fatalf("NTLM negotiator not configured: got %T", client.Transport)
+	}
+	transport, ok := negotiator.RoundTripper.(*http.Transport)
+	if !ok {
+		t.Fatalf("unexpected NTLM round tripper: got %T", negotiator.RoundTripper)
+	}
+	defer transport.CloseIdleConnections()
+
+	// Trust the test certificate without configuring a CA bundle.
+	transport.TLSClientConfig.RootCAs = x509.NewCertPool()
+	transport.TLSClientConfig.RootCAs.AddCert(server.Certificate())
+
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatalf("NTLM request to an HTTP/2 server failed: %v", err)
 	}
 	_ = response.Body.Close()
 }
