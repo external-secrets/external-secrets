@@ -1443,3 +1443,49 @@ func ErrorContains(out error, want string) bool {
 	}
 	return strings.Contains(out.Error(), want)
 }
+
+func TestNewClientDoesNotShareStateBetweenStores(t *testing.T) {
+	newStore := func(serviceURL string) *esv1.SecretStore {
+		return &esv1.SecretStore{
+			Spec: esv1.SecretStoreSpec{
+				Provider: &esv1.SecretStoreProvider{
+					IBM: &esv1.IBMProvider{
+						Auth: esv1.IBMAuth{
+							SecretRef: &esv1.IBMAuthSecretRef{
+								SecretAPIKey: v1.SecretKeySelector{Name: "api-key", Key: "key"},
+							},
+						},
+						ServiceURL: &serviceURL,
+					},
+				},
+			},
+		}
+	}
+	newCreds := func(namespace string) *corev1.Secret {
+		return &corev1.Secret{
+			Name:      "api-key",
+			Namespace: namespace,
+			Data:      map[string][]byte{"key": []byte("api-key-" + namespace)},
+		}
+	}
+	kube := clientfake.NewClientBuilder().WithObjects(newCreds("ns-a"), newCreds("ns-b")).Build()
+
+	provider := NewProvider()
+	ctx := context.Background()
+	clientA, err := provider.NewClient(ctx, newStore("https://a.example.com"), kube, "ns-a")
+	if err != nil {
+		t.Fatalf("NewClient for ns-a: %v", err)
+	}
+	clientB, err := provider.NewClient(ctx, newStore("https://b.example.com"), kube, "ns-b")
+	if err != nil {
+		t.Fatalf("NewClient for ns-b: %v", err)
+	}
+
+	if any(clientA) == any(provider) || any(clientB) == any(provider) {
+		t.Fatal("NewClient returned the shared provider instance")
+	}
+	smA := clientA.(*providerIBM).IBMClient.(*sm.SecretsManagerV2)
+	if got := smA.Service.GetServiceURL(); got != "https://a.example.com" {
+		t.Errorf("client for ns-a talks to %q, want %q", got, "https://a.example.com")
+	}
+}

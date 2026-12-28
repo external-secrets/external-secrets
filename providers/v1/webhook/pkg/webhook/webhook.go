@@ -260,16 +260,20 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 		return fmt.Errorf("failed to parse url: %w", err)
 	}
 
-	bodyt := provider.Body
-	if bodyt == "" {
-		bodyt = fmt.Sprintf("{{ .remoteRef.%s }}", remoteKey.GetRemoteKey())
-	}
-	body, err := ExecuteTemplate(bodyt, rawData)
-	if err != nil {
-		return fmt.Errorf("failed to parse body: %w", err)
+	// By default, set the Secret's bytes as body.
+	body := data
+	// provider.Body is the body template written in the Store.
+	// As Stores are admin written, the admin has to care about
+	// what's in the body to avoid exfiltration.
+	if provider.Body != "" {
+		rendered, err := ExecuteTemplate(provider.Body, rawData)
+		if err != nil {
+			return fmt.Errorf("failed to parse body: %w", err)
+		}
+		body = rendered.Bytes()
 	}
 
-	if _, err := w.executeRequest(ctx, provider, body.Bytes(), url, method, rawData); err != nil {
+	if _, err := w.executeRequest(ctx, provider, body, url, method, rawData); err != nil {
 		return fmt.Errorf("failed to push webhook data: %w", err)
 	}
 
@@ -407,6 +411,8 @@ func (w *Webhook) GetHTTPClient(ctx context.Context, provider *Spec) (*http.Clie
 				if err != nil {
 					return nil, err
 				}
+				// Drop the cloned h2 ALPN offer: NTLM needs HTTP/1.1 (#7324).
+				cloned.TLSClientConfig = &tls.Config{}
 				transport = cloned
 			}
 			transport.TLSNextProto = map[string]func(authority string, c *tls.Conn) http.RoundTripper{} // Needed to disable HTTP/2

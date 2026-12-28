@@ -746,8 +746,7 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 		return nil, fmt.Errorf(errIBMClient, err)
 	}
 
-	ibm.IBMClient = secretsManager
-	return ibm, nil
+	return &providerIBM{IBMClient: secretsManager}, nil
 }
 
 // populateSecretMap populates the secretMap with metadata information that is pulled from IBM provider.

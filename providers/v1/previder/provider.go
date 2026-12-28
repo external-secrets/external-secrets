@@ -56,19 +56,21 @@ func (s *SecretManager) NewClient(ctx context.Context, store esv1.GenericStore, 
 		return nil, fmt.Errorf(accessToken, err)
 	}
 
-	s.VaultClient, err = previderclient.NewVaultClient(storeSpec.BaseURI, accessToken)
+	vaultClient, err := previderclient.NewVaultClient(storeSpec.BaseURI, accessToken)
 
 	if err != nil {
 		return nil, err
 	}
 
-	tokenInfo, err := s.VaultClient.GetTokenInfo()
+	tokenInfo, err := vaultClient.GetTokenInfo()
 	if err != nil {
 		return nil, err
 	}
-	s.TokenType = tokenInfo.TokenType
 
-	return s, nil
+	return &SecretManager{
+		VaultClient: vaultClient,
+		TokenType:   tokenInfo.TokenType,
+	}, nil
 }
 
 // ValidateStore validates the Previder Vault store configuration.

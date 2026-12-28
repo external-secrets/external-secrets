@@ -85,10 +85,6 @@ func (g *Generator) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, 
 	if err != nil {
 		return nil, nil, err
 	}
-	g.clientSecretCreds = func(tenantID, clientID, clientSecret string, options *azidentity.ClientSecretCredentialOptions) (TokenGetter, error) {
-		return azidentity.NewClientSecretCredential(tenantID, clientID, clientSecret, options)
-	}
-
 	return g.generate(
 		ctx,
 		jsonSpec,
@@ -414,7 +410,11 @@ func parseSpec(data []byte) (*genv1alpha1.ACRAccessToken, error) {
 
 // NewGenerator creates a new Generator instance.
 func NewGenerator() genv1alpha1.Generator {
-	return &Generator{}
+	return &Generator{
+		clientSecretCreds: func(tenantID, clientID, clientSecret string, options *azidentity.ClientSecretCredentialOptions) (TokenGetter, error) {
+			return azidentity.NewClientSecretCredential(tenantID, clientID, clientSecret, options)
+		},
+	}
 }
 
 // Kind returns the generator kind.

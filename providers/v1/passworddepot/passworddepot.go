@@ -130,15 +130,15 @@ func (p *PasswordDepot) NewClient(ctx context.Context, store esv1.GenericStore, 
 	}
 
 	// Create a new PasswordDepot client using credentials and options
-	passworddepotClient, err := NewAPI(ctx, storeSpecPasswordDepot.Host, username, password, "8714")
+	passworddepotClient, err := newAPI(ctx, storeSpecPasswordDepot.Host, username, password, "8714")
 	if err != nil {
 		return nil, err
 	}
 
-	p.client = passworddepotClient
-	p.database = storeSpecPasswordDepot.Database
-
-	return p, nil
+	return &PasswordDepot{
+		client:   passworddepotClient,
+		database: storeSpecPasswordDepot.Database,
+	}, nil
 }
 
 // SecretExists checks if the secret exists in the PasswordDepot. This method is not implemented

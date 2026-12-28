@@ -85,28 +85,21 @@ func UpdateClusterExternalSecretCondition(ces *esv1.ClusterExternalSecret, condi
 		"condition": string(condition.Type),
 		"status":    string(v1.ConditionFalse),
 	}
-	clusterExternalSecretCondition.DeletePartialMatch(baseLabels)
+	ctrlmetrics.DeleteConditionSeries(clusterExternalSecretCondition, baseLabels)
 
-	clusterExternalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+	ctrlmetrics.SetConditionSeries(clusterExternalSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(condition.Status),
-		})).Set(1)
-	clusterExternalSecretCondition.With(ctrlmetrics.RefineLabels(conditionLabels,
+		}), 1)
+	ctrlmetrics.SetConditionSeries(clusterExternalSecretCondition, ctrlmetrics.RefineLabels(conditionLabels,
 		map[string]string{
 			"condition": string(condition.Type),
 			"status":    string(v1.ConditionFalse),
-		})).Set(0)
+		}), 0)
 }
 
 // RemoveMetrics deletes all metrics published by the resource.
 func RemoveMetrics(namespace, name string) {
-	for _, gaugeVecMetric := range gaugeVecMetrics {
-		gaugeVecMetric.DeletePartialMatch(
-			map[string]string{
-				"namespace": namespace,
-				"name":      name,
-			},
-		)
-	}
+	ctrlmetrics.RemoveResourceMetrics(GetGaugeVec(ClusterExternalSecretStatusConditionKey), GetGaugeVec(ClusterExternalSecretReconcileDurationKey), namespace, name)
 }

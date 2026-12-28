@@ -20,10 +20,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -261,4 +263,40 @@ func makeGenerator(url string, args args) *genv1alpha1.Webhook {
 		},
 	}
 	return store
+}
+
+func TestGenerateConcurrentCallsDoNotShareState(t *testing.T) {
+	gen := NewGenerator()
+	const calls = 8
+	specs := make([]*apiextensions.JSON, calls)
+	for i := range calls {
+		want := fmt.Sprintf("value-%d", i)
+		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(rw, `{"value":%q}`, want)
+		}))
+		t.Cleanup(ts.Close)
+		raw, err := json.Marshal(makeGenerator(ts.URL, args{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		specs[i] = &apiextensions.JSON{Raw: raw}
+	}
+
+	var wg sync.WaitGroup
+	for i := range calls {
+		wg.Go(func() {
+			for range 10 {
+				data, _, err := gen.Generate(context.Background(), specs[i], nil, fmt.Sprintf("ns-%d", i))
+				if err != nil {
+					t.Errorf("call %d: unexpected error: %v", i, err)
+					return
+				}
+				if got, want := string(data["value"]), fmt.Sprintf("value-%d", i); got != want {
+					t.Errorf("call %d: got %q, want %q", i, got, want)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
