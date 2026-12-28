@@ -216,6 +216,69 @@ func TestGetSecretMap(t *testing.T) {
 	}
 }
 
+func TestOracleVaultGetSecretNotFound(t *testing.T) {
+	tests := []struct {
+		name         string
+		apiErr       error
+		wantNoSecret bool
+	}{
+		{name: "404 is reported as a missing secret", apiErr: &fakeoracle.ServiceError{Code: 404}, wantNoSecret: true},
+		{name: "403 is not a missing secret", apiErr: &fakeoracle.ServiceError{Code: 403}},
+		{name: "500 is not a missing secret", apiErr: &fakeoracle.ServiceError{Code: 500}},
+		{name: "non-service error is not a missing secret", apiErr: errors.New("oh no")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			smtc := makeValidVaultTestCaseCustom(func(smtc *vaultTestCase) {
+				smtc.apiErr = tc.apiErr
+			})
+			sm := VaultManagementService{Client: smtc.mockClient}
+
+			_, err := sm.GetSecret(context.Background(), *smtc.ref)
+			if err == nil {
+				t.Fatal("GetSecret: expected an error, got nil")
+			}
+			if got := errors.Is(err, esv1.NoSecretErr); got != tc.wantNoSecret {
+				t.Errorf("GetSecret: errors.Is(err, NoSecretErr) = %v, want %v (err: %v)", got, tc.wantNoSecret, err)
+			}
+
+			_, err = sm.GetSecretMap(context.Background(), *smtc.ref)
+			if err == nil {
+				t.Fatal("GetSecretMap: expected an error, got nil")
+			}
+			if got := errors.Is(err, esv1.NoSecretErr); got != tc.wantNoSecret {
+				t.Errorf("GetSecretMap: errors.Is(err, NoSecretErr) = %v, want %v (err: %v)", got, tc.wantNoSecret, err)
+			}
+		})
+	}
+}
+
+func TestOracleVaultGetAllSecretsItemNotFound(t *testing.T) {
+	// s2 is listed but has no bundle, so reading it returns a 404.
+	vms := &VaultManagementService{
+		Client: &fakeoracle.OracleMockClient{
+			SecretBundles: map[string]secrets.SecretBundle{
+				s1id: s1bundle,
+			},
+		},
+		VaultClient: &fakeoracle.OracleMockVaultClient{
+			SecretSummaries: []vault.SecretSummary{
+				s1summary,
+				s2summary,
+			},
+		},
+	}
+	_, err := vms.GetAllSecrets(context.Background(), esv1.ExternalSecretFind{
+		Name: &esv1.FindName{RegExp: ".*"},
+	})
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if errors.Is(err, esv1.NoSecretErr) {
+		t.Errorf("a 404 on one listed secret must not be reported as NoSecretErr for the whole find, got: %v", err)
+	}
+}
+
 func ErrorContains(out error, want string) bool {
 	if out == nil {
 		return want == ""
