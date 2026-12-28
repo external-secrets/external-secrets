@@ -36,6 +36,7 @@
 - [Rootline](https://rootline.com/)
 - [SAP](https://www.sap.com/)
 - [Skeeled](https://www.skeeled.com/)
+- [Todea](https://todea.co.kr/)
 - [Topicus.Education](https://topicus.nl/en/sectors/education)
 - [Made People](https://madepeople.se/)
 - [Voiceflow](https://www.voiceflow.com/)
