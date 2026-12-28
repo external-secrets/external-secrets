@@ -126,7 +126,12 @@ To ensure a secure RBAC configuration, consider the following checklist:
 
 By carefully managing RBAC permissions and scoping the External Secrets Operator appropriately, you can enhance the security of your Kubernetes cluster.
 
-### GeneratorState is an admin resource
+### (Cluster)SecretStore, ClusterExternalSecret, ClusterPushSecret, and Generators are admin resources
+
+All these resources have the ability to read files or the environment of the controller (for Workload identity reasons).
+Restrict those to the deployer of ESO installation.
+
+### GeneratorState is a controller resource
 
 Some generators, such as [GitLab Deploy Token](../api/generator/gitlab.md) and [Grafana](../api/generator/grafana.md), create a credential that must be revoked later. The controller records each of them in a `GeneratorState` object: a copy of the generator manifest and the state the generator returned. When a `GeneratorState` is deleted, the controller runs the generator's cleanup from that copy, with its own privileges.
 
