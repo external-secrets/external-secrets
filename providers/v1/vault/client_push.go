@@ -167,44 +167,54 @@ func (c *client) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRemo
 	}
 	// Retrieve the secret map from vault and convert the secret value in string form.
 	secretVal, err := c.readSecret(ctx, path, "")
-	// If error is not of type secret not found, we should error
-	if err != nil && errors.Is(err, esv1.NoSecretError{}) {
-		return nil
-	}
+	dataDeleted := false
 	if err != nil {
-		return err
+		if !errors.Is(err, esv1.NoSecretError{}) {
+			return err
+		}
+		if c.store.Version != esv1.VaultKVStoreV2 {
+			return nil
+		}
+		// In KV v2, data may already be deleted while metadata (and older versions)
+		// remains from an earlier failed metadata delete.
+		dataDeleted = true
 	}
 	metadata, err := c.readSecretMetadata(ctx, remoteRef.GetRemoteKey(), true)
 	if err != nil {
+		if dataDeleted && err.Error() == errNotFound {
+			return nil
+		}
 		return err
 	}
 	manager, ok := metadata["managed-by"]
 	if !ok || manager != "external-secrets" {
 		return nil
 	}
-	// If Push for a Property, we need to delete the property and update the secret
-	if remoteRef.GetProperty() != "" {
-		delete(secretVal, remoteRef.GetProperty())
-		// If the only key left in the remote secret is the reference of the metadata.
-		if c.store.Version == esv1.VaultKVStoreV1 && len(secretVal) == 1 {
-			delete(secretVal, "custom_metadata")
-		}
-		if len(secretVal) > 0 {
-			secretToPush := secretVal
-			if c.store.Version == esv1.VaultKVStoreV2 {
-				secretToPush = map[string]any{
-					"data": secretVal,
-				}
+	if !dataDeleted {
+		// If Push for a Property, we need to delete the property and update the secret
+		if remoteRef.GetProperty() != "" {
+			delete(secretVal, remoteRef.GetProperty())
+			// If the only key left in the remote secret is the reference of the metadata.
+			if c.store.Version == esv1.VaultKVStoreV1 && len(secretVal) == 1 {
+				delete(secretVal, "custom_metadata")
 			}
-			_, err = c.logical.WriteWithContext(ctx, path, secretToPush)
-			metrics.ObserveAPICall(ProviderHCVault, CallHCVaultDeleteSecret, err)
-			return err
+			if len(secretVal) > 0 {
+				secretToPush := secretVal
+				if c.store.Version == esv1.VaultKVStoreV2 {
+					secretToPush = map[string]any{
+						"data": secretVal,
+					}
+				}
+				_, err = c.logical.WriteWithContext(ctx, path, secretToPush)
+				metrics.ObserveAPICall(ProviderHCVault, CallHCVaultDeleteSecret, err)
+				return err
+			}
 		}
-	}
-	_, err = c.logical.DeleteWithContext(ctx, path)
-	metrics.ObserveAPICall(ProviderHCVault, CallHCVaultDeleteSecret, err)
-	if err != nil {
-		return fmt.Errorf("could not delete secret %v: %w", remoteRef.GetRemoteKey(), err)
+		_, err = c.logical.DeleteWithContext(ctx, path)
+		metrics.ObserveAPICall(ProviderHCVault, CallHCVaultDeleteSecret, err)
+		if err != nil {
+			return fmt.Errorf("could not delete secret %v: %w", remoteRef.GetRemoteKey(), err)
+		}
 	}
 	if c.store.Version == esv1.VaultKVStoreV2 {
 		_, err = c.logical.DeleteWithContext(ctx, metaPath)
