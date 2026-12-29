@@ -4819,12 +4819,16 @@ spec:
                                 profile:
                                   description: the IBM Trusted Profile
                                   type: string
+                                profileId:
+                                  description: the IBM Trusted Profile ID, use it when the profile is in another account than the cluster
+                                  type: string
                                 tokenLocation:
                                   description: Location the token is mounted on the pod
                                   type: string
-                              required:
-                                - profile
                               type: object
+                              x-kubernetes-validations:
+                                - message: one of profile or profileId is required
+                                  rule: (has(self.profile) && size(self.profile) > 0) || (has(self.profileId) && size(self.profileId) > 0)
                             secretRef:
                               description: IBMAuthSecretRef contains the secret reference for IBM Cloud API key authentication.
                               properties:
@@ -13931,12 +13935,16 @@ spec:
                                 profile:
                                   description: the IBM Trusted Profile
                                   type: string
+                                profileId:
+                                  description: the IBM Trusted Profile ID, use it when the profile is in another account than the cluster
+                                  type: string
                                 tokenLocation:
                                   description: Location the token is mounted on the pod
                                   type: string
-                              required:
-                                - profile
                               type: object
+                              x-kubernetes-validations:
+                                - message: one of profile or profileId is required
+                                  rule: (has(self.profile) && size(self.profile) > 0) || (has(self.profileId) && size(self.profileId) > 0)
                             secretRef:
                               description: IBMAuthSecretRef contains the secret reference for IBM Cloud API key authentication.
                               properties:

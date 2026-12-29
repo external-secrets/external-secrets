@@ -207,6 +207,71 @@ func TestValidateStore(t *testing.T) {
 	}
 }
 
+// container auth needs a profile name or a profile ID.
+func TestValidateStoreContainerAuthProfile(t *testing.T) {
+	url := "my-url"
+	tests := []struct {
+		name        string
+		containerCr *esv1.IBMAuthContainerAuth
+		expectError string
+	}{
+		{
+			name: "profile name",
+			containerCr: &esv1.IBMAuthContainerAuth{
+				Profile:       "my-profile",
+				TokenLocation: "/a/path/to/nowhere/that/should/exist",
+			},
+			expectError: "cannot read container auth token",
+		},
+		{
+			name: "profile ID",
+			containerCr: &esv1.IBMAuthContainerAuth{
+				ProfileID:     "Profile-5c57231f-6a75-46ce-8b05-65eb9e8caf2b",
+				TokenLocation: "/a/path/to/nowhere/that/should/exist",
+			},
+			expectError: "cannot read container auth token",
+		},
+		{
+			name: "profile name and profile ID",
+			containerCr: &esv1.IBMAuthContainerAuth{
+				Profile:       "my-profile",
+				ProfileID:     "Profile-5c57231f-6a75-46ce-8b05-65eb9e8caf2b",
+				TokenLocation: "/a/path/to/nowhere/that/should/exist",
+			},
+			expectError: "cannot read container auth token",
+		},
+		{
+			name: "no profile name and no profile ID",
+			containerCr: &esv1.IBMAuthContainerAuth{
+				TokenLocation: "/a/path/to/nowhere/that/should/exist",
+			},
+			expectError: "container auth profile cannot be empty",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := providerIBM{}
+			store := &esv1.SecretStore{
+				Spec: esv1.SecretStoreSpec{
+					Provider: &esv1.SecretStoreProvider{
+						IBM: &esv1.IBMProvider{
+							ServiceURL: &url,
+							Auth: esv1.IBMAuth{
+								ContainerAuth: tc.containerCr,
+							},
+						},
+					},
+				},
+			}
+			_, err := p.ValidateStore(store)
+			if !ErrorContains(err, tc.expectError) {
+				t.Errorf("expected error containing %q, got %v", tc.expectError, err)
+			}
+		})
+	}
+}
+
 // test the sm<->gcp interface
 // make sure correct values are passed and errors are handled accordingly.
 func TestIBMSecretManagerGetSecret(t *testing.T) {
