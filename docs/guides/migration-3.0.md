@@ -206,6 +206,7 @@ done
 ```
 
 * The spec does not change, so `metadata.generation` stays the same. The controller still reconciles each object once.
+* If the command prints an error, fix the cause and run it again before you continue. An object that was not patched may still be stored as `v1beta1`.
 * `-n` is empty for the cluster scoped kinds, and `kubectl` ignores it for them.
 * Do not use `kubectl replace` for this. It can write `metadata.resourceVersion` into the `kubectl.kubernetes.io/last-applied-configuration` annotation, and the next `kubectl apply` of that object then fails with `metadata.resourceVersion: Invalid value: 0: must be specified for an update`.
 * The webhook of External Secrets Operator must be reachable, as for any other write.
