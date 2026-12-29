@@ -5614,6 +5614,7 @@
 </code></pre></div>
 <strong>NOTE:</strong> In case of a <code>ClusterSecretStore</code>, Be sure to provide <code>namespace</code> in <code>secretApiKeySecretRef</code> with the namespace where the secret resides.</p>
 <p><strong>NOTE:</strong> Only <code>secretApiKeySecretRef</code> or <code>containerAuth</code> should be specified, depending on authentication method being used.</p>
+<p><strong>NOTE:</strong> In <code>containerAuth</code>, use <code>profileId</code> instead of <code>profile</code> when the trusted profile is in a different account than the cluster. IAM only finds a profile name in the cluster's account.</p>
 <p>To find your <code>serviceURL</code>, under your Secrets Manager resource, go to "Endpoints" on the left.</p>
 <p>See here for a list of <a href="https://cloud.ibm.com/apidocs/secrets-manager#getting-started-endpoints">publicly available endpoints</a>.</p>
 <p><img alt="iam-create-success" src="../../pictures/screenshot_service_url.png" /></p>
