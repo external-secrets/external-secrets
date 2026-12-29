@@ -26,7 +26,9 @@ import (
 
 	vault "github.com/hashicorp/vault/api"
 	authv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -278,4 +280,48 @@ func (c *client) resolveUsername(ctx context.Context, username string, usernameR
 		return strings.TrimSpace(ref), nil
 	}
 	return "", errors.New(errMsg)
+}
+
+// resolveCredentials returns the username/password pair for userPass/ldap
+// auth. When usernameRef and secretRef point at the same Secret, both keys
+// are read from a single GET so a concurrent rotation cannot produce a
+// mixed pair (new username with old password or vice versa).
+func (c *client) resolveCredentials(ctx context.Context, username string, usernameRef *esmeta.SecretKeySelector, secretRef *esmeta.SecretKeySelector, errMsg string) (string, string, error) {
+	if username == "" && usernameRef != nil && secretRef != nil &&
+		usernameRef.Name == secretRef.Name &&
+		c.effectiveSecretNamespace(usernameRef) == c.effectiveSecretNamespace(secretRef) {
+		secret := &corev1.Secret{}
+		key := types.NamespacedName{Namespace: c.effectiveSecretNamespace(usernameRef), Name: usernameRef.Name}
+		if err := c.kube.Get(ctx, key, secret); err != nil {
+			return "", "", fmt.Errorf("cannot get Kubernetes secret %q from namespace %q: %w", key.Name, key.Namespace, err)
+		}
+		user, ok := secret.Data[usernameRef.Key]
+		if !ok {
+			return "", "", fmt.Errorf("cannot find secret data for key: %q", usernameRef.Key)
+		}
+		pass, ok := secret.Data[secretRef.Key]
+		if !ok {
+			return "", "", fmt.Errorf("cannot find secret data for key: %q", secretRef.Key)
+		}
+		return strings.TrimSpace(string(user)), string(pass), nil
+	}
+	user, err := c.resolveUsername(ctx, username, usernameRef, errMsg)
+	if err != nil {
+		return "", "", err
+	}
+	pass, err := resolvers.SecretKeyRef(ctx, c.kube, c.storeKind, c.namespace, secretRef)
+	if err != nil {
+		return "", "", err
+	}
+	return user, pass, nil
+}
+
+// effectiveSecretNamespace mirrors resolvers.SecretKeyRef: only a
+// ClusterSecretStore may select a namespace other than the
+// ExternalSecret namespace.
+func (c *client) effectiveSecretNamespace(ref *esmeta.SecretKeySelector) string {
+	if c.storeKind == esv1.ClusterSecretStoreKind && ref.Namespace != nil {
+		return *ref.Namespace
+	}
+	return c.namespace
 }

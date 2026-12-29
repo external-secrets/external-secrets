@@ -397,3 +397,32 @@ func TestResolveUsername(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveCredentialsSameSecret(t *testing.T) {
+	kube := clientfake.NewClientBuilder().WithObjects(&corev1.Secret{
+		Name:      "vault-credentials",
+		Namespace: "default",
+		Data: map[string][]byte{
+			"username": []byte("pair-user\n"),
+			"password": []byte("pair-pass"),
+		},
+	}).Build()
+	c := &client{kube: kube, namespace: "default", storeKind: esv1.SecretStoreKind}
+	user, pass, err := c.resolveCredentials(context.Background(), "",
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "username"},
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "password"},
+		errInvalidUserPassUsername)
+	if err != nil {
+		t.Fatalf("resolveCredentials() error = %v", err)
+	}
+	if user != "pair-user" || pass != "pair-pass" {
+		t.Errorf("resolveCredentials() = %q/%q, want pair-user/pair-pass", user, pass)
+	}
+	// missing password key in the shared Secret errors from the same read
+	if _, _, err := c.resolveCredentials(context.Background(), "",
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "username"},
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "nope"},
+		errInvalidUserPassUsername); err == nil {
+		t.Error("resolveCredentials() with missing password key: want error")
+	}
+}

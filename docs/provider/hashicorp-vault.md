@@ -360,7 +360,7 @@ set). Password is stored in a `Kind=Secret` referenced by the `secretRef`.
 ```yaml
 {% include 'vault-ldap-store.yaml' %}
 ```
-**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` (and in `usernameRef`, if used) with the namespace where the secret resides.
+**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` (and in `usernameRef`, if used) with the namespace where the secret resides. Only a `ClusterSecretStore` honors `usernameRef.namespace`: a `SecretStore` rejects a namespace other than its own, and a `ClusterGenerator` ignores it and reads the Secret from the ExternalSecret namespace.
 
 #### UserPass authentication
 
@@ -374,7 +374,7 @@ Password is stored in a `Kind=Secret` referenced by the `secretRef`.
 ```yaml
 {% include 'vault-userpass-store.yaml' %}
 ```
-**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` (and in `usernameRef`, if used) with the namespace where the secret resides.
+**NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretRef` (and in `usernameRef`, if used) with the namespace where the secret resides. Only a `ClusterSecretStore` honors `usernameRef.namespace`: a `SecretStore` rejects a namespace other than its own, and a `ClusterGenerator` ignores it and reads the Secret from the ExternalSecret namespace.
 
 #### JWT/OIDC authentication
 

@@ -8387,15 +8387,18 @@ spec:
                                     Username is an LDAP username used to authenticate using the LDAP Vault
                                     authentication method. Exactly one of `username` or `usernameRef`
                                     must be set.
-                                  minLength: 1
                                   type: string
                                 usernameRef:
                                   description: |-
                                     UsernameRef is a reference to a key in a Secret resource containing
                                     the LDAP username used to authenticate with Vault using the LDAP
                                     authentication method. Exactly one of `username` or `usernameRef`
-                                    must be set. The `key` field must be specified and denotes which
-                                    entry within the Secret resource is used as the username.
+                                    must be set. The `name` and `key` fields must be specified; `key`
+                                    denotes which entry within the Secret resource is used as the
+                                    username. The `namespace` field is only honored for a
+                                    ClusterSecretStore: a SecretStore rejects a namespace other than
+                                    its own, and a ClusterGenerator ignores it and reads the Secret
+                                    from the ExternalSecret namespace.
                                   properties:
                                     key:
                                       description: |-
@@ -8424,6 +8427,8 @@ spec:
                                 - path
                               type: object
                               x-kubernetes-validations:
+                                - message: usernameRef.name and usernameRef.key must be set
+                                  rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                                 - message: exactly one of the fields in [username usernameRef] must be set
                                   rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                             namespace:
@@ -8503,15 +8508,18 @@ spec:
                                     Username is a username used to authenticate using the UserPass Vault
                                     authentication method. Exactly one of `username` or `usernameRef`
                                     must be set.
-                                  minLength: 1
                                   type: string
                                 usernameRef:
                                   description: |-
                                     UsernameRef is a reference to a key in a Secret resource containing
                                     the username used to authenticate with Vault using the UserPass
                                     authentication method. Exactly one of `username` or `usernameRef`
-                                    must be set. The `key` field must be specified and denotes which
-                                    entry within the Secret resource is used as the username.
+                                    must be set. The `name` and `key` fields must be specified; `key`
+                                    denotes which entry within the Secret resource is used as the
+                                    username. The `namespace` field is only honored for a
+                                    ClusterSecretStore: a SecretStore rejects a namespace other than
+                                    its own, and a ClusterGenerator ignores it and reads the Secret
+                                    from the ExternalSecret namespace.
                                   properties:
                                     key:
                                       description: |-
@@ -8540,6 +8548,8 @@ spec:
                                 - path
                               type: object
                               x-kubernetes-validations:
+                                - message: usernameRef.name and usernameRef.key must be set
+                                  rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                                 - message: exactly one of the fields in [username usernameRef] must be set
                                   rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                           type: object
@@ -17569,15 +17579,18 @@ spec:
                                     Username is an LDAP username used to authenticate using the LDAP Vault
                                     authentication method. Exactly one of `username` or `usernameRef`
                                     must be set.
-                                  minLength: 1
                                   type: string
                                 usernameRef:
                                   description: |-
                                     UsernameRef is a reference to a key in a Secret resource containing
                                     the LDAP username used to authenticate with Vault using the LDAP
                                     authentication method. Exactly one of `username` or `usernameRef`
-                                    must be set. The `key` field must be specified and denotes which
-                                    entry within the Secret resource is used as the username.
+                                    must be set. The `name` and `key` fields must be specified; `key`
+                                    denotes which entry within the Secret resource is used as the
+                                    username. The `namespace` field is only honored for a
+                                    ClusterSecretStore: a SecretStore rejects a namespace other than
+                                    its own, and a ClusterGenerator ignores it and reads the Secret
+                                    from the ExternalSecret namespace.
                                   properties:
                                     key:
                                       description: |-
@@ -17606,6 +17619,8 @@ spec:
                                 - path
                               type: object
                               x-kubernetes-validations:
+                                - message: usernameRef.name and usernameRef.key must be set
+                                  rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                                 - message: exactly one of the fields in [username usernameRef] must be set
                                   rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                             namespace:
@@ -17685,15 +17700,18 @@ spec:
                                     Username is a username used to authenticate using the UserPass Vault
                                     authentication method. Exactly one of `username` or `usernameRef`
                                     must be set.
-                                  minLength: 1
                                   type: string
                                 usernameRef:
                                   description: |-
                                     UsernameRef is a reference to a key in a Secret resource containing
                                     the username used to authenticate with Vault using the UserPass
                                     authentication method. Exactly one of `username` or `usernameRef`
-                                    must be set. The `key` field must be specified and denotes which
-                                    entry within the Secret resource is used as the username.
+                                    must be set. The `name` and `key` fields must be specified; `key`
+                                    denotes which entry within the Secret resource is used as the
+                                    username. The `namespace` field is only honored for a
+                                    ClusterSecretStore: a SecretStore rejects a namespace other than
+                                    its own, and a ClusterGenerator ignores it and reads the Secret
+                                    from the ExternalSecret namespace.
                                   properties:
                                     key:
                                       description: |-
@@ -17722,6 +17740,8 @@ spec:
                                 - path
                               type: object
                               x-kubernetes-validations:
+                                - message: usernameRef.name and usernameRef.key must be set
+                                  rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                                 - message: exactly one of the fields in [username usernameRef] must be set
                                   rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                           type: object
@@ -21153,15 +21173,18 @@ spec:
                                         Username is an LDAP username used to authenticate using the LDAP Vault
                                         authentication method. Exactly one of `username` or `usernameRef`
                                         must be set.
-                                      minLength: 1
                                       type: string
                                     usernameRef:
                                       description: |-
                                         UsernameRef is a reference to a key in a Secret resource containing
                                         the LDAP username used to authenticate with Vault using the LDAP
                                         authentication method. Exactly one of `username` or `usernameRef`
-                                        must be set. The `key` field must be specified and denotes which
-                                        entry within the Secret resource is used as the username.
+                                        must be set. The `name` and `key` fields must be specified; `key`
+                                        denotes which entry within the Secret resource is used as the
+                                        username. The `namespace` field is only honored for a
+                                        ClusterSecretStore: a SecretStore rejects a namespace other than
+                                        its own, and a ClusterGenerator ignores it and reads the Secret
+                                        from the ExternalSecret namespace.
                                       properties:
                                         key:
                                           description: |-
@@ -21190,6 +21213,8 @@ spec:
                                     - path
                                   type: object
                                   x-kubernetes-validations:
+                                    - message: usernameRef.name and usernameRef.key must be set
+                                      rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                                     - message: exactly one of the fields in [username usernameRef] must be set
                                       rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                                 namespace:
@@ -21269,15 +21294,18 @@ spec:
                                         Username is a username used to authenticate using the UserPass Vault
                                         authentication method. Exactly one of `username` or `usernameRef`
                                         must be set.
-                                      minLength: 1
                                       type: string
                                     usernameRef:
                                       description: |-
                                         UsernameRef is a reference to a key in a Secret resource containing
                                         the username used to authenticate with Vault using the UserPass
                                         authentication method. Exactly one of `username` or `usernameRef`
-                                        must be set. The `key` field must be specified and denotes which
-                                        entry within the Secret resource is used as the username.
+                                        must be set. The `name` and `key` fields must be specified; `key`
+                                        denotes which entry within the Secret resource is used as the
+                                        username. The `namespace` field is only honored for a
+                                        ClusterSecretStore: a SecretStore rejects a namespace other than
+                                        its own, and a ClusterGenerator ignores it and reads the Secret
+                                        from the ExternalSecret namespace.
                                       properties:
                                         key:
                                           description: |-
@@ -21306,6 +21334,8 @@ spec:
                                     - path
                                   type: object
                                   x-kubernetes-validations:
+                                    - message: usernameRef.name and usernameRef.key must be set
+                                      rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                                     - message: exactly one of the fields in [username usernameRef] must be set
                                       rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                               type: object
@@ -24163,15 +24193,18 @@ spec:
                                 Username is an LDAP username used to authenticate using the LDAP Vault
                                 authentication method. Exactly one of `username` or `usernameRef`
                                 must be set.
-                              minLength: 1
                               type: string
                             usernameRef:
                               description: |-
                                 UsernameRef is a reference to a key in a Secret resource containing
                                 the LDAP username used to authenticate with Vault using the LDAP
                                 authentication method. Exactly one of `username` or `usernameRef`
-                                must be set. The `key` field must be specified and denotes which
-                                entry within the Secret resource is used as the username.
+                                must be set. The `name` and `key` fields must be specified; `key`
+                                denotes which entry within the Secret resource is used as the
+                                username. The `namespace` field is only honored for a
+                                ClusterSecretStore: a SecretStore rejects a namespace other than
+                                its own, and a ClusterGenerator ignores it and reads the Secret
+                                from the ExternalSecret namespace.
                               properties:
                                 key:
                                   description: |-
@@ -24200,6 +24233,8 @@ spec:
                             - path
                           type: object
                           x-kubernetes-validations:
+                            - message: usernameRef.name and usernameRef.key must be set
+                              rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                             - message: exactly one of the fields in [username usernameRef] must be set
                               rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                         namespace:
@@ -24279,15 +24314,18 @@ spec:
                                 Username is a username used to authenticate using the UserPass Vault
                                 authentication method. Exactly one of `username` or `usernameRef`
                                 must be set.
-                              minLength: 1
                               type: string
                             usernameRef:
                               description: |-
                                 UsernameRef is a reference to a key in a Secret resource containing
                                 the username used to authenticate with Vault using the UserPass
                                 authentication method. Exactly one of `username` or `usernameRef`
-                                must be set. The `key` field must be specified and denotes which
-                                entry within the Secret resource is used as the username.
+                                must be set. The `name` and `key` fields must be specified; `key`
+                                denotes which entry within the Secret resource is used as the
+                                username. The `namespace` field is only honored for a
+                                ClusterSecretStore: a SecretStore rejects a namespace other than
+                                its own, and a ClusterGenerator ignores it and reads the Secret
+                                from the ExternalSecret namespace.
                               properties:
                                 key:
                                   description: |-
@@ -24316,6 +24354,8 @@ spec:
                             - path
                           type: object
                           x-kubernetes-validations:
+                            - message: usernameRef.name and usernameRef.key must be set
+                              rule: '!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)'
                             - message: exactly one of the fields in [username usernameRef] must be set
                               rule: (has(self.username)?1:0)+(has(self.usernameRef)?1:0) == 1
                       type: object

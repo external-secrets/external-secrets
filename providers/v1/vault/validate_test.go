@@ -263,6 +263,54 @@ func TestValidateStore(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "valid legacy empty ldap username shadowed by token auth",
+			args: args{
+				auth: esv1.VaultAuth{
+					TokenSecretRef: &esmeta.SecretKeySelector{
+						Name: fakeValidationValue,
+						Key:  "token",
+					},
+					Ldap: &esv1.VaultLdapAuth{Username: ""},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid legacy empty userpass username shadowed by token auth",
+			args: args{
+				auth: esv1.VaultAuth{
+					TokenSecretRef: &esmeta.SecretKeySelector{
+						Name: fakeValidationValue,
+						Key:  "token",
+					},
+					UserPass: &esv1.VaultUserPassAuth{Username: ""},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid userpass usernameRef without key",
+			args: args{
+				auth: esv1.VaultAuth{
+					UserPass: &esv1.VaultUserPassAuth{
+						UsernameRef: &esmeta.SecretKeySelector{Name: fakeValidationValue},
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid ldap usernameRef without name",
+			args: args{
+				auth: esv1.VaultAuth{
+					Ldap: &esv1.VaultLdapAuth{
+						UsernameRef: &esmeta.SecretKeySelector{Key: "username"},
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
 			name: "invalid token secret",
 			args: args{
 				auth: esv1.VaultAuth{

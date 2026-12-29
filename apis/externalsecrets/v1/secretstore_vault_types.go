@@ -230,6 +230,7 @@ type VaultKubernetesAuth struct {
 // VaultLdapAuth authenticates with Vault using the LDAP authentication method,
 // with the username and password stored in a Kubernetes Secret resource.
 // +kubebuilder:validation:ExactlyOneOf=username;usernameRef
+// +kubebuilder:validation:XValidation:rule="!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)",message="usernameRef.name and usernameRef.key must be set"
 type VaultLdapAuth struct {
 	// Path where the LDAP authentication backend is mounted
 	// in Vault, e.g: "ldap"
@@ -240,14 +241,17 @@ type VaultLdapAuth struct {
 	// authentication method. Exactly one of `username` or `usernameRef`
 	// must be set.
 	// +optional
-	// +kubebuilder:validation:MinLength=1
 	Username string `json:"username,omitempty"`
 
 	// UsernameRef is a reference to a key in a Secret resource containing
 	// the LDAP username used to authenticate with Vault using the LDAP
 	// authentication method. Exactly one of `username` or `usernameRef`
-	// must be set. The `key` field must be specified and denotes which
-	// entry within the Secret resource is used as the username.
+	// must be set. The `name` and `key` fields must be specified; `key`
+	// denotes which entry within the Secret resource is used as the
+	// username. The `namespace` field is only honored for a
+	// ClusterSecretStore: a SecretStore rejects a namespace other than
+	// its own, and a ClusterGenerator ignores it and reads the Secret
+	// from the ExternalSecret namespace.
 	// +optional
 	UsernameRef *esmeta.SecretKeySelector `json:"usernameRef,omitempty"`
 
@@ -397,6 +401,7 @@ type VaultIamAuth struct {
 // VaultUserPassAuth authenticates with Vault using UserPass authentication method,
 // with the username and password stored in a Kubernetes Secret resource.
 // +kubebuilder:validation:ExactlyOneOf=username;usernameRef
+// +kubebuilder:validation:XValidation:rule="!has(self.usernameRef) || (has(self.usernameRef.name) && size(self.usernameRef.name) > 0 && has(self.usernameRef.key) && size(self.usernameRef.key) > 0)",message="usernameRef.name and usernameRef.key must be set"
 type VaultUserPassAuth struct {
 	// Path where the UserPassword authentication backend is mounted
 	// in Vault, e.g: "userpass"
@@ -407,14 +412,17 @@ type VaultUserPassAuth struct {
 	// authentication method. Exactly one of `username` or `usernameRef`
 	// must be set.
 	// +optional
-	// +kubebuilder:validation:MinLength=1
 	Username string `json:"username,omitempty"`
 
 	// UsernameRef is a reference to a key in a Secret resource containing
 	// the username used to authenticate with Vault using the UserPass
 	// authentication method. Exactly one of `username` or `usernameRef`
-	// must be set. The `key` field must be specified and denotes which
-	// entry within the Secret resource is used as the username.
+	// must be set. The `name` and `key` fields must be specified; `key`
+	// denotes which entry within the Secret resource is used as the
+	// username. The `namespace` field is only honored for a
+	// ClusterSecretStore: a SecretStore rejects a namespace other than
+	// its own, and a ClusterGenerator ignores it and reads the Secret
+	// from the ExternalSecret namespace.
 	// +optional
 	UsernameRef *esmeta.SecretKeySelector `json:"usernameRef,omitempty"`
 

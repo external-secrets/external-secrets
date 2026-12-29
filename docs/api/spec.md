@@ -14459,8 +14459,12 @@ External Secrets meta/v1.SecretKeySelector
 <p>UsernameRef is a reference to a key in a Secret resource containing
 the LDAP username used to authenticate with Vault using the LDAP
 authentication method. Exactly one of <code>username</code> or <code>usernameRef</code>
-must be set. The <code>key</code> field must be specified and denotes which
-entry within the Secret resource is used as the username.</p>
+must be set. The <code>name</code> and <code>key</code> fields must be specified; <code>key</code>
+denotes which entry within the Secret resource is used as the
+username. The <code>namespace</code> field is only honored for a
+ClusterSecretStore: a SecretStore rejects a namespace other than
+its own, and a ClusterGenerator ignores it and reads the Secret
+from the ExternalSecret namespace.</p>
 </td>
 </tr>
 <tr>
@@ -14731,8 +14735,12 @@ External Secrets meta/v1.SecretKeySelector
 <p>UsernameRef is a reference to a key in a Secret resource containing
 the username used to authenticate with Vault using the UserPass
 authentication method. Exactly one of <code>username</code> or <code>usernameRef</code>
-must be set. The <code>key</code> field must be specified and denotes which
-entry within the Secret resource is used as the username.</p>
+must be set. The <code>name</code> and <code>key</code> fields must be specified; <code>key</code>
+denotes which entry within the Secret resource is used as the
+username. The <code>namespace</code> field is only honored for a
+ClusterSecretStore: a SecretStore rejects a namespace other than
+its own, and a ClusterGenerator ignores it and reads the Secret
+from the ExternalSecret namespace.</p>
 </td>
 </tr>
 <tr>
