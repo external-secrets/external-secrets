@@ -99,3 +99,10 @@ If [retrieving multiple secrets](https://external-secrets.io/latest/guides/getal
 ```yaml
 {% include 'oracle-secret-store-pushsecret.yaml' %}
 ```
+
+## Deletion policy
+
+`spec.target.deletionPolicy: Delete` and `Merge` are supported. When OCI Vault returns HTTP 404 for a secret, the provider reports it as missing and the policy applies.
+
+!!! warning
+    OCI returns `NotAuthorizedOrNotFound` (HTTP 404) both when a secret does not exist and when the caller is not allowed to read it. With `deletionPolicy: Delete`, a policy change that removes read access also deletes the Kubernetes Secret. Keep the default `Retain` if you would rather keep the Secret when access is lost.
