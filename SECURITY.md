@@ -26,7 +26,8 @@ listed with it are for the deployer to apply. What an administrator configured i
 store points to and whatever that endpoint answers.
 
 Loop through your submission and compact it, until you get to the point where you begin to lose valid and useful data
-for this submission.
+for this submission. A report covers one issue: the set of mistakes in the code that the smallest reproduction
+triggers. Show it once. If the same pattern applies elsewhere, name those places in Background.
 
 Write the report yourself, in your own words. An AI tool may help you check it, with the rules in
 [AGENTS.md](AGENTS.md), but must not draft it.
