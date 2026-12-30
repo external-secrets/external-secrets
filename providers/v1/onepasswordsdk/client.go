@@ -478,7 +478,7 @@ func (p *SecretsClient) fetchFile(ctx context.Context, itemID, fieldID string, a
 	if cached, ok := p.cacheGet(cacheKey); ok {
 		return cached, nil
 	}
-	contents, err := p.client.Items().Files().Read(ctx, p.targetID, fieldID, attributes)
+	contents, err := p.client.Items().Files().Read(ctx, p.targetID, itemID, attributes)
 	metrics.ObserveAPICall(ProviderOnePasswordSDK, CallOnePasswordSDKFilesRead, err)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
