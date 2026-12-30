@@ -7822,6 +7822,17 @@ string
 </tr>
 <tr>
 <td>
+<code>profileId</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<p>the IBM Trusted Profile ID, use it when the profile is in another account than the cluster</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>tokenLocation</code></br>
 <em>
 string
