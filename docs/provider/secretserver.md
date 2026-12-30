@@ -448,6 +448,10 @@ which folder, template, and site to use for the new secret).
 
 ### Requirements for Creating New Secrets
 
+For a template with multiple required fields, add one `spec.data` entry per field. Use the same
+folder-scoped `remoteKey` and creation metadata for each entry. Set each `property` to its
+template field name or slug. ESO sends the mapped values together in one request.
+
 When creating a **new** secret in Secret Server, you must provide a `folderId`, `secretTemplateId`, and `siteId`. These are passed as `metadata` in the `PushSecret` spec:
 
 ```yaml
