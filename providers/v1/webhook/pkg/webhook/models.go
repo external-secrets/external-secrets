@@ -68,6 +68,8 @@ type Spec struct {
 	// The provider for the CA bundle to use to validate webhook server certificate.
 	// +optional
 	CAProvider *esv1.CAProvider `json:"caProvider,omitempty"`
+
+	ServiceAccountRef *esmeta.ServiceAccountSelector `json:"serviceAccountRef,omitempty"`
 }
 
 // AuthorizationProtocol contains the protocol-specific configuration

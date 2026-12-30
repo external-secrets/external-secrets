@@ -41,15 +41,62 @@ import (
 	"github.com/external-secrets/external-secrets/runtime/template/v2"
 )
 
+// ServiceAccountTokenFetcher mints a token for the given service account selector.
+type ServiceAccountTokenFetcher func(context.Context, esmeta.ServiceAccountSelector, string) (string, error)
+
 // Webhook implements functionality to interact with webhook endpoints
 // to retrieve and push secrets.
 type Webhook struct {
-	Kube          client.Client
-	Namespace     string
-	StoreKind     string
-	HTTP          *http.Client
-	EnforceLabels bool
-	ClusterScoped bool
+	Kube                client.Client
+	Namespace           string
+	StoreKind           string
+	HTTP                *http.Client
+	EnforceLabels       bool
+	ClusterScoped       bool
+	RuntimeTemplateData map[string]map[string]string
+	// FetchServiceAccountTokenFn overrides token minting. Nil uses esutils.FetchServiceAccountToken.
+	FetchServiceAccountTokenFn ServiceAccountTokenFetcher
+	// ServiceAccountTokenFetchingEnabledFn overrides the feature flag. Nil reads the flag.
+	ServiceAccountTokenFetchingEnabledFn func() bool
+}
+
+// FetchServiceAccountToken validates the service account and mints a token for it.
+func (w *Webhook) FetchServiceAccountToken(ctx context.Context, ref esmeta.ServiceAccountSelector, namespace string) (string, error) {
+	isEnabled := w.ServiceAccountTokenFetchingEnabledFn
+	if isEnabled == nil {
+		isEnabled = IsServiceAccountTokenFetchingEnabled
+	}
+	if !isEnabled() {
+		return "", errors.New("serviceAccountRef requires --unsafe-allow-webhook-service-account-token-fetching")
+	}
+	key := client.ObjectKey{Name: ref.Name, Namespace: namespace}
+	serviceAccount := &corev1.ServiceAccount{}
+	if err := w.Kube.Get(ctx, key, serviceAccount); err != nil {
+		return "", fmt.Errorf("failed to get service account %q: %w", key, err)
+	}
+	if serviceAccount.Labels["external-secrets.io/type"] != "webhook" {
+		return "", fmt.Errorf("service account %q must have label %q", key, "external-secrets.io/type=webhook")
+	}
+	fetchToken := w.FetchServiceAccountTokenFn
+	if fetchToken == nil {
+		fetchToken = esutils.FetchServiceAccountToken
+	}
+	token, err := fetchToken(ctx, ref, namespace)
+	if err != nil {
+		return "", fmt.Errorf("failed to fetch service account token: %w", err)
+	}
+	return token, nil
+}
+
+// SetServiceAccountToken exposes a minted token to templates as {{ .serviceAccount.token }}.
+func (w *Webhook) SetServiceAccountToken(token string) {
+	if w.RuntimeTemplateData == nil {
+		w.RuntimeTemplateData = make(map[string]map[string]string)
+	}
+	if _, ok := w.RuntimeTemplateData["serviceAccount"]; !ok {
+		w.RuntimeTemplateData["serviceAccount"] = make(map[string]string)
+	}
+	w.RuntimeTemplateData["serviceAccount"]["token"] = token
 }
 
 func (w *Webhook) getStoreSecret(ctx context.Context, ref esmeta.SecretKeySelector) (*corev1.Secret, error) {
@@ -147,7 +194,22 @@ func (w *Webhook) GetTemplateData(ctx context.Context, ref *esv1.ExternalSecretD
 	if err := w.getTemplatedSecrets(ctx, secrets, data); err != nil {
 		return nil, err
 	}
+	w.addRuntimeTemplateData(data, urlEncode)
 	return data, nil
+}
+
+func (w *Webhook) addRuntimeTemplateData(data map[string]map[string]string, urlEncode bool) {
+	for name, values := range w.RuntimeTemplateData {
+		if _, ok := data[name]; !ok {
+			data[name] = make(map[string]string)
+		}
+		for key, value := range values {
+			if urlEncode {
+				value = url.QueryEscape(value)
+			}
+			data[name][key] = value
+		}
+	}
 }
 
 // GetTemplatePushData prepares the template data for webhook push requests.
@@ -175,6 +237,7 @@ func (w *Webhook) GetTemplatePushData(ctx context.Context, ref esv1.PushSecretDa
 		return nil, err
 	}
 
+	w.addRuntimeTemplateData(data, urlEncode)
 	return data, nil
 }
 
@@ -280,10 +343,19 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	return nil
 }
 
+// redactURLError removes the request URL from url.Error values so the
+// rendered endpoint, which may carry a secret, stays out of logs.
+func redactURLError(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		urlErr.URL = "<redacted>"
+	}
+	return err
+}
+
 func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byte, url, method string, rawData map[string]map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", redactURLError(err))
 	}
 
 	if provider.Headers != nil {
@@ -303,7 +375,7 @@ func (w *Webhook) executeRequest(ctx context.Context, provider *Spec, data []byt
 	resp, err := w.HTTP.Do(req)
 	metrics.ObserveAPICall(ProviderWebhook, CallWebhookHTTPReq, err)
 	if err != nil {
-		return nil, fmt.Errorf("failed to call endpoint: %w", err)
+		return nil, fmt.Errorf("failed to call endpoint: %w", redactURLError(err))
 	}
 	defer func() {
 		_ = resp.Body.Close()

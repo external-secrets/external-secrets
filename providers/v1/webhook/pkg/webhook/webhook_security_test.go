@@ -18,6 +18,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -73,6 +74,49 @@ func TestExecuteRequestLimitsResponseBody(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecuteRequestRedactsURLFromInvalidRequest(t *testing.T) {
+	token := "header.payload.signature"
+	webhook := &Webhook{HTTP: &http.Client{Transport: failingRoundTripper{err: errors.New("unreachable")}}}
+
+	_, err := webhook.executeRequest(context.Background(), &Spec{}, nil, "http://exa mple.com/exchange?token="+token, http.MethodPost, nil)
+	if err == nil {
+		t.Fatal("executeRequest() error = nil, want parse error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("executeRequest() error leaks the token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "failed to create request") {
+		t.Fatalf("executeRequest() error = %v, want request creation error", err)
+	}
+}
+
+func TestExecuteRequestRedactsURLFromTransportError(t *testing.T) {
+	token := "header.payload.signature"
+	webhook := &Webhook{HTTP: &http.Client{Transport: failingRoundTripper{err: errors.New("dial failed")}}}
+
+	_, err := webhook.executeRequest(context.Background(), &Spec{}, nil, "https://example.com/exchange?token="+token, http.MethodPost, nil)
+	if err == nil {
+		t.Fatal("executeRequest() error = nil, want transport error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("executeRequest() error leaks the token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "failed to call endpoint") {
+		t.Fatalf("executeRequest() error = %v, want wrapped endpoint error", err)
+	}
+	if !strings.Contains(err.Error(), "dial failed") {
+		t.Fatalf("executeRequest() error = %v, want the transport failure preserved", err)
+	}
+}
+
+type failingRoundTripper struct {
+	err error
+}
+
+func (f failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
 }
 
 func TestExecuteRequestUsesConfiguredResponseBodySize(t *testing.T) {
@@ -150,6 +194,52 @@ func TestWebhookFeatureRejectsInvalidResponseSize(t *testing.T) {
 	}
 }
 
+func TestWebhookFeatureServiceAccountTokenFlag(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{
+			name: "default",
+		},
+		{
+			name: "webhook-sa-enabled",
+			args: []string{"--" + webhookServiceAccountTokenFlagName},
+			want: true,
+		},
+		{
+			name: "webhook-sa-disabled",
+			args: []string{"--" + webhookServiceAccountTokenFlagName + "=" + "false"},
+			want: false,
+		},
+	}
+
+	original := webhookServiceAccountTokenFetchingEnabled.Load()
+	t.Cleanup(func() {
+		webhookServiceAccountTokenFetchingEnabled.Store(original)
+	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhookFeature := newWebhookFeature(pflag.ContinueOnError)
+			flag := webhookFeature.Flags.Lookup(webhookServiceAccountTokenFlagName)
+			if flag == nil {
+				t.Fatalf("feature flag %q is not registered", webhookServiceAccountTokenFlagName)
+			}
+			if flag.DefValue != "false" {
+				t.Fatalf("feature flag default = %q, want false", flag.DefValue)
+			}
+			if err := webhookFeature.Flags.Parse(tt.args); err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			webhookFeature.Initialize()
+			if got := IsServiceAccountTokenFetchingEnabled(); got != tt.want {
+				t.Fatalf("service account token fetching enabled = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecuteTemplateIsBounded(t *testing.T) {
 	_, err := ExecuteTemplate(`{{ range until 10000 }}`+strings.Repeat("x", 1000)+`{{ end }}`, nil)
 	if err == nil {
@@ -159,6 +249,32 @@ func TestExecuteTemplateIsBounded(t *testing.T) {
 	out, err := ExecuteTemplateString(`{{ .a.b }}`, map[string]map[string]string{"a": {"b": "ok"}})
 	if err != nil || out != "ok" {
 		t.Errorf("ExecuteTemplateString() = %q, %v; want \"ok\", nil", out, err)
+	}
+}
+
+func TestGetTemplatePushDataIncludesRuntimeTemplateData(t *testing.T) {
+	webhook := &Webhook{
+		RuntimeTemplateData: map[string]map[string]string{
+			"serviceAccount": {
+				"token": "header.payload/signature",
+			},
+		},
+	}
+
+	raw, err := webhook.GetTemplatePushData(context.Background(), nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw["serviceAccount"]["token"] != "header.payload/signature" {
+		t.Fatalf("raw token = %q", raw["serviceAccount"]["token"])
+	}
+
+	escaped, err := webhook.GetTemplatePushData(context.Background(), nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if escaped["serviceAccount"]["token"] != "header.payload%2Fsignature" {
+		t.Fatalf("escaped token = %q", escaped["serviceAccount"]["token"])
 	}
 }
 
