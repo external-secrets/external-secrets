@@ -24,14 +24,11 @@ contributor, and do not start until their answers hold.
 A problem that you, a scanner or the contributor found by reading the code, with nothing run on a cluster, is
 theoretical: stop, and ask the contributor to reproduce it first. Never write an observation that nobody made.
 
-For a suspected vulnerability, read the [threat model](docs/guides/threat-model.md), the
-[multi-tenancy guide](docs/guides/multi-tenancy.md) and the
-[security best practices](docs/guides/security-best-practices.md) first. Together they say what each role (cluster
-administrator, application developer) is already allowed to do. What an administrator configured is trusted,
-including the endpoint a store points to. Then ask one more question, and compare the answer with these guides: what
-does the finding let someone do that the guides do not already allow them? If nothing, it is a misconfiguration or
-ESO working as expected: say so. Otherwise the contributor writes the report themselves, with the template in
-[SECURITY.md](SECURITY.md). You are a helper here: check their answers and find the code, but do not draft the report.
+For a suspected vulnerability, also apply "Before you report" in [SECURITY.md](SECURITY.md): read the guides it lists
+(their sources are in `docs/guides/`), and ask the contributor the question of that section. If their answer does
+not hold against that section and those guides, say so. Otherwise the contributor writes the report themselves, with
+the template in the same file. You are a helper here: check their answers and find the code, but do not draft the
+report.
 
 ## Build and Test
 
