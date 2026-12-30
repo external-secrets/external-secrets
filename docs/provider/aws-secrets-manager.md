@@ -63,6 +63,7 @@ If you're planning to use `PushSecret`, ensure you also have the following permi
     "secretsmanager:CreateSecret",
     "secretsmanager:PutSecretValue",
     "secretsmanager:TagResource",
+    "secretsmanager:UntagResource",
     "secretsmanager:DeleteSecret",
     "secretsmanager:GetResourcePolicy",
     "secretsmanager:PutResourcePolicy",
@@ -76,7 +77,8 @@ If you're planning to use `PushSecret`, ensure you also have the following permi
 }
 ```
 
-**Note:** The resource policy permissions (`GetResourcePolicy`, `PutResourcePolicy`, `DeleteResourcePolicy`) are only required if you're using the `resourcePolicy` metadata option to manage resource-based policies on secrets.
+**Note:** `DeleteResourcePolicy` is required only when `resourcePolicy` is omitted or resolves to an empty policy; in that case, on every reconciliation of an existing secret, ESO deletes the resource policy, even if the `PushSecret` has no metadata at all. This does not apply when `updatePolicy` is `IfNotExists` and the secret already exists: the controller skips the provider push, so resource-policy synchronisation (including deletion) does not run for that existing secret. When `resourcePolicy` resolves to a non-empty policy, ESO uses `GetResourcePolicy` and `PutResourcePolicy` and does not need `DeleteResourcePolicy`. `GetResourcePolicy` and `PutResourcePolicy` are only required if you're using the `resourcePolicy` metadata option to manage resource-based policies on secrets.
+**Note:** `UntagResource` is only required if you're using the `tags` metadata option with a non-empty map. When `tags` is a non-empty map, tags present on the secret but not listed in `tags` (other than ESO's own `managed-by` tag) are removed; if `tags` is omitted or set to an empty map (`tags: {}`), existing tags are left unchanged and no tag synchronisation occurs.
 **Note:** The replication permissions (`ReplicateSecretToRegions`, `RemoveRegionsFromReplication`) are only required if you're using the `replicationLocations` metadata option to manage secret replication across multiple regions.
 
 Here's a more restrictive version of the IAM policy:
@@ -91,6 +93,7 @@ Here's a more restrictive version of the IAM policy:
         "secretsmanager:CreateSecret",
         "secretsmanager:PutSecretValue",
         "secretsmanager:TagResource",
+        "secretsmanager:UntagResource",
         "secretsmanager:GetResourcePolicy",
         "secretsmanager:PutResourcePolicy",
         "secretsmanager:DeleteResourcePolicy",
@@ -152,7 +155,7 @@ To control this behavior set the following provider metadata:
 - `tags` Key-value map of user-defined tags that are attached to the secret.
 - `replicationLocations` takes a list of valid AWS region names where the secret should be replicated.
 
-**Note:** ESO treats the PushSecret as the **source of truth** for tags, resource policy, and replication locations. When any of these resources are specified in `metadata`, they will be added or updated, and resources NOT specified but existing will be removed from AWS. This synchronization happens on every reconciliation, even when the secret value hasn't changed.
+**Note:** Omission is handled differently per field. The resource policy is synchronized on every reconciliation, even when the secret value hasn't changed: if `resourcePolicy` is not specified in `metadata` or resolves to an empty policy, any existing resource policy is deleted from the secret. This synchronisation does not run when `updatePolicy` is `IfNotExists` and the secret already exists, as the provider push is skipped for existing secrets. In contrast, `tags` and `replicationLocations` are only managed when they are specified: if they are omitted, ESO leaves the existing tags and replication unchanged. An empty map (`tags: {}`) also leaves existing tags unchanged; tag synchronisation requires a non-empty map. When `tags` is a non-empty map, tags present on the secret but not listed (other than ESO's own `managed-by` tag) are removed; when `replicationLocations` is specified, regions not listed are removed from replication.
 
 - `resourcePolicy` Attach a resource-based policy to the secret for cross-account access or advanced access control.
   - `blockPublicPolicy` (optional) - Set to `true` to validate that the policy doesn't grant public access before applying. Defaults to AWS behavior.
