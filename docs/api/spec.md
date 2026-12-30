@@ -14450,8 +14450,32 @@ string
 </em>
 </td>
 <td>
+<em>(Optional)</em>
 <p>Username is an LDAP username used to authenticate using the LDAP Vault
-authentication method</p>
+authentication method. Exactly one of <code>username</code> or <code>usernameRef</code>
+must be set.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>usernameRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#SecretKeySelector">
+External Secrets meta/v1.SecretKeySelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>UsernameRef is a reference to a key in a Secret resource containing
+the LDAP username used to authenticate with Vault using the LDAP
+authentication method. Exactly one of <code>username</code> or <code>usernameRef</code>
+must be set. The <code>name</code> and <code>key</code> fields must be specified; <code>key</code>
+denotes which entry within the Secret resource is used as the
+username. The <code>namespace</code> field is only honored for a
+ClusterSecretStore: a SecretStore rejects a namespace other than
+its own, and a ClusterGenerator ignores it and reads the Secret
+from the ExternalSecret namespace.</p>
 </td>
 </tr>
 <tr>
@@ -14702,8 +14726,32 @@ string
 </em>
 </td>
 <td>
+<em>(Optional)</em>
 <p>Username is a username used to authenticate using the UserPass Vault
-authentication method</p>
+authentication method. Exactly one of <code>username</code> or <code>usernameRef</code>
+must be set.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>usernameRef</code></br>
+<em>
+<a href="https://pkg.go.dev/github.com/external-secrets/external-secrets/apis/meta/v1#SecretKeySelector">
+External Secrets meta/v1.SecretKeySelector
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>UsernameRef is a reference to a key in a Secret resource containing
+the username used to authenticate with Vault using the UserPass
+authentication method. Exactly one of <code>username</code> or <code>usernameRef</code>
+must be set. The <code>name</code> and <code>key</code> fields must be specified; <code>key</code>
+denotes which entry within the Secret resource is used as the
+username. The <code>namespace</code> field is only honored for a
+ClusterSecretStore: a SecretStore rejects a namespace other than
+its own, and a ClusterGenerator ignores it and reads the Secret
+from the ExternalSecret namespace.</p>
 </td>
 </tr>
 <tr>

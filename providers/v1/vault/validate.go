@@ -43,8 +43,11 @@ const (
 	errInvalidKubeSA          = "invalid Auth.Kubernetes.ServiceAccountRef: %w"
 	errInvalidKubeSec         = "invalid Auth.Kubernetes.SecretRef: %w"
 	errInvalidLdapSec         = "invalid Auth.Ldap.SecretRef: %w"
+	errInvalidLdapUsernameRef = "invalid Auth.Ldap.UsernameRef: %w"
 	errInvalidTokenRef        = "invalid Auth.TokenSecretRef: %w"
 	errInvalidUserPassSec     = "invalid Auth.UserPass.SecretRef: %w"
+	errInvalidUserPassUserRef = "invalid Auth.UserPass.UsernameRef: %w"
+	errUsernameRefNameKey     = "usernameRef.name and usernameRef.key must be set"
 	errInvalidClientTLSCert   = "invalid ClientTLS.ClientCert: %w"
 	errInvalidClientTLSSecret = "invalid ClientTLS.SecretRef: %w"
 	errInvalidClientTLS       = "when provided, both ClientTLS.ClientCert and ClientTLS.SecretRef should be provided"
@@ -122,10 +125,33 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Ldap.SecretRef); err != nil {
 				return nil, fmt.Errorf(errInvalidLdapSec, err)
 			}
+			if vaultProvider.Auth.Ldap.UsernameRef != nil {
+				if vaultProvider.Auth.Ldap.UsernameRef.Name == "" || vaultProvider.Auth.Ldap.UsernameRef.Key == "" {
+					return nil, fmt.Errorf(errInvalidLdapUsernameRef, errors.New(errUsernameRefNameKey))
+				}
+				if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.Ldap.UsernameRef); err != nil {
+					return nil, fmt.Errorf(errInvalidLdapUsernameRef, err)
+				}
+			} else if vaultProvider.Auth.Ldap.Username == "" && !hasHigherPrecedenceAuth(vaultProvider.Auth, false) {
+				// An empty username is only tolerated in a legacy unused
+				// stanza shadowed by a higher-precedence auth method
+				// (e.g. tokenSecretRef); setAuth never reaches ldap then.
+				return nil, errors.New(errInvalidLdapUsername)
+			}
 		}
 		if vaultProvider.Auth.UserPass != nil {
 			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.UserPass.SecretRef); err != nil {
 				return nil, fmt.Errorf(errInvalidUserPassSec, err)
+			}
+			if vaultProvider.Auth.UserPass.UsernameRef != nil {
+				if vaultProvider.Auth.UserPass.UsernameRef.Name == "" || vaultProvider.Auth.UserPass.UsernameRef.Key == "" {
+					return nil, fmt.Errorf(errInvalidUserPassUserRef, errors.New(errUsernameRefNameKey))
+				}
+				if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.UserPass.UsernameRef); err != nil {
+					return nil, fmt.Errorf(errInvalidUserPassUserRef, err)
+				}
+			} else if vaultProvider.Auth.UserPass.Username == "" && !hasHigherPrecedenceAuth(vaultProvider.Auth, true) {
+				return nil, errors.New(errInvalidUserPassUsername)
 			}
 		}
 		if vaultProvider.Auth.TokenSecretRef != nil {
@@ -193,4 +219,14 @@ func (c *client) Validate() (esv1.ValidationResult, error) {
 		return esv1.ValidationResultError, fmt.Errorf(errInvalidCredentials, err)
 	}
 	return esv1.ValidationResultReady, nil
+}
+
+// hasHigherPrecedenceAuth reports whether an auth method that setAuth tries
+// before ldap (and, when beforeUserPass is set, before userPass) is
+// configured, making an empty-username ldap/userPass stanza unreachable.
+func hasHigherPrecedenceAuth(auth *esv1.VaultAuth, beforeUserPass bool) bool {
+	if auth.TokenSecretRef != nil || auth.AppRole != nil || auth.Kubernetes != nil {
+		return true
+	}
+	return beforeUserPass && auth.Ldap != nil && (auth.Ldap.Username != "" || auth.Ldap.UsernameRef != nil)
 }

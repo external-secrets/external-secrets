@@ -360,3 +360,69 @@ func TestGCPAuthMountPathDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveUsername(t *testing.T) {
+	kube := clientfake.NewClientBuilder().WithObjects(&corev1.Secret{
+		Name:      "vault-credentials",
+		Namespace: "default",
+		Data: map[string][]byte{
+			"username": []byte("ref-user\n"),
+		},
+	}).Build()
+	c := &client{kube: kube, namespace: "default", storeKind: esv1.SecretStoreKind}
+	ref := &esmeta.SecretKeySelector{Name: "vault-credentials", Key: "username"}
+
+	tests := []struct {
+		name     string
+		username string
+		ref      *esmeta.SecretKeySelector
+		want     string
+		wantErr  bool
+	}{
+		{name: "inline username", username: " inline-user ", want: "inline-user"},
+		{name: "username from secret ref", ref: ref, want: "ref-user"},
+		{name: "inline wins over ref", username: "inline-user", ref: ref, want: "inline-user"},
+		{name: "neither set", wantErr: true},
+		{name: "missing secret", ref: &esmeta.SecretKeySelector{Name: "nope", Key: "username"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := c.resolveUsername(context.Background(), tt.username, tt.ref, errInvalidUserPassUsername)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("resolveUsername() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("resolveUsername() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveCredentialsSameSecret(t *testing.T) {
+	kube := clientfake.NewClientBuilder().WithObjects(&corev1.Secret{
+		Name:      "vault-credentials",
+		Namespace: "default",
+		Data: map[string][]byte{
+			"username": []byte("pair-user\n"),
+			"password": []byte("pair-pass"),
+		},
+	}).Build()
+	c := &client{kube: kube, namespace: "default", storeKind: esv1.SecretStoreKind}
+	user, pass, err := c.resolveCredentials(context.Background(), "",
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "username"},
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "password"},
+		errInvalidUserPassUsername)
+	if err != nil {
+		t.Fatalf("resolveCredentials() error = %v", err)
+	}
+	if user != "pair-user" || pass != "pair-pass" {
+		t.Errorf("resolveCredentials() = %q/%q, want pair-user/pair-pass", user, pass)
+	}
+	// missing password key in the shared Secret errors from the same read
+	if _, _, err := c.resolveCredentials(context.Background(), "",
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "username"},
+		&esmeta.SecretKeySelector{Name: "vault-credentials", Key: "nope"},
+		errInvalidUserPassUsername); err == nil {
+		t.Error("resolveCredentials() with missing password key: want error")
+	}
+}

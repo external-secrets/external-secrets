@@ -18,12 +18,10 @@ package vault
 
 import (
 	"context"
-	"strings"
 
 	authuserpass "github.com/hashicorp/vault/api/auth/userpass"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
-	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
 )
 
@@ -39,9 +37,10 @@ func setUserPassAuthToken(ctx context.Context, v *client) (bool, error) {
 	return false, nil
 }
 
+const errInvalidUserPassUsername = "invalid Auth.UserPass: neither `username` nor `usernameRef` was supplied"
+
 func (c *client) requestTokenWithUserPassAuth(ctx context.Context, userPassAuth *esv1.VaultUserPassAuth) error {
-	username := strings.TrimSpace(userPassAuth.Username)
-	password, err := resolvers.SecretKeyRef(ctx, c.kube, c.storeKind, c.namespace, &userPassAuth.SecretRef)
+	username, password, err := c.resolveCredentials(ctx, userPassAuth.Username, userPassAuth.UsernameRef, &userPassAuth.SecretRef, errInvalidUserPassUsername)
 	if err != nil {
 		return err
 	}

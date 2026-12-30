@@ -18,12 +18,10 @@ package vault
 
 import (
 	"context"
-	"strings"
 
 	authldap "github.com/hashicorp/vault/api/auth/ldap"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
-	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
 )
 
@@ -39,9 +37,10 @@ func setLdapAuthToken(ctx context.Context, v *client) (bool, error) {
 	return false, nil
 }
 
+const errInvalidLdapUsername = "invalid Auth.Ldap: neither `username` nor `usernameRef` was supplied"
+
 func (c *client) requestTokenWithLdapAuth(ctx context.Context, ldapAuth *esv1.VaultLdapAuth) error {
-	username := strings.TrimSpace(ldapAuth.Username)
-	password, err := resolvers.SecretKeyRef(ctx, c.kube, c.storeKind, c.namespace, &ldapAuth.SecretRef)
+	username, password, err := c.resolveCredentials(ctx, ldapAuth.Username, ldapAuth.UsernameRef, &ldapAuth.SecretRef, errInvalidLdapUsername)
 	if err != nil {
 		return err
 	}
