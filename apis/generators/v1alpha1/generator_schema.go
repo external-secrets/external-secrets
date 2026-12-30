@@ -54,5 +54,8 @@ func GetGeneratorByName(kind string) (Generator, bool) {
 	buildlock.RLock()
 	f, ok := builder[kind]
 	buildlock.RUnlock()
-	return f, ok
+	if !ok {
+		return nil, false
+	}
+	return f, true
 }

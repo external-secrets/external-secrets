@@ -164,8 +164,6 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 }
 
 func (c *client) pushToExistingSecret(ctx context.Context, secretID string, value []byte) error {
-	existingSecretVersion := int64(-1)
-
 	// get the latest version
 	secretVersion, err := c.api.GetSecretVersion(&smapi.GetSecretVersionRequest{
 		SecretID: secretID,
@@ -175,23 +173,20 @@ func (c *client) pushToExistingSecret(ctx context.Context, secretID string, valu
 		if _, ok := errors.AsType[*scw.ResourceNotFoundError](err); !ok {
 			return err
 		}
-	} else {
-		existingSecretVersion = int64(secretVersion.Revision)
+		return c.pushSecretVersion(ctx, secretID, value, -1)
 	}
 
-	if existingSecretVersion != -1 {
-		data, err := c.accessSpecificSecretVersion(ctx, secretID, secretVersion.Revision)
-		if err != nil {
-			return err
-		}
-
-		if bytes.Equal(data, value) {
-			// No change to push.
-			return nil
-		}
+	data, err := c.accessSpecificSecretVersion(ctx, secretID, secretVersion.Revision)
+	if err != nil {
+		return err
 	}
 
-	return c.pushSecretVersion(ctx, secretID, value, existingSecretVersion)
+	if bytes.Equal(data, value) {
+		// No change to push.
+		return nil
+	}
+
+	return c.pushSecretVersion(ctx, secretID, value, int64(secretVersion.Revision))
 }
 
 // pushSecretVersion creates a version holding value, then disables existingSecretVersion unless it is -1.

@@ -38,7 +38,10 @@ import (
 // BuildManagedSecretClient creates a new client that only sees secrets with the "managed" label.
 func BuildManagedSecretClient(mgr ctrl.Manager, namespace string) (client.Client, error) {
 	// secrets we manage will have the `reconcile.external-secrets.io/managed=true` label
-	managedLabelReq, _ := labels.NewRequirement(esv1.LabelManaged, selection.Equals, []string{esv1.LabelManagedValue})
+	managedLabelReq, err := labels.NewRequirement(esv1.LabelManaged, selection.Equals, []string{esv1.LabelManagedValue})
+	if err != nil {
+		return nil, err
+	}
 	managedLabelSelector := labels.NewSelector().Add(*managedLabelReq)
 
 	// create a new cache with a label selector for managed secrets

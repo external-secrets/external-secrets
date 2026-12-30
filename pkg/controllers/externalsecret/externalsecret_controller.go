@@ -401,7 +401,7 @@ func (r *Reconciler) reconcileSecretTarget(
 	//       if enabled, we verify against the API server before retrying to avoid unnecessary error backoff
 	//       when the cache is temporarily stale.
 	existingSecret, cacheNotSynced, getErr := r.resolveSecretCacheMismatch(ctx, client.ObjectKey{Name: secretName, Namespace: externalSecret.Namespace}, secretPartial, existingSecret)
-	if getErr != nil && !apierrors.IsNotFound(getErr) {
+	if getErr != nil {
 		log.Error(getErr, logErrorGetSecret, "secretName", secretName, "secretNamespace", externalSecret.Namespace)
 		syncCallsError.With(resourceLabels).Inc()
 		return ctrl.Result{}, getErr
@@ -1076,7 +1076,7 @@ func (r *Reconciler) cleanupManagedSecrets(ctx context.Context, log logr.Logger,
 		// A target this ExternalSecret does not control is not ours to clean up. Reporting
 		// it as an error would block finalization forever on an object we must not touch.
 		if errors.Is(err, ErrTargetNotControlled) {
-			log.Info("skipping cleanup of a target controlled by someone else", "reason", err.Error())
+			log.Info("skipping cleanup of a target controlled by someone else", "reason", err)
 			return nil
 		}
 		return err
@@ -1762,7 +1762,7 @@ func (r *Reconciler) resolveSecretCacheMismatch(ctx context.Context, key client.
 	}
 
 	if !r.EnableSecretAPIReadOnCacheMismatch {
-		return nil, true, nil
+		return existingSecret, true, nil
 	}
 
 	authoritativeSecret := &v1.Secret{}
@@ -1777,7 +1777,7 @@ func (r *Reconciler) resolveSecretCacheMismatch(ctx context.Context, key client.
 	}
 
 	if secretPartial.UID != authoritativeSecret.UID || secretPartial.ResourceVersion != authoritativeSecret.ResourceVersion {
-		return nil, true, nil
+		return existingSecret, true, nil
 	}
 
 	return authoritativeSecret, false, nil

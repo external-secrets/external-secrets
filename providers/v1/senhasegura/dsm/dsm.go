@@ -170,7 +170,10 @@ func (dsm *DSM) GetAllSecrets(_ context.Context, _ esv1.ExternalSecretFind) (sec
 // FetchSecrets calls senhasegura DSM /iso/dapp/application API endpoint
 // Return an IsoDappResponse with all related information from senhasegura provider with DSM service and error.
 func (dsm *DSM) FetchSecrets() (respObj IsoDappResponse, err error) {
-	u, _ := url.ParseRequestURI(dsm.isoSession.URL)
+	u, err := url.ParseRequestURI(dsm.isoSession.URL)
+	if err != nil {
+		return respObj, err
+	}
 	u.Path = "/iso/dapp/application"
 
 	tr, err := esutils.CloneDefaultHTTPTransport()

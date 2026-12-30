@@ -121,7 +121,7 @@ func mergeSecretValue(vaultSecret map[string]any, property string, value []byte)
 			}
 			// If the property has the same value, don't update the secret
 			if bytes.Equal([]byte(d), value) {
-				return nil, true, nil
+				return vaultSecret, true, nil
 			}
 		}
 		secretVal := make(map[string]any)

@@ -216,7 +216,7 @@ func (a *akeylessBase) DescribeItem(ctx context.Context, itemName string) (*akey
 	gsvOut, res, err := a.RestAPI.DescribeItem(ctx).Body(body).Execute()
 	metrics.ObserveAPICall(ProviderAKEYLESSSM, CallAKEYLESSSMDescribeItem, err)
 	if apiErr, ok := errors.AsType[akeyless.GenericOpenAPIError](err); ok {
-		if res.StatusCode == http.StatusNotFound {
+		if res != nil && res.StatusCode == http.StatusNotFound {
 			return nil, ErrItemNotExists
 		}
 		return nil, apiError(res, fmt.Errorf("can't describe item: %v, error: %v", itemName, string(apiErr.Body())))

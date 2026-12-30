@@ -247,11 +247,17 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	if err != nil {
 		return err
 	}
+	if escapedData["remoteRef"] == nil {
+		escapedData["remoteRef"] = map[string]string{}
+	}
 	escapedData["remoteRef"][remoteKey.GetRemoteKey()] = url.QueryEscape(string(data))
 
 	rawData, err := w.GetTemplatePushData(ctx, remoteKey, provider.Secrets, false)
 	if err != nil {
 		return err
+	}
+	if rawData["remoteRef"] == nil {
+		rawData["remoteRef"] = map[string]string{}
 	}
 	rawData["remoteRef"][remoteKey.GetRemoteKey()] = string(data)
 

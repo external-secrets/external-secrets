@@ -50,7 +50,6 @@ func NewGrpcTokenExchanger(logger logr.Logger, exchangeTokenObserveCallFunc func
 // ExchangeIamToken exchanges subject credentials for a new IAM token using a gRPC-based token exchange service.
 func (t *GrpcTokenExchanger) ExchangeIamToken(ctx context.Context, apiDomain string, resolvedCreds auth.TokenExchangeCredentials, issuedAt time.Time, caCertificate []byte) (*Token, error) {
 	var tokenRequester gosdkauth.ExchangeTokenRequester
-	var err error
 
 	switch creds := resolvedCreds.(type) {
 	case *auth.ResolvedServiceAccountCreds:
@@ -58,10 +57,7 @@ func (t *GrpcTokenExchanger) ExchangeIamToken(ctx context.Context, apiDomain str
 	case *auth.ResolvedFederatedCredentials:
 		tokenRequester = t.newFederatedServiceAccountTokenRequester(creds)
 	default:
-		err = fmt.Errorf("unknown auth type %T", creds)
-	}
-
-	if err != nil {
+		err := fmt.Errorf("unknown auth type %T", creds)
 		if t.exchangeTokenObserveCall != nil {
 			t.exchangeTokenObserveCall(err)
 		}

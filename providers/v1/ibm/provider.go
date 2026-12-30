@@ -671,11 +671,14 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 				URL:    iamEndpoint,
 			},
 		})
+		if err != nil {
+			return nil, fmt.Errorf(errIBMClient, err)
+		}
 	}
 
 	// Setup retry options, but only if present
 	if storeSpec.RetrySettings != nil {
-		err = enableRetries(secretsManager, storeSpec.RetrySettings, err)
+		err = enableRetries(secretsManager, storeSpec.RetrySettings)
 	}
 
 	if err != nil {
@@ -719,8 +722,8 @@ func newContainerAuthSecretsManager(containerAuth *esv1.IBMAuthContainerAuth, se
 	})
 }
 
-// enableRetries keeps the given client creation error, unless a retry interval is set: the result of parsing it replaces that error.
-func enableRetries(secretsManager *sm.SecretsManagerV2, retrySettings *esv1.SecretStoreRetrySettings, err error) error {
+func enableRetries(secretsManager *sm.SecretsManagerV2, retrySettings *esv1.SecretStoreRetrySettings) error {
+	var err error
 	var retryAmount int
 	var retryDuration time.Duration
 
