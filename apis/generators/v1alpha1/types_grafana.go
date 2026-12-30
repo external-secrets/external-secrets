@@ -21,9 +21,17 @@ import (
 )
 
 // GrafanaSpec controls the behavior of the grafana generator.
+// +kubebuilder:validation:ExactlyOneOf=url;urlFrom
 type GrafanaSpec struct {
 	// URL is the URL of the Grafana instance.
-	URL string `json:"url"`
+	// Exactly one of url or urlFrom must be set.
+	// +optional
+	URL string `json:"url,omitempty"`
+	// URLFrom selects a Secret key that contains the Grafana instance URL.
+	// Exactly one of url or urlFrom must be set.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="has(self.name) && has(self.key)",message="urlFrom requires both name and key"
+	URLFrom *SecretKeySelector `json:"urlFrom,omitempty"`
 	// Auth is the authentication configuration to authenticate
 	// against the Grafana instance.
 	Auth GrafanaAuth `json:"auth"`
@@ -75,6 +83,10 @@ type GrafanaBasicAuth struct {
 // It contains the service account ID, login and token ID which is enough to
 // identify the service account.
 type GrafanaServiceAccountTokenState struct {
+	// URL is the Grafana instance the token was created on.
+	// It is only set when the URL was read from a Secret, which can change before cleanup.
+	// +optional
+	URL            string                     `json:"url,omitempty"`
 	ServiceAccount GrafanaStateServiceAccount `json:"serviceAccount"`
 }
 
