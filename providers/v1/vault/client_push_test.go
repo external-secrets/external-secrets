@@ -443,6 +443,58 @@ func TestDeleteSecret(t *testing.T) {
 				err: errors.New("permission denied"),
 			},
 		},
+		"DeleteSecretRetryOrphanedMetadataPropertyScopedKV2": {
+			reason: "property-scoped delete does not delete whole-secret metadata when latest version is soft-deleted",
+			ref:    &testingfake.PushSecretData{RemoteKey: "secret", Property: fakeKey},
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						map[string]any{"data": nil},
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: managedByESO,
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.ExpectDeleteWithContextNoCall(),
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataNoLegacyFallbackKV2": {
+			reason: "absent-data metadata cleanup does not fall back to legacy metadata path for ownership",
+			ref:    &testingfake.PushSecretData{RemoteKey: "secret/data/foo", Property: ""},
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: func(_ context.Context, path string, _ map[string][]string) (*vault.Secret, error) {
+						switch path {
+						case "secret/data/foo":
+							return nil, nil
+						case "secret/metadata/foo":
+							return &vault.Secret{Data: map[string]any{"custom_metadata": map[string]any{}}}, nil
+						case "secret/metadata/secret/data/foo":
+							return &vault.Secret{Data: map[string]any{
+								"custom_metadata": map[string]any{managedBy: managedByESO},
+							}}, nil
+						default:
+							return nil, fmt.Errorf("unexpected read path: %s", path)
+						}
+					},
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.ExpectDeleteWithContextNoCall(),
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
