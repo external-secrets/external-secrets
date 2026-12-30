@@ -399,6 +399,55 @@ func TestPushSecret(t *testing.T) {
 	}
 }
 
+func TestSecretExists(t *testing.T) {
+	testCases := []struct {
+		label       string
+		remoteKey   string
+		apiErr      error
+		expectExist bool
+		expectError string
+	}{
+		{label: "secret exists", remoteKey: validRemoteKey, expectExist: true},
+		{label: "secret does not exist", remoteKey: invalidRemoteKey},
+		{label: "api error", remoteKey: validRemoteKey, apiErr: errors.New("boom"), expectError: "could not get secrets"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.label, func(t *testing.T) {
+			fakeClient := &fake.DopplerClient{}
+			fakeClient.WithSecretsFunc(func(request client.SecretsRequest) (*client.SecretsResponse, error) {
+				if request.NameTransformer != "" || request.Format != "" || request.ETag != "" {
+					t.Errorf("expected a plain lookup, got %+v", request)
+				}
+				if tc.apiErr != nil {
+					return nil, tc.apiErr
+				}
+				return &client.SecretsResponse{
+					Modified: true,
+					Secrets:  client.Secrets{validRemoteKey: validSecretValue},
+				}, nil
+			})
+
+			// A name transformer and format on the store must not change the lookup.
+			c := Client{doppler: fakeClient, nameTransformer: "camel", format: "json"}
+			exists, err := c.SecretExists(context.Background(), esv1alpha1.PushSecretRemoteRef{RemoteKey: tc.remoteKey})
+
+			if tc.expectError != "" {
+				if !ErrorContains(err, tc.expectError) {
+					t.Fatalf("unexpected error: %v, expected: %q", err, tc.expectError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if exists != tc.expectExist {
+				t.Errorf("exists = %v, expected %v", exists, tc.expectExist)
+			}
+		})
+	}
+}
+
 type storeModifier func(*esv1.SecretStore) *esv1.SecretStore
 
 func makeSecretStore(fn ...storeModifier) *esv1.SecretStore {

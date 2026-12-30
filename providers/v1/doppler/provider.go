@@ -115,6 +115,7 @@ func (p *Provider) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCapabil
 		esv1.CapabilityGetAllSecrets,
 		esv1.CapabilityPushSecret,
 		esv1.CapabilityDeleteSecret,
+		esv1.CapabilitySecretExists,
 		esv1.CapabilityValidate,
 	}
 }

@@ -166,8 +166,23 @@ func (c *Client) DeleteSecret(ctx context.Context, ref esv1.PushSecretRemoteRef)
 }
 
 // SecretExists checks if a secret exists in Doppler.
-func (c *Client) SecretExists(_ context.Context, _ esv1.PushSecretRemoteRef) (bool, error) {
-	return false, errors.New("not implemented")
+func (c *Client) SecretExists(ctx context.Context, ref esv1.PushSecretRemoteRef) (bool, error) {
+	if err := c.refreshAuthIfNeeded(ctx); err != nil {
+		return false, err
+	}
+
+	// PushSecret writes the remote key as is, so look it up without the
+	// store's name transformer or format, and without the read cache.
+	response, err := c.doppler.GetSecrets(dclient.SecretsRequest{
+		Project: c.project,
+		Config:  c.config,
+	})
+	if err != nil {
+		return false, fmt.Errorf(errGetSecrets, err)
+	}
+
+	_, ok := response.Secrets[ref.GetRemoteKey()]
+	return ok, nil
 }
 
 // PushSecret creates or updates a secret in Doppler.
