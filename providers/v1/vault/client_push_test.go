@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	vault "github.com/hashicorp/vault/api"
 	corev1 "k8s.io/api/core/v1"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -321,6 +322,179 @@ func TestDeleteSecret(t *testing.T) {
 				err: nil,
 			},
 		},
+		"DeleteSecretRetryOrphanedMetadata404KV2": {
+			reason: "delete v2 secret cleans up orphaned metadata when data path returns nil (404) on retry",
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						nil,
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: managedByESO,
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn: fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: func(_ context.Context, path string) (*vault.Secret, error) {
+						if !strings.Contains(path, "/metadata/") {
+							return nil, fmt.Errorf("unexpected delete on non-metadata path: %s", path)
+						}
+						return nil, nil
+					},
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataSoftDeletedKV2": {
+			reason: "delete v2 secret cleans up orphaned metadata when latest data version is soft-deleted on retry",
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						map[string]any{"data": nil},
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: managedByESO,
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn: fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: func(_ context.Context, path string) (*vault.Secret, error) {
+						if !strings.Contains(path, "/metadata/") {
+							return nil, fmt.Errorf("unexpected delete on non-metadata path: %s", path)
+						}
+						return nil, nil
+					},
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataNotManagedKV2": {
+			reason: "delete v2 secret does not delete orphaned metadata if not managed by ESO",
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						map[string]any{"data": nil},
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: "another-secret-tool",
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.ExpectDeleteWithContextNoCall(),
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataDeleteErrorKV2": {
+			reason: "delete v2 secret returns error if deleting orphaned metadata fails",
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						nil,
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: managedByESO,
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.NewDeleteWithContextFn(nil, errors.New("failed to delete metadata")),
+				},
+			},
+			want: want{
+				err: errors.New("failed to delete metadata"),
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataReadErrorKV2": {
+			reason: "delete v2 secret returns error if reading metadata fails on retry",
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						nil,
+						nil,
+						nil,
+						errors.New("permission denied"),
+					),
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.ExpectDeleteWithContextNoCall(),
+				},
+			},
+			want: want{
+				err: errors.New("permission denied"),
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataPropertyScopedKV2": {
+			reason: "property-scoped delete does not delete whole-secret metadata when latest version is soft-deleted",
+			ref:    &testingfake.PushSecretData{RemoteKey: "secret", Property: fakeKey},
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						map[string]any{"data": nil},
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: managedByESO,
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.ExpectDeleteWithContextNoCall(),
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
+		"DeleteSecretRetryOrphanedMetadataNoLegacyFallbackKV2": {
+			reason: "absent-data metadata cleanup does not fall back to legacy metadata path for ownership",
+			ref:    &testingfake.PushSecretData{RemoteKey: "secret/data/foo", Property: ""},
+			args: args{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				vLogical: &fake.Logical{
+					ReadWithDataWithContextFn: func(_ context.Context, path string, _ map[string][]string) (*vault.Secret, error) {
+						switch path {
+						case "secret/data/foo":
+							return nil, nil
+						case "secret/metadata/foo":
+							return &vault.Secret{Data: map[string]any{"custom_metadata": map[string]any{}}}, nil
+						case "secret/metadata/secret/data/foo":
+							return &vault.Secret{Data: map[string]any{
+								"custom_metadata": map[string]any{managedBy: managedByESO},
+							}}, nil
+						default:
+							return nil, fmt.Errorf("unexpected read path: %s", path)
+						}
+					},
+					WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: fake.ExpectDeleteWithContextNoCall(),
+				},
+			},
+			want: want{
+				err: nil,
+			},
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -347,6 +521,110 @@ func TestDeleteSecret(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDeleteSecretKV2RetryMetadataCleanup(t *testing.T) {
+	tests := map[string]struct {
+		dataSecret map[string]any
+	}{
+		"404OnDataPath": {
+			dataSecret: nil,
+		},
+		"SoftDeletedLatestVersion": {
+			dataSecret: map[string]any{"data": nil},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var deletedPaths []string
+			c := &client{
+				store: makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault,
+				logical: &fake.Logical{
+					ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+						tc.dataSecret,
+						map[string]any{
+							"custom_metadata": map[string]any{
+								managedBy: managedByESO,
+							},
+						},
+						nil,
+						nil,
+					),
+					WriteWithContextFn: fake.ExpectWriteWithContextNoCall(),
+					DeleteWithContextFn: func(_ context.Context, path string) (*vault.Secret, error) {
+						deletedPaths = append(deletedPaths, path)
+						return nil, nil
+					},
+				},
+			}
+
+			ref := testingfake.PushSecretData{RemoteKey: "secret"}
+			if err := c.DeleteSecret(context.Background(), ref); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(deletedPaths) != 1 || deletedPaths[0] != "secret/metadata/secret" {
+				t.Fatalf("expected single delete on secret/metadata/secret, got %v", deletedPaths)
+			}
+		})
+	}
+}
+
+func BenchmarkDeleteSecret(b *testing.B) {
+	store := makeValidSecretStoreWithVersion(esv1.VaultKVStoreV2).Spec.Provider.Vault
+	ref := testingfake.PushSecretData{RemoteKey: "secret"}
+
+	b.Run("KV2FullDelete", func(b *testing.B) {
+		c := &client{
+			store: store,
+			logical: &fake.Logical{
+				ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+					map[string]any{
+						"data": map[string]any{fakeKey: fakeValue},
+					},
+					map[string]any{
+						"custom_metadata": map[string]any{managedBy: managedByESO},
+					},
+					nil,
+					nil,
+				),
+				WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+				DeleteWithContextFn: fake.NewDeleteWithContextFn(nil, nil),
+			},
+		}
+		ctx := context.Background()
+		b.ResetTimer()
+		for b.Loop() {
+			if err := c.DeleteSecret(ctx, ref); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("KV2RetryOrphanedMetadata", func(b *testing.B) {
+		c := &client{
+			store: store,
+			logical: &fake.Logical{
+				ReadWithDataWithContextFn: fake.NewReadWithDataAndMetadataFn(
+					nil,
+					map[string]any{
+						"custom_metadata": map[string]any{managedBy: managedByESO},
+					},
+					nil,
+					nil,
+				),
+				WriteWithContextFn:  fake.ExpectWriteWithContextNoCall(),
+				DeleteWithContextFn: fake.NewDeleteWithContextFn(nil, nil),
+			},
+		}
+		ctx := context.Background()
+		b.ResetTimer()
+		for b.Loop() {
+			if err := c.DeleteSecret(ctx, ref); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 func TestPushSecret(t *testing.T) {
 	secretKey := "secret-key"

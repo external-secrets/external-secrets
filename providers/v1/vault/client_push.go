@@ -167,9 +167,8 @@ func (c *client) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRemo
 	}
 	// Retrieve the secret map from vault and convert the secret value in string form.
 	secretVal, err := c.readSecret(ctx, path, "")
-	// If error is not of type secret not found, we should error
-	if err != nil && errors.Is(err, esv1.NoSecretError{}) {
-		return nil
+	if errors.Is(err, esv1.NoSecretError{}) {
+		return c.deleteOrphanedKV2Metadata(ctx, remoteRef, metaPath)
 	}
 	if err != nil {
 		return err
@@ -212,6 +211,33 @@ func (c *client) DeleteSecret(ctx context.Context, remoteRef esv1.PushSecretRemo
 		if err != nil {
 			return fmt.Errorf("could not delete secret metadata %v: %w", remoteRef.GetRemoteKey(), err)
 		}
+	}
+	return nil
+}
+
+// deleteOrphanedKV2Metadata cleans up KV v2 metadata left behind when an earlier
+// DeleteSecret removed the data path but failed before deleting metadata.
+func (c *client) deleteOrphanedKV2Metadata(ctx context.Context, remoteRef esv1.PushSecretRemoteRef, metaPath string) error {
+	if c.store.Version != esv1.VaultKVStoreV2 || remoteRef.GetProperty() != "" {
+		return nil
+	}
+	// Disable legacy metadata fallback when data is absent so legacy-only ownership
+	// stamps cannot authorize deleting the corrected metadata path.
+	metadata, err := c.readSecretMetadata(ctx, remoteRef.GetRemoteKey(), false)
+	if err != nil {
+		if err.Error() == errNotFound {
+			return nil
+		}
+		return err
+	}
+	manager, ok := metadata["managed-by"]
+	if !ok || manager != "external-secrets" {
+		return nil
+	}
+	_, err = c.logical.DeleteWithContext(ctx, metaPath)
+	metrics.ObserveAPICall(ProviderHCVault, CallHCVaultDeleteSecret, err)
+	if err != nil {
+		return fmt.Errorf("could not delete secret metadata %v: %w", remoteRef.GetRemoteKey(), err)
 	}
 	return nil
 }
