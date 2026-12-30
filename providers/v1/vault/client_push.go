@@ -30,8 +30,27 @@ import (
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
+	"github.com/external-secrets/external-secrets/runtime/esutils/metadata"
 	"github.com/external-secrets/external-secrets/runtime/metrics"
 )
+
+// MergePolicy defines how PushSecret custom metadata is combined with the
+// custom metadata already on the Vault secret.
+type MergePolicy string
+
+const (
+	// MergePolicyReplace replaces the existing custom metadata. This is the default.
+	MergePolicyReplace MergePolicy = "Replace"
+	// MergePolicyMerge keeps existing keys and adds or updates the pushed ones.
+	MergePolicyMerge MergePolicy = "Merge"
+)
+
+// PushSecretMetadataSpec is the spec of the PushSecretMetadata accepted by
+// Vault KV v2 stores.
+type PushSecretMetadataSpec struct {
+	CustomMetadata map[string]string `json:"customMetadata,omitempty"`
+	MergePolicy    MergePolicy       `json:"mergePolicy,omitempty"`
+}
 
 func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv1.PushSecretData) error {
 	var (
@@ -72,6 +91,10 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 	}
 
 	secretExists := err == nil
+	var (
+		remoteMeta    map[string]string
+		dataUnchanged bool
+	)
 	// If the secret exists, we should check if it is managed by external-secrets
 	if secretExists {
 		metadata, err := c.readSecretMetadata(ctx, data.GetRemoteKey(), true)
@@ -82,6 +105,7 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 		if !ok || manager != "external-secrets" {
 			return errors.New("secret not managed by external-secrets")
 		}
+		remoteMeta = metadata
 		// Remove the metadata map to check the reconcile difference
 		if c.store.Version == esv1.VaultKVStoreV1 {
 			delete(vaultSecret, "custom_metadata")
@@ -96,9 +120,7 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 			}
 			// Compare maps instead of raw bytes to handle JSON field ordering and formatting.
 			// Values can be nested objects or arrays, which maps.Equal can't compare (it panics).
-			if reflect.DeepEqual(vaultSecret, incomingSecretMap) {
-				return nil
-			}
+			dataUnchanged = reflect.DeepEqual(vaultSecret, incomingSecretMap)
 		}
 	}
 	// If a Push of a property only, we should merge and add/update the property
@@ -109,9 +131,7 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 				return fmt.Errorf("error converting %s to string", data.GetProperty())
 			}
 			// If the property has the same value, don't update the secret
-			if bytes.Equal([]byte(d), value) {
-				return nil
-			}
+			dataUnchanged = bytes.Equal([]byte(d), value)
 		}
 		maps.Insert(secretVal, maps.All(vaultSecret))
 		// Secret got from vault is already on map[string]string format
@@ -122,6 +142,28 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 		if err != nil {
 			return errors.New("error unmarshalling vault secret: invalid JSON format")
 		}
+	}
+	// Custom metadata can change even when the data does not, so it is
+	// compared separately.
+	metadataChanged := false
+	if c.store.Version == esv1.VaultKVStoreV2 {
+		pushMeta, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](data.GetMetadata())
+		if err != nil {
+			return fmt.Errorf("failed to parse push secret metadata: %w", err)
+		}
+		// Without a metadata block, keep the behavior from before custom
+		// metadata support: only managed-by, written together with the data.
+		if pushMeta != nil {
+			customMeta, changed, err := reconcileKV2Metadata(remoteMeta, pushMeta.Spec)
+			if err != nil {
+				return err
+			}
+			label["custom_metadata"] = customMeta
+			metadataChanged = changed
+		}
+	}
+	if dataUnchanged && !metadataChanged {
+		return nil
 	}
 	secretToPush := secretVal
 	// Adding custom_metadata to the secret for KV v1
@@ -152,6 +194,9 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 		if err != nil {
 			return err
 		}
+	}
+	if dataUnchanged {
+		return nil
 	}
 	// Otherwise, create or update the version.
 	_, err = c.logical.WriteWithContext(ctx, path, secretToPush)
@@ -269,6 +314,25 @@ func getCurrentVersionFromMetadata(data map[string]any) (int, error) {
 	// This handles edge cases with legacy secrets or incomplete metadata.
 	// Vault KV v2 secrets start at version 1, so this is the safest assumption.
 	return 1, nil
+}
+
+// reconcileKV2Metadata returns the custom metadata to write and whether it
+// differs from remoteMeta. Replace is the default, as in the GCP provider.
+// managed-by is always set, so users cannot remove ESO's ownership tag.
+func reconcileKV2Metadata(remoteMeta map[string]string, spec PushSecretMetadataSpec) (map[string]string, bool, error) {
+	switch spec.MergePolicy {
+	case "", MergePolicyReplace, MergePolicyMerge:
+	default:
+		return nil, false, fmt.Errorf("unsupported merge policy %q, must be one of: Replace, Merge", spec.MergePolicy)
+	}
+
+	final := make(map[string]string, len(remoteMeta)+len(spec.CustomMetadata)+1)
+	if spec.MergePolicy == MergePolicyMerge {
+		maps.Copy(final, remoteMeta)
+	}
+	maps.Copy(final, spec.CustomMetadata)
+	final["managed-by"] = "external-secrets"
+	return final, !maps.Equal(remoteMeta, final), nil
 }
 
 // decodeSecretValue decodes a whole secret value the same way the Vault API client decodes
