@@ -30,6 +30,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	awssm "github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
+	"github.com/go-logr/logr/funcr"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2380,6 +2381,81 @@ func TestSecretsManagerGetAllSecrets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFetchWithBatchLogsPartialErrors(t *testing.T) {
+	ctx := context.Background()
+	origLog := log
+	var logged []string
+	log = funcr.New(func(prefix, args string) {
+		logged = append(logged, prefix+" "+args)
+	}, funcr.Options{})
+	t.Cleanup(func() { log = origLog })
+
+	page := 0
+	fc := fakesm.NewClient()
+	fc.BatchGetSecretValueFn = func(_ context.Context, _ *awssm.BatchGetSecretValueInput, _ ...func(*awssm.Options)) (*awssm.BatchGetSecretValueOutput, error) {
+		page++
+		if page == 1 {
+			return &awssm.BatchGetSecretValueOutput{
+				SecretValues: []types.SecretValueEntry{
+					{
+						Name:         aws.String("allowed-secret-1"),
+						SecretString: aws.String("val-1"),
+					},
+				},
+				Errors: []types.APIErrorType{
+					{
+						SecretId:  aws.String("denied-secret"),
+						ErrorCode: aws.String("AccessDeniedException"),
+						Message:   aws.String("User is not authorized to access secret"),
+					},
+					{
+						SecretId:  aws.String("missing-secret"),
+						ErrorCode: aws.String("ResourceNotFoundException"),
+						Message:   aws.String("Secret not found"),
+					},
+				},
+				NextToken: aws.String("page-2"),
+			}, nil
+		}
+		return &awssm.BatchGetSecretValueOutput{
+			SecretValues: []types.SecretValueEntry{
+				{
+					Name:         aws.String("allowed-secret-2"),
+					SecretString: aws.String("val-2"),
+				},
+			},
+			Errors: []types.APIErrorType{
+				{
+					SecretId:  aws.String("decrypt-failed-secret"),
+					ErrorCode: aws.String("DecryptionFailure"),
+					Message:   aws.String("KMS key unavailable"),
+				},
+			},
+		}, nil
+	}
+
+	sm := SecretsManager{
+		client: fc,
+		cache:  make(map[string]*awssm.GetSecretValueOutput),
+	}
+
+	data, err := sm.GetAllSecrets(ctx, esv1.ExternalSecretFind{
+		Tags: map[string]string{"env": "prod"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]byte{
+		"allowed-secret-1": []byte("val-1"),
+		"allowed-secret-2": []byte("val-2"),
+	}, data)
+
+	assert.Len(t, logged, 2)
+	combinedLogs := strings.Join(logged, "\n")
+	assert.Contains(t, combinedLogs, "some secrets could not be fetched in batch and were skipped")
+	assert.Contains(t, combinedLogs, "denied-secret (AccessDeniedException: User is not authorized to access secret)")
+	assert.Contains(t, combinedLogs, "missing-secret (ResourceNotFoundException: Secret not found)")
+	assert.Contains(t, combinedLogs, "decrypt-failed-secret (DecryptionFailure: KMS key unavailable)")
 }
 
 func TestSecretsManagerValidate(t *testing.T) {
