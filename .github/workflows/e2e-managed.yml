@@ -330,7 +330,7 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
 
       - name: Azure CLI login
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e
         with:
           client-id: ${{ env.TFC_AZURE_CLIENT_ID }}
           tenant-id: ${{ env.TFC_AZURE_TENANT_ID }}
