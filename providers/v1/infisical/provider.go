@@ -238,14 +238,28 @@ func performJwtAuthLogin(
 	namespace string,
 ) (string, error) {
 	jwtAuthCredentials := infisicalSpec.Auth.JwtAuthCredentials
+	if err := validateJWTAuth(store, infisicalSpec); err != nil {
+		return "", err
+	}
 	identityID, err := GetStoreSecretData(ctx, store, kube, namespace, jwtAuthCredentials.IdentityID)
 	if err != nil {
 		return "", fmt.Errorf(errSecretDataFormat, err)
 	}
 
-	jwt, err := GetStoreSecretData(ctx, store, kube, namespace, jwtAuthCredentials.JWT)
-	if err != nil {
-		return "", fmt.Errorf("failed to get secret data jwt %w", err)
+	var jwt string
+	if saRef := jwtAuthCredentials.ServiceAccountRef; saRef != nil {
+		jwt, err = createServiceAccountToken(ctx, store, kube, namespace, saRef)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		if jwtAuthCredentials.JWT.Name == "" || jwtAuthCredentials.JWT.Key == "" {
+			return "", errors.New("jwtAuthCredentials requires serviceAccountRef or a jwt secret name and key")
+		}
+		jwt, err = GetStoreSecretData(ctx, store, kube, namespace, jwtAuthCredentials.JWT)
+		if err != nil {
+			return "", fmt.Errorf("failed to get secret data jwt %w", err)
+		}
 	}
 
 	_, err = sdkClient.Auth().WithOrganizationSlug(infisicalSpec.SecretsScope.OrganizationSlug).JwtAuthLogin(identityID, jwt)
@@ -648,7 +662,7 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		return nil, err
 	}
 
-	return nil, nil
+	return nil, validateJWTAuth(store, infisicalStoreSpec)
 }
 
 func validateSecretsScope(spec *esv1.InfisicalProvider) error {
@@ -689,6 +703,14 @@ func validateUniversalAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider
 		return errors.New("universalAuthCredentials.clientId and universalAuthCredentials.clientSecret cannot be empty")
 	}
 	return nil
+}
+
+func validateJWTAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider) error {
+	auth := spec.Auth.JwtAuthCredentials
+	if auth == nil || auth.ServiceAccountRef == nil {
+		return nil
+	}
+	return esutils.ValidateServiceAccountSelector(store, *auth.ServiceAccountRef)
 }
 
 func validateKubernetesAuth(store esv1.GenericStore, spec *esv1.InfisicalProvider) error {

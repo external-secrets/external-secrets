@@ -161,7 +161,7 @@ spec:
             key: identityId
           serviceAccountRef:
             name: my-app
-            # Optional: audiences to request for the token
+            # Optional: omitting audiences requests a token valid for the Kubernetes API.
             # audiences:
             #   - infisical
       secretsScope:
@@ -400,11 +400,29 @@ spec:
 
 1. Create a Machine Identity in Infisical with JWT Auth enabled
 2. Configure the JWT validation settings (JWKS URL or public keys, issuer, audience, etc.)
-3. Have a valid JWT available from your identity provider
+3. Choose a Kubernetes ServiceAccount or a stored JWT as the token source.
+
+### Authenticating as a ServiceAccount
+
+Set `serviceAccountRef` to request a short-lived JWT from Kubernetes at login. Infisical verifies the signature without calling the cluster's TokenReview API.
+
+Configure the machine identity with the cluster's issuer and public keys or JWKS URL, audience `infisical`, and subject `system:serviceaccount:apps:my-app`. Update static public keys when the cluster rotates signing keys.
+
+Set `serviceAccountRef.audiences` to a dedicated audience such as `infisical`. If omitted, Kubernetes defaults to the API server's audiences, so the token sent to Infisical can also authenticate to the Kubernetes API.
+
+[Infisical v0.158.0](https://github.com/Infisical/infisical/issues/7462) rejects Kubernetes' array-valued `aud` claim when a bound audience is configured. Removing that constraint leaves the audience unchecked. If you require audience enforcement on this version, use Kubernetes Auth with an allowed audience and TokenReview instead.
+
+In `apps`, create the `my-app` ServiceAccount and a Secret named `jwt-auth-credentials` containing only `identityId`. Grant the operator permission to create `serviceaccounts/token` for `my-app`.
+
+```yaml
+{% include 'infisical-jwt-service-account.yaml' %}
+```
+
+For a `SecretStore`, use a ServiceAccount in the store's namespace. For a `ClusterSecretStore`, set `serviceAccountRef.namespace`. `serviceAccountRef` takes precedence over `jwt`. If the token request fails, ESO does not fall back to the stored JWT.
 
 ### Storing Credentials
 
-Create a Kubernetes secret containing your Machine Identity ID and the JWT:
+To use a stored JWT instead, create a Kubernetes secret containing your Machine Identity ID and the JWT:
 
 ```yaml
 apiVersion: v1
@@ -822,6 +840,6 @@ The `secretsScope` configuration controls which secrets are accessible:
 
 ## Validation and Auth Method Precedence
 
-`ValidateStore` only performs field-level validation for the `universalAuthCredentials` block and the `kubernetesAuthCredentials.serviceAccountRef` namespace. All other authentication methods (Kubernetes, AWS, Azure, GCP, JWT, LDAP, OCI, Token) are not statically validated -- missing required fields are caught at runtime when the provider first attempts to authenticate.
+`ValidateStore` checks the Universal Auth credentials and the ServiceAccount namespace for Kubernetes Auth and JWT Auth. The provider checks the remaining authentication settings at login.
 
 If multiple authentication blocks are set simultaneously, the provider selects the first one it finds in this order: `universalAuthCredentials` > `azureAuthCredentials` > `gcpIdTokenAuthCredentials` > `gcpIamAuthCredentials` > `jwtAuthCredentials` > `ldapAuthCredentials` > `ociAuthCredentials` > `kubernetesAuthCredentials` > `awsAuthCredentials` > `tokenAuthCredentials`. Only one auth block should be set per store.

@@ -72,8 +72,7 @@ const (
 )
 
 // Infisical deploys a self-hosted Infisical into the cluster and provisions a
-// project plus a Universal Auth and a Kubernetes auth machine identity for the
-// e2e suite to use.
+// project with separate Universal Auth, Kubernetes Auth and JWT Auth identities.
 type Infisical struct {
 	chart         *HelmChart
 	Namespace     string
@@ -95,6 +94,7 @@ type Infisical struct {
 	// KubernetesIdentityID is a second machine identity, which logs in with
 	// Kubernetes auth as InfisicalKubernetesAuthServiceAccount.
 	KubernetesIdentityID string
+	JWTIdentityID        string
 
 	// SDKClient is logged in via Universal Auth and used by the suite to seed
 	// and remove backend secrets.
@@ -245,8 +245,7 @@ func (l *Infisical) waitForAPI() error {
 }
 
 // bootstrap initializes a fresh instance and provisions everything the suite
-// needs: an admin identity, a project, a Universal Auth machine identity, and
-// a Kubernetes auth machine identity.
+// needs: an admin identity, a project and a machine identity per auth method.
 func (l *Infisical) bootstrap() error {
 	var boot struct {
 		Identity struct {
@@ -321,7 +320,7 @@ func (l *Infisical) bootstrap() error {
 	}
 	l.ClientSecret = secret.ClientSecret
 
-	return l.bootstrapKubernetesAuth(token, boot.Organization.ID, trustedIPs)
+	return l.bootstrapServiceAccountAuth(token, boot.Organization.ID, trustedIPs)
 }
 
 // createProjectIdentity creates a machine identity, then grants it admin
@@ -350,10 +349,8 @@ func (l *Infisical) createProjectIdentity(token, orgID, name string) (string, er
 	return identityID, nil
 }
 
-// bootstrapKubernetesAuth provisions the identity that serviceAccountRef
-// stores log in as. Infisical checks each login token with a TokenReview at
-// the cluster API server, signed with the token reviewer's own token.
-func (l *Infisical) bootstrapKubernetesAuth(token, orgID string, trustedIPs []map[string]string) error {
+// Kubernetes Auth uses TokenReview. JWT Auth only needs the API server's public keys.
+func (l *Infisical) bootstrapServiceAccountAuth(token, orgID string, trustedIPs []map[string]string) error {
 	identityID, err := l.createProjectIdentity(token, orgID, "eso-e2e-kubernetes")
 	if err != nil {
 		return err
@@ -368,9 +365,14 @@ func (l *Infisical) bootstrapKubernetesAuth(token, orgID string, trustedIPs []ma
 		return fmt.Errorf("read cluster CA: %w", err)
 	}
 
+	caCert := rootCA.Data["ca.crt"]
+	if caCert == "" {
+		return fmt.Errorf("kube-root-ca.crt is missing ca.crt")
+	}
+
 	if err := l.apiCall(http.MethodPost, "/api/v1/auth/kubernetes-auth/identities/"+identityID, token, map[string]any{
 		"kubernetesHost":          infisicalKubernetesHost,
-		"caCert":                  rootCA.Data["ca.crt"],
+		"caCert":                  caCert,
 		"tokenReviewerJwt":        reviewerJWT,
 		"tokenReviewMode":         "api",
 		"allowedNamespaces":       "",
@@ -384,6 +386,24 @@ func (l *Infisical) bootstrapKubernetesAuth(token, orgID string, trustedIPs []ma
 		return fmt.Errorf("attach kubernetes auth: %w", err)
 	}
 	l.KubernetesIdentityID = identityID
+
+	jwtID, err := l.createProjectIdentity(token, orgID, "eso-e2e-jwt")
+	if err != nil {
+		return err
+	}
+	// Infisical v0.158.0 cannot match array-valued audiences (Infisical/infisical#7462).
+	if err := l.apiCall(http.MethodPost, "/api/v1/auth/jwt-auth/identities/"+jwtID, token, map[string]any{
+		"configurationType":     "jwks",
+		"jwksUrl":               infisicalKubernetesHost + "/openid/v1/jwks",
+		"jwksCaCert":            caCert,
+		"boundIssuer":           infisicalKubernetesHost,
+		"boundSubject":          "system:serviceaccount:*:" + InfisicalKubernetesAuthServiceAccount,
+		"boundClaims":           map[string]string{},
+		"accessTokenTrustedIps": trustedIPs,
+	}, nil); err != nil {
+		return fmt.Errorf("attach JWT auth: %w", err)
+	}
+	l.JWTIdentityID = jwtID
 	return nil
 }
 

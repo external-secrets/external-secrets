@@ -28,8 +28,11 @@ import (
 	infisicalSdk "github.com/infisical/go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esv1meta "github.com/external-secrets/external-secrets/apis/meta/v1"
@@ -556,4 +559,110 @@ func TestKubernetesAuthWithServiceAccountRef(t *testing.T) {
 		_, err := (&Provider{}).ValidateStore(store)
 		assert.Error(t, err)
 	})
+}
+
+func TestUniversalAuthWithUnusedJWT(t *testing.T) {
+	store := makeSecretStore("proj", "dev", "/", withClientID("creds", "id", nil), withClientSecret("creds", "secret", nil))
+	store.Spec.Provider.Infisical.Auth.JwtAuthCredentials = &esv1.JwtAuthCredentials{
+		IdentityID: esv1meta.SecretKeySelector{Name: "creds", Key: "identityId"},
+		JWT:        esv1meta.SecretKeySelector{Name: "creds"},
+	}
+	_, err := (&Provider{}).ValidateStore(store)
+	require.NoError(t, err)
+}
+
+func TestJWTAuth(t *testing.T) {
+	const namespace = "workload"
+	const audience = "infisical"
+	stored := esv1meta.SecretKeySelector{Name: "creds", Key: "jwt"}
+	local := &esv1meta.ServiceAccountSelector{Name: "app", Audiences: []string{audience}}
+	remote := &esv1meta.ServiceAccountSelector{Name: "app", Namespace: new("identities"), Audiences: []string{audience}}
+	missing := &esv1meta.ServiceAccountSelector{Name: "missing", Audiences: []string{audience}}
+
+	for _, tc := range []struct {
+		name     string
+		cluster  bool
+		ref      *esv1meta.ServiceAccountSelector
+		jwt      esv1meta.SecretKeySelector
+		wantJWT  string
+		invalid  bool
+		loginErr string
+	}{
+		{name: "stored JWT", jwt: stored, wantJWT: "stored-token"},
+		{
+			name:    "SecretStore ignores the stored JWT selector namespace",
+			jwt:     esv1meta.SecretKeySelector{Name: "creds", Key: "jwt", Namespace: new("other")},
+			wantJWT: "stored-token",
+		},
+		{name: "namespaced service account", ref: local, wantJWT: "fake-token"},
+		{name: "cluster store uses the selected namespace", cluster: true, ref: remote, wantJWT: "fake-token"},
+		{name: "service account takes precedence", ref: local, jwt: stored, wantJWT: "fake-token"},
+		{name: "no fallback on token request failure", ref: missing, jwt: stored, loginErr: "failed to create token"},
+		{name: "missing token source", loginErr: "requires serviceAccountRef or a jwt secret name and key"},
+		{name: "stored JWT without key", jwt: esv1meta.SecretKeySelector{Name: "creds"}, loginErr: "requires serviceAccountRef or a jwt secret name and key"},
+		{name: "missing cluster namespace", cluster: true, ref: local, invalid: true},
+		{name: "cross-namespace reference", ref: remote, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var store esv1.GenericStore
+			identity := esv1meta.SecretKeySelector{Name: "creds", Key: "identityId"}
+			saNamespace := namespace
+			if tc.cluster {
+				store = makeClusterSecretStore("proj", "dev", "/")
+				identity.Namespace = new(namespace)
+				saNamespace = "identities"
+			} else {
+				store = makeSecretStore("proj", "dev", "/")
+				store.SetNamespace(namespace)
+			}
+			spec := store.GetSpec().Provider.Infisical
+			spec.Auth = esv1.InfisicalAuth{
+				JwtAuthCredentials: &esv1.JwtAuthCredentials{
+					IdentityID:        identity,
+					ServiceAccountRef: tc.ref,
+					JWT:               tc.jwt,
+				},
+			}
+			_, err := (&Provider{}).ValidateStore(store)
+			if tc.invalid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/auth/jwt-auth/login", r.URL.Path)
+				var login map[string]string
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&login))
+				assert.Equal(t, "identity-id", login["identityId"])
+				assert.Equal(t, tc.wantJWT, login["jwt"])
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"accessToken":"access-token","expiresIn":3600}`))
+			}))
+			defer srv.Close()
+			kube := fake.NewClientBuilder().WithObjects(
+				&corev1.ServiceAccount{Name: "app", Namespace: saNamespace},
+				&corev1.Secret{Name: "creds", Namespace: namespace, Data: map[string][]byte{
+					"identityId": []byte("identity-id"), "jwt": []byte("stored-token"),
+				}},
+			).WithInterceptorFuncs(interceptor.Funcs{
+				SubResourceCreate: func(ctx context.Context, c client.Client, name string, obj, sub client.Object, opts ...client.SubResourceCreateOption) error {
+					require.NotNil(t, tc.ref)
+					assert.Equal(t, "token", name)
+					request := sub.(*authv1.TokenRequest)
+					assert.Equal(t, []string{audience}, request.Spec.Audiences)
+					assert.Equal(t, new(serviceAccountTokenExpirationSeconds), request.Spec.ExpirationSeconds)
+					return c.SubResource(name).Create(ctx, obj, sub, opts...)
+				},
+			}).Build()
+			sdk := infisicalSdk.NewInfisicalClient(t.Context(), infisicalSdk.Config{SiteUrl: srv.URL, AutoTokenRefresh: new(false)})
+			id, err := performJwtAuthLogin(t.Context(), store, spec, sdk, kube, namespace)
+			if tc.loginErr != "" {
+				require.ErrorContains(t, err, tc.loginErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "identity-id", id)
+		})
+	}
 }
