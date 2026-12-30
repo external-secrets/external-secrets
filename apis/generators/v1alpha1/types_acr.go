@@ -53,6 +53,17 @@ type ACRAccessTokenSpec struct {
 	// PublicCloud, USGovernmentCloud, ChinaCloud, GermanCloud
 	// +kubebuilder:default=PublicCloud
 	EnvironmentType esv1.AzureEnvironmentType `json:"environmentType,omitempty"`
+
+	// Audience overrides the audience (scope) of the Microsoft Entra ID access
+	// token that is exchanged for an ACR token, for all authentication methods.
+	// Specify the full token scope, including the "/.default" suffix,
+	// e.g. "https://containerregistry.azure.net/.default" to request a token
+	// for Azure Container Registry instead of Azure Resource Manager, or the
+	// equivalent audience of a sovereign cloud.
+	// If not specified, the Azure Resource Manager audience for the configured
+	// environmentType is used.
+	// +optional
+	Audience string `json:"audience,omitempty"`
 }
 
 // ACRAuth defines the authentication methods for Azure Container Registry.

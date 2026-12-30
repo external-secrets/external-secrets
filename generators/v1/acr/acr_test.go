@@ -31,6 +31,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/providers/v1/azure/keyvault"
 )
 
 func TestGenerate(t *testing.T) {
@@ -208,8 +211,194 @@ spec:
 type FakeTokenGetter struct {
 	token azcore.AccessToken
 	err   error
+	// gotScopes, if set, records the scopes of the last GetToken call.
+	gotScopes *[]string
 }
 
-func (f *FakeTokenGetter) GetToken(_ context.Context, _ policy.TokenRequestOptions) (azcore.AccessToken, error) {
+func (f *FakeTokenGetter) GetToken(_ context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	if f.gotScopes != nil {
+		*f.gotScopes = opts.Scopes
+	}
 	return f.token, f.err
+}
+
+func TestResolveAudience(t *testing.T) {
+	const custom = "https://containerregistry.azure.net/.default"
+	tests := []struct {
+		name    string
+		custom  string
+		envType esv1.AzureEnvironmentType
+		// want is the audience for the managed identity and service
+		// principal paths, wantWorkloadIdentity for workload identity.
+		// The defaults differ per path and must not change. The workload
+		// identity defaults keep the bare service management endpoint;
+		// NewTokenProvider appends the suffix just as it did before.
+		want                 string
+		wantWorkloadIdentity string
+	}{
+		{
+			name:                 "public cloud default",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 "https://management.azure.com/.default",
+			wantWorkloadIdentity: "https://management.core.windows.net/",
+		},
+		{
+			name:                 "empty environment type defaults to public cloud",
+			envType:              "",
+			want:                 "https://management.azure.com/.default",
+			wantWorkloadIdentity: "https://management.core.windows.net/",
+		},
+		{
+			name:                 "us government cloud default",
+			envType:              esv1.AzureEnvironmentUSGovernmentCloud,
+			want:                 "https://management.usgovcloudapi.net/.default",
+			wantWorkloadIdentity: "https://management.core.usgovcloudapi.net/",
+		},
+		{
+			name:                 "china cloud default",
+			envType:              esv1.AzureEnvironmentChinaCloud,
+			want:                 "https://management.chinacloudapi.cn/.default",
+			wantWorkloadIdentity: "https://management.core.chinacloudapi.cn/",
+		},
+		{
+			name:                 "german cloud default",
+			envType:              esv1.AzureEnvironmentGermanCloud,
+			want:                 "https://management.microsoftazure.de/.default",
+			wantWorkloadIdentity: "https://management.core.cloudapi.de/",
+		},
+		{
+			name:                 "azure stack cloud has no default audience",
+			envType:              esv1.AzureEnvironmentAzureStackCloud,
+			want:                 "",
+			wantWorkloadIdentity: "",
+		},
+		{
+			name:                 "custom audience overrides public cloud default",
+			custom:               custom,
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 custom,
+			wantWorkloadIdentity: custom,
+		},
+		{
+			name:                 "custom audience overrides sovereign cloud default",
+			custom:               "https://containerregistry.azure.cn/.default",
+			envType:              esv1.AzureEnvironmentChinaCloud,
+			want:                 "https://containerregistry.azure.cn/.default",
+			wantWorkloadIdentity: "https://containerregistry.azure.cn/.default",
+		},
+		{
+			name:                 "custom audience without suffix",
+			custom:               "https://containerregistry.azure.net",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 custom,
+			wantWorkloadIdentity: custom,
+		},
+		{
+			name:                 "custom audience with trailing slash and whitespace",
+			custom:               " https://containerregistry.azure.net/ ",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 custom,
+			wantWorkloadIdentity: custom,
+		},
+		{
+			name:                 "custom audience is trimmed",
+			custom:               "  " + custom + " ",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 custom,
+			wantWorkloadIdentity: custom,
+		},
+		{
+			name:                 "whitespace-only audience falls back to default",
+			custom:               " ",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 "https://management.azure.com/.default",
+			wantWorkloadIdentity: "https://management.core.windows.net/",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, resolveAudience(tt.custom, audienceForType(tt.envType)))
+			assert.Equal(t, tt.wantWorkloadIdentity, resolveAudience(tt.custom, keyvault.ServiceManagementEndpointForType(tt.envType)))
+		})
+	}
+}
+
+func TestGenerateServicePrincipalAudience(t *testing.T) {
+	tests := []struct {
+		name       string
+		audience   string
+		wantScopes []string
+	}{
+		{
+			name:       "custom audience is requested",
+			audience:   "https://containerregistry.azure.net/.default",
+			wantScopes: []string{"https://containerregistry.azure.net/.default"},
+		},
+		{
+			name:       "custom bare audience is normalized before requesting a token",
+			audience:   "https://containerregistry.azure.net",
+			wantScopes: []string{"https://containerregistry.azure.net/.default"},
+		},
+		{
+			name:       "custom audience with trailing slash is normalized",
+			audience:   " https://containerregistry.azure.net/ ",
+			wantScopes: []string{"https://containerregistry.azure.net/.default"},
+		},
+		{
+			name:       "empty audience keeps ARM default",
+			audience:   "",
+			wantScopes: []string{"https://management.azure.com/.default"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotScopes []string
+			g := &Generator{
+				clientSecretCreds: func(_, _, _ string, _ *azidentity.ClientSecretCredentialOptions) (TokenGetter, error) {
+					return &FakeTokenGetter{
+						token:     azcore.AccessToken{Token: "1234"},
+						gotScopes: &gotScopes,
+					}, nil
+				},
+			}
+			spec := &apiextensions.JSON{
+				Raw: fmt.Appendf(nil, `apiVersion: generators.external-secrets.io/v1alpha1
+kind: ACRAccessToken
+spec:
+  tenantId: 11111111-2222-3333-4444-111111111111
+  registry: example.azurecr.io
+  environmentType: "PublicCloud"
+  audience: %q
+  auth:
+    servicePrincipal:
+      secretRef:
+        clientSecret:
+          name: az-secret
+          key: clientsecret
+        clientId:
+          name: az-secret
+          key: clientid`, tt.audience),
+			}
+			crClient := clientfake.NewClientBuilder().WithObjects(&v1.Secret{
+				Name:      "az-secret",
+				Namespace: "foobar",
+				Data: map[string][]byte{
+					"clientsecret": []byte("foo"),
+					"clientid":     []byte("bar"),
+				},
+			}).Build()
+			got, _, err := g.generate(
+				context.Background(),
+				spec,
+				crClient,
+				"foobar",
+				nil,
+				func(_, _, _, _ string) (string, error) { return "", nil },
+				func(_, _, _ string) (string, error) { return "acrrefreshtoken", nil },
+			)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantScopes, gotScopes)
+			assert.Equal(t, []byte("acrrefreshtoken"), got["password"])
+		})
+	}
 }

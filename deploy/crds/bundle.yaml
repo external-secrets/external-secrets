@@ -18438,6 +18438,17 @@ spec:
                 e.g. how to authenticate and which registry to use.
                 see: https://github.com/Azure/acr/blob/main/docs/AAD-OAuth.md#overview
               properties:
+                audience:
+                  description: |-
+                    Audience overrides the audience (scope) of the Microsoft Entra ID access
+                    token that is exchanged for an ACR token, for all authentication methods.
+                    Specify the full token scope, including the "/.default" suffix,
+                    e.g. "https://containerregistry.azure.net/.default" to request a token
+                    for Azure Container Registry instead of Azure Resource Manager, or the
+                    equivalent audience of a sovereign cloud.
+                    If not specified, the Azure Resource Manager audience for the configured
+                    environmentType is used.
+                  type: string
                 auth:
                   description: ACRAuth defines the authentication methods for Azure Container Registry.
                   properties:
@@ -18953,6 +18964,17 @@ spec:
                         e.g. how to authenticate and which registry to use.
                         see: https://github.com/Azure/acr/blob/main/docs/AAD-OAuth.md#overview
                       properties:
+                        audience:
+                          description: |-
+                            Audience overrides the audience (scope) of the Microsoft Entra ID access
+                            token that is exchanged for an ACR token, for all authentication methods.
+                            Specify the full token scope, including the "/.default" suffix,
+                            e.g. "https://containerregistry.azure.net/.default" to request a token
+                            for Azure Container Registry instead of Azure Resource Manager, or the
+                            equivalent audience of a sovereign cloud.
+                            If not specified, the Azure Resource Manager audience for the configured
+                            environmentType is used.
+                          type: string
                         auth:
                           description: ACRAuth defines the authentication methods for Azure Container Registry.
                           properties:

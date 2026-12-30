@@ -24,6 +24,20 @@ You can also use a kubelet managed identity with the default `AcrPull` role to a
 
 You can scope tokens to a particular repository using `spec.scope`.
 
+## Audience
+
+By default, the Microsoft Entra ID access token that is exchanged for an ACR token is requested for the Azure Resource Manager audience of the configured `spec.environmentType`.
+Some registries require a token for a different audience instead, e.g. the Azure Container Registry audience.
+Set `spec.audience` to override the token scope for all authentication methods (service principal, managed identity and workload identity). An audience without the `/.default` suffix is normalized to the full scope:
+
+```yaml
+spec:
+  audience: "https://containerregistry.azure.net/.default"
+```
+
+Use the equivalent audience of your sovereign cloud where applicable.
+If `spec.audience` is not set, the current Azure Resource Manager default is used.
+
 ## Scope
 
 First, a Microsoft Entra ID access token is obtained with the desired authentication method.

@@ -2,6 +2,7 @@ apiVersion: generators.external-secrets.io/v1alpha1
 kind: ACRAccessToken
 metadata: {}
 spec:
+  audience: string
   auth:
     managedIdentity:
       identityId: string
