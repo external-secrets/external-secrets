@@ -316,6 +316,18 @@ func TestExecute(t *testing.T) {
 			},
 		},
 		{
+			name: "fromProperties & toJson func",
+			tpl: map[string][]byte{
+				"foo": []byte("{{ $var := .secret | fromProperties | toJson }}{{ $var }}"),
+			},
+			data: map[string][]byte{
+				"secret": []byte("# comment\nhost=localhost\nport: 8080\n"),
+			},
+			expectedData: map[string][]byte{
+				"foo": []byte(`{"host":"localhost","port":"8080"}`),
+			},
+		},
+		{
 			name: "use sprig functions",
 			tpl: map[string][]byte{
 				"foo": []byte(`{{ .path | ext }}`),
