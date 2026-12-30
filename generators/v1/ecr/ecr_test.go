@@ -37,7 +37,6 @@ import (
 
 func TestGenerate(t *testing.T) {
 	type args struct {
-		ctx                  context.Context
 		jsonSpec             *apiextensions.JSON
 		kube                 client.Client
 		namespace            string
@@ -54,7 +53,6 @@ func TestGenerate(t *testing.T) {
 		{
 			name: "nil spec",
 			args: args{
-				ctx:      context.Background(),
 				jsonSpec: nil,
 			},
 			wantErr: true,
@@ -62,7 +60,6 @@ func TestGenerate(t *testing.T) {
 		{
 			name: "invalid json",
 			args: args{
-				ctx: context.Background(),
 				authTokenPrivateFunc: func(gati *ecr.GetAuthorizationTokenInput) (*ecr.GetAuthorizationTokenOutput, error) {
 					return nil, errors.New("boom")
 				},
@@ -75,7 +72,6 @@ func TestGenerate(t *testing.T) {
 		{
 			name: "private ECR full spec",
 			args: args{
-				ctx:       context.Background(),
 				namespace: "foobar",
 				kube: clientfake.NewClientBuilder().WithObjects(&v1.Secret{
 					Name:      "my-aws-creds",
@@ -124,7 +120,6 @@ spec:
 		{
 			name: "public ECR full spec",
 			args: args{
-				ctx:       context.Background(),
 				namespace: "foobar",
 				authTokenPublicFunc: func(in *ecrpublic.GetAuthorizationTokenInput) (*ecrpublic.GetAuthorizationTokenOutput, error) {
 					t := time.Unix(5678, 0)
@@ -155,7 +150,7 @@ spec:
 		t.Run(tt.name, func(t *testing.T) {
 			g := &Generator{}
 			got, _, err := g.generate(
-				tt.args.ctx,
+				t.Context(),
 				tt.args.jsonSpec,
 				tt.args.kube,
 				tt.args.namespace,

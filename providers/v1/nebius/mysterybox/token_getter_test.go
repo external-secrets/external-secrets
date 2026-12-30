@@ -38,7 +38,6 @@ func dummyResolveFunc(_ context.Context) (auth.TokenExchangeCredentials, error) 
 }
 
 type tokenTestEnv struct {
-	ctx                context.Context
 	clk                *clocktesting.FakeClock
 	fakeTokenExchanger *iam.FakeTokenExchanger
 	cachedTokenGetter  *CachedTokenGetter
@@ -50,7 +49,7 @@ func newTokenTestEnv(t *testing.T) *tokenTestEnv {
 	ex := &iam.FakeTokenExchanger{}
 	svc, err := NewCachedTokenGetter(10, ex, clk)
 	trequire.NoError(t, err)
-	return &tokenTestEnv{ctx: context.Background(), clk: clk, fakeTokenExchanger: ex, cachedTokenGetter: svc}
+	return &tokenTestEnv{clk: clk, fakeTokenExchanger: ex, cachedTokenGetter: svc}
 }
 
 func TestGetToken_CachesUntilTenPercentLeft(t *testing.T) {
@@ -63,7 +62,7 @@ func TestGetToken_CachesUntilTenPercentLeft(t *testing.T) {
 		return &auth.ResolvedServiceAccountCreds{}, nil
 	}
 
-	ctx := env.ctx
+	ctx := t.Context()
 	creds := auth.NewCredentialRequest("key", resolveFunc)
 
 	token1, err := env.cachedTokenGetter.GetToken(ctx, "api.example", creds, nil)
@@ -97,7 +96,7 @@ func TestGetToken_SeparateCacheEntriesPerKey(t *testing.T) {
 	var callsA atomic.Int64
 	var callsB atomic.Int64
 
-	ctx := env.ctx
+	ctx := t.Context()
 	credsA := auth.NewCredentialRequest("key-a", func(ctx context.Context) (auth.TokenExchangeCredentials, error) {
 		callsA.Add(1)
 		return &auth.ResolvedServiceAccountCreds{}, nil
@@ -174,7 +173,7 @@ func TestGetToken_LRUEviction(t *testing.T) {
 func TestGetToken_AfterExpiration_Refreshes(t *testing.T) {
 	t.Parallel()
 	env := newTokenTestEnv(t)
-	ctx := env.ctx
+	ctx := t.Context()
 	var resolveCalls atomic.Int64
 	creds := auth.NewCredentialRequest("key", func(ctx context.Context) (auth.TokenExchangeCredentials, error) {
 		resolveCalls.Add(1)
@@ -222,12 +221,12 @@ func TestGetToken_ResolveErrorIsNotCached(t *testing.T) {
 		return &auth.ResolvedServiceAccountCreds{}, nil
 	})
 
-	_, err := env.cachedTokenGetter.GetToken(env.ctx, "api.example", credentialsRequest, nil)
+	_, err := env.cachedTokenGetter.GetToken(t.Context(), "api.example", credentialsRequest, nil)
 	trequire.ErrorIs(t, err, resolveErr)
 	tassert.Equal(t, int64(1), resolveCalls.Load())
 	tassert.Equal(t, int64(0), env.fakeTokenExchanger.Calls.Load())
 
-	token, err := env.cachedTokenGetter.GetToken(env.ctx, "api.example", credentialsRequest, nil)
+	token, err := env.cachedTokenGetter.GetToken(t.Context(), "api.example", credentialsRequest, nil)
 	trequire.NoError(t, err)
 	tassert.Equal(t, "token-1", token)
 	tassert.Equal(t, int64(2), resolveCalls.Load())

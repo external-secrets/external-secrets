@@ -168,12 +168,11 @@ func (p *Provider) createClient(cfg *esv1.PulumiProvider, accessToken string, oi
 			URL: cfg.APIURL,
 		},
 	}
-	authCtx := esc.NewAuthContext(accessToken)
 	escClient := esc.NewClient(configuration)
 
 	return &client{
 		escClient:    *escClient,
-		authCtx:      authCtx,
+		accessToken:  accessToken,
 		project:      cfg.Project,
 		environment:  cfg.Environment,
 		organization: cfg.Organization,

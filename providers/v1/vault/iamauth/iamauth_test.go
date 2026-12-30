@@ -28,10 +28,9 @@ func TestTokenFetcher(t *testing.T) {
 	tf := &authTokenFetcher{
 		ServiceAccount: "foobar",
 		Namespace:      "example",
-		Context:        t.Context(),
 		k8sClient:      fake.NewCreateTokenMock().WithToken("FAKETOKEN"),
 	}
-	token, err := tf.GetIdentityToken()
+	token, err := tf.fetchToken(t.Context())
 	assert.Nil(t, err)
 	assert.Equal(t, []byte("FAKETOKEN"), token)
 }

@@ -9,6 +9,7 @@ linters:
   enable:
     - asciicheck
     - bodyclose
+    - containedctx
     - depguard
     - dogsled
     - dupl

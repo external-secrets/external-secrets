@@ -703,16 +703,16 @@ const defaultGeneratorStateKey = "__pushsecret"
 
 func (r *Reconciler) resolveSecrets(ctx context.Context, ps *esapi.PushSecret) ([]v1.Secret, error) {
 	var err error
-	generatorState := statemanager.New(ctx, r.Client, r.Scheme, ps.Namespace, ps)
+	generatorState := statemanager.New(r.Client, r.Scheme, ps.Namespace, ps)
 	defer func() {
 		if err != nil {
-			if err := generatorState.Rollback(); err != nil {
+			if err := generatorState.Rollback(ctx); err != nil {
 				r.Log.Error(err, "error rolling back generator state")
 			}
 
 			return
 		}
-		if err := generatorState.Commit(); err != nil {
+		if err := generatorState.Commit(ctx); err != nil {
 			r.Log.Error(err, "error committing generator state")
 		}
 	}()
@@ -763,7 +763,7 @@ func (r *Reconciler) resolveSecretFromGenerator(ctx context.Context, namespace s
 	}
 	var prevState *genv1alpha1.GeneratorState
 	if generatorState != nil {
-		prevState, err = generatorState.GetLatestState(defaultGeneratorStateKey)
+		prevState, err = generatorState.GetLatestState(ctx, defaultGeneratorStateKey)
 		if err != nil {
 			return nil, fmt.Errorf("unable to get latest state: %w", err)
 		}
@@ -776,7 +776,7 @@ func (r *Reconciler) resolveSecretFromGenerator(ctx context.Context, namespace s
 		generatorState.EnqueueMoveStateToGC(defaultGeneratorStateKey)
 	}
 	if generatorState != nil {
-		generatorState.EnqueueSetLatest(ctx, defaultGeneratorStateKey, namespace, genResource, gen, newState)
+		generatorState.EnqueueSetLatest(defaultGeneratorStateKey, namespace, genResource, gen, newState)
 	}
 	return &v1.Secret{
 		Name:      "___generated-secret",

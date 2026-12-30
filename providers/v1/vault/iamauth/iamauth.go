@@ -95,7 +95,6 @@ func DefaultJWTProvider(ctx context.Context, name, namespace, roleArn string, au
 		Namespace:      namespace,
 		Audiences:      aud,
 		ServiceAccount: name,
-		Context:        ctx,
 		k8sClient:      clientset.CoreV1(),
 	}
 
@@ -104,7 +103,7 @@ func DefaultJWTProvider(ctx context.Context, name, namespace, roleArn string, au
 	})
 
 	return stscreds.NewWebIdentityRoleProvider(
-		stsClient, roleArn, tokenFetcher, func(opts *stscreds.WebIdentityRoleOptions) {
+		stsClient, roleArn, identityTokenFunc(func() ([]byte, error) { return tokenFetcher.fetchToken(ctx) }), func(opts *stscreds.WebIdentityRoleOptions) {
 			opts.RoleSessionName = "external-secrets-provider-vault"
 		}), nil
 }
@@ -131,7 +130,6 @@ func (r customEndpointResolver) ResolveEndpoint(ctx context.Context, params sts.
 // https://github.com/aws/secrets-store-csi-driver-provider-aws/blob/main/auth/auth.go#L140-L145
 
 type authTokenFetcher struct {
-	Context   context.Context
 	Namespace string
 	// Audience is the token aud claim
 	// which is verified by the aws oidc provider
@@ -141,11 +139,10 @@ type authTokenFetcher struct {
 	k8sClient      k8scorev1.CoreV1Interface
 }
 
-// GetIdentityToken satisfies the stscreds.IdentityTokenRetriever interface
-// it is used to generate service account tokens which are consumed by the aws sdk.
-func (p *authTokenFetcher) GetIdentityToken() ([]byte, error) {
+// fetchToken generates service account tokens which are consumed by the aws sdk.
+func (p *authTokenFetcher) fetchToken(ctx context.Context) ([]byte, error) {
 	logger.V(1).Info("fetching token", "ns", p.Namespace, "sa", p.ServiceAccount)
-	tokRsp, err := p.k8sClient.ServiceAccounts(p.Namespace).CreateToken(p.Context, p.ServiceAccount, &authv1.TokenRequest{
+	tokRsp, err := p.k8sClient.ServiceAccounts(p.Namespace).CreateToken(ctx, p.ServiceAccount, &authv1.TokenRequest{
 		Spec: authv1.TokenRequestSpec{
 			Audiences: p.Audiences,
 		},
@@ -154,6 +151,14 @@ func (p *authTokenFetcher) GetIdentityToken() ([]byte, error) {
 		return nil, fmt.Errorf("error creating service account token: %w", err)
 	}
 	return []byte(tokRsp.Status.Token), nil
+}
+
+// identityTokenFunc adapts a function to stscreds.IdentityTokenRetriever, whose method takes no context.
+type identityTokenFunc func() ([]byte, error)
+
+// GetIdentityToken satisfies the stscreds.IdentityTokenRetriever interface.
+func (f identityTokenFunc) GetIdentityToken() ([]byte, error) {
+	return f()
 }
 
 // CredsFromServiceAccount uses a Kubernetes Service Account to acquire temporary

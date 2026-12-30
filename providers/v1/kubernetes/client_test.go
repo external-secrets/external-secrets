@@ -517,7 +517,6 @@ func TestGetAllSecrets(t *testing.T) {
 		Namespace    string
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretFind
 	}
 	tests := []struct {
@@ -611,7 +610,7 @@ func TestGetAllSecrets(t *testing.T) {
 				userReviewClient: tt.fields.ReviewClient,
 				namespace:        tt.fields.Namespace,
 			}
-			got, err := p.GetAllSecrets(tt.args.ctx, tt.args.ref)
+			got, err := p.GetAllSecrets(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ProviderKubernetes.GetAllSecrets() error = %v, wantErr %v", err, tt.wantErr)
 				return

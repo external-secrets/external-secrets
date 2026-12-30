@@ -1619,7 +1619,7 @@ func (r *Reconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, opt
 	}
 	// Initialize informer manager only if generic targets are allowed
 	if r.AllowGenericTargets && r.informerManager == nil {
-		r.informerManager = NewInformerManager(ctx, mgr.GetCache(), r.Client, r.Log.WithName("informer-manager"))
+		r.informerManager = NewInformerManager(mgr.GetCache(), r.Client, r.Log.WithName("informer-manager"))
 	}
 
 	// index ExternalSecrets based on the target secret name,

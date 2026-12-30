@@ -98,11 +98,10 @@ func TestEnsureInformer_UsesUnstructured(t *testing.T) {
 	fc := &fakeCache{}
 	log := ctrl.Log.WithName("test")
 	m := &DefaultInformerManager{
-		managerContext: context.Background(),
-		cache:          fc,
-		log:            log,
-		informers:      make(map[string]*informerEntry),
-		queue:          workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
+		cache:     fc,
+		log:       log,
+		informers: make(map[string]*informerEntry),
+		queue:     workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
 	}
 
 	gvk := schema.GroupVersionKind{
@@ -127,11 +126,10 @@ func TestEnsureInformer_DeduplicatesExistingGVK(t *testing.T) {
 	fc := &fakeCache{}
 	log := ctrl.Log.WithName("test")
 	m := &DefaultInformerManager{
-		managerContext: context.Background(),
-		cache:          fc,
-		log:            log,
-		informers:      make(map[string]*informerEntry),
-		queue:          workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
+		cache:     fc,
+		log:       log,
+		informers: make(map[string]*informerEntry),
+		queue:     workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
 	}
 
 	gvk := schema.GroupVersionKind{Group: "example.io", Version: "v1", Kind: "Foo"}
@@ -157,10 +155,9 @@ func TestEnsureInformer_ErrorWhenQueueNotSet(t *testing.T) {
 	fc := &fakeCache{}
 	log := ctrl.Log.WithName("test")
 	m := &DefaultInformerManager{
-		managerContext: context.Background(),
-		cache:          fc,
-		log:            log,
-		informers:      make(map[string]*informerEntry),
+		cache:     fc,
+		log:       log,
+		informers: make(map[string]*informerEntry),
 	}
 
 	gvk := schema.GroupVersionKind{Group: "example.io", Version: "v1", Kind: "Foo"}
@@ -177,11 +174,10 @@ func TestEnsureInformer_PropagatesCacheError(t *testing.T) {
 	}
 	log := ctrl.Log.WithName("test")
 	m := &DefaultInformerManager{
-		managerContext: context.Background(),
-		cache:          fc,
-		log:            log,
-		informers:      make(map[string]*informerEntry),
-		queue:          workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
+		cache:     fc,
+		log:       log,
+		informers: make(map[string]*informerEntry),
+		queue:     workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
 	}
 
 	gvk := schema.GroupVersionKind{Group: "example.io", Version: "v1", Kind: "Foo"}
@@ -196,11 +192,10 @@ func TestReleaseInformer_RemovesES(t *testing.T) {
 	fc := &fakeCache{}
 	log := ctrl.Log.WithName("test")
 	m := &DefaultInformerManager{
-		managerContext: context.Background(),
-		cache:          fc,
-		log:            log,
-		informers:      make(map[string]*informerEntry),
-		queue:          workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
+		cache:     fc,
+		log:       log,
+		informers: make(map[string]*informerEntry),
+		queue:     workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[ctrl.Request]()),
 	}
 
 	gvk := schema.GroupVersionKind{Group: "example.io", Version: "v1", Kind: "Foo"}

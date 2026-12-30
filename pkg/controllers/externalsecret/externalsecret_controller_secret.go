@@ -56,9 +56,9 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 	// and if one fails we need to rollback all generated values from this iteration.
 	var genState *statemanager.Manager
 	if r.EnableGeneratorState {
-		genState = statemanager.New(ctx, r.Client, r.Scheme, externalSecret.Namespace, externalSecret)
+		genState = statemanager.New(r.Client, r.Scheme, externalSecret.Namespace, externalSecret)
 		defer func() {
-			err = r.finishGeneratorState(genState, err)
+			err = r.finishGeneratorState(ctx, genState, err)
 		}()
 	}
 	providerData = make(map[string][]byte)
@@ -92,18 +92,18 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 }
 
 // finishGeneratorState rolls back or commits the generator state, and returns the error to report.
-func (r *Reconciler) finishGeneratorState(genState *statemanager.Manager, err error) error {
+func (r *Reconciler) finishGeneratorState(ctx context.Context, genState *statemanager.Manager, err error) error {
 	// NoSecretErr does not make sense for the generator state.
 	// A generator is expected to always generate a secret.
 	// If it doesn't, it should return an error.
 	// If the error is NoSecretErr, we should commit the generator state.
 	if err != nil && !errors.Is(err, esv1.NoSecretErr) {
-		if rollBackErr := genState.Rollback(); rollBackErr != nil {
+		if rollBackErr := genState.Rollback(ctx); rollBackErr != nil {
 			r.Log.Error(rollBackErr, "error rolling back generator state")
 		}
 		return err
 	}
-	if commitErr := genState.Commit(); commitErr != nil {
+	if commitErr := genState.Commit(ctx); commitErr != nil {
 		r.Log.Error(commitErr, "error committing generator state")
 		// At this point the original error can only be a NoSecretErr
 		// but we should return the commit error here as it's more important.
@@ -200,7 +200,7 @@ func (r *Reconciler) handleGenerateSecrets(
 	}
 	var latestState *genv1alpha1.GeneratorState
 	if generatorState != nil {
-		latestState, err = generatorState.GetLatestState(generatorStateKey(i))
+		latestState, err = generatorState.GetLatestState(ctx, generatorStateKey(i))
 		if err != nil {
 			return nil, fmt.Errorf("unable to get latest state: %w", err)
 		}
@@ -215,7 +215,7 @@ func (r *Reconciler) handleGenerateSecrets(
 		}
 	}
 	if generatorState != nil {
-		generatorState.EnqueueSetLatest(ctx, generatorStateKey(i), namespace, generatorResource, impl, newState)
+		generatorState.EnqueueSetLatest(generatorStateKey(i), namespace, generatorResource, impl, newState)
 	}
 	// rewrite the keys if needed
 	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)

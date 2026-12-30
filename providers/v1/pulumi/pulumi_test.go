@@ -65,11 +65,10 @@ func newTestClient(t *testing.T, _, pattern string, handler func(w http.Response
 			URL: server.URL,
 		},
 	}
-	ctx := esc.NewAuthContext(token)
 	escClient := esc.NewClient(configuration)
 	return &client{
 		escClient:    *escClient,
-		authCtx:      ctx,
+		accessToken:  token,
 		organization: "foo",
 		environment:  "bar",
 		project:      "default",
