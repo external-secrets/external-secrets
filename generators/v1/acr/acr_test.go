@@ -33,6 +33,7 @@ import (
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	"github.com/external-secrets/external-secrets/providers/v1/azure/keyvault"
 )
 
 func TestGenerate(t *testing.T) {
@@ -230,9 +231,8 @@ func TestResolveAudience(t *testing.T) {
 		// want is the audience for the managed identity and service
 		// principal paths, wantWorkloadIdentity for workload identity.
 		// The defaults differ per path and must not change. The workload
-		// identity defaults keep the double slash produced by appending
-		// "/.default" to an endpoint that already ends in "/", matching
-		// the scope requested before the audience option existed.
+		// identity defaults keep the bare service management endpoint;
+		// NewTokenProvider appends the suffix just as it did before.
 		want                 string
 		wantWorkloadIdentity string
 	}{
@@ -240,31 +240,31 @@ func TestResolveAudience(t *testing.T) {
 			name:                 "public cloud default",
 			envType:              esv1.AzureEnvironmentPublicCloud,
 			want:                 "https://management.azure.com/.default",
-			wantWorkloadIdentity: "https://management.core.windows.net//.default",
+			wantWorkloadIdentity: "https://management.core.windows.net/",
 		},
 		{
 			name:                 "empty environment type defaults to public cloud",
 			envType:              "",
 			want:                 "https://management.azure.com/.default",
-			wantWorkloadIdentity: "https://management.core.windows.net//.default",
+			wantWorkloadIdentity: "https://management.core.windows.net/",
 		},
 		{
 			name:                 "us government cloud default",
 			envType:              esv1.AzureEnvironmentUSGovernmentCloud,
 			want:                 "https://management.usgovcloudapi.net/.default",
-			wantWorkloadIdentity: "https://management.core.usgovcloudapi.net//.default",
+			wantWorkloadIdentity: "https://management.core.usgovcloudapi.net/",
 		},
 		{
 			name:                 "china cloud default",
 			envType:              esv1.AzureEnvironmentChinaCloud,
 			want:                 "https://management.chinacloudapi.cn/.default",
-			wantWorkloadIdentity: "https://management.core.chinacloudapi.cn//.default",
+			wantWorkloadIdentity: "https://management.core.chinacloudapi.cn/",
 		},
 		{
 			name:                 "german cloud default",
 			envType:              esv1.AzureEnvironmentGermanCloud,
 			want:                 "https://management.microsoftazure.de/.default",
-			wantWorkloadIdentity: "https://management.core.cloudapi.de//.default",
+			wantWorkloadIdentity: "https://management.core.cloudapi.de/",
 		},
 		{
 			name:                 "azure stack cloud has no default audience",
@@ -287,6 +287,20 @@ func TestResolveAudience(t *testing.T) {
 			wantWorkloadIdentity: "https://containerregistry.azure.cn/.default",
 		},
 		{
+			name:                 "custom audience without suffix",
+			custom:               "https://containerregistry.azure.net",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 custom,
+			wantWorkloadIdentity: custom,
+		},
+		{
+			name:                 "custom audience with trailing slash and whitespace",
+			custom:               " https://containerregistry.azure.net/ ",
+			envType:              esv1.AzureEnvironmentPublicCloud,
+			want:                 custom,
+			wantWorkloadIdentity: custom,
+		},
+		{
 			name:                 "custom audience is trimmed",
 			custom:               "  " + custom + " ",
 			envType:              esv1.AzureEnvironmentPublicCloud,
@@ -298,13 +312,13 @@ func TestResolveAudience(t *testing.T) {
 			custom:               " ",
 			envType:              esv1.AzureEnvironmentPublicCloud,
 			want:                 "https://management.azure.com/.default",
-			wantWorkloadIdentity: "https://management.core.windows.net//.default",
+			wantWorkloadIdentity: "https://management.core.windows.net/",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, resolveAudience(tt.custom, audienceForType(tt.envType)))
-			assert.Equal(t, tt.wantWorkloadIdentity, resolveAudience(tt.custom, workloadIdentityDefaultAudience(tt.envType)))
+			assert.Equal(t, tt.wantWorkloadIdentity, resolveAudience(tt.custom, keyvault.ServiceManagementEndpointForType(tt.envType)))
 		})
 	}
 }
@@ -318,6 +332,16 @@ func TestGenerateServicePrincipalAudience(t *testing.T) {
 		{
 			name:       "custom audience is requested",
 			audience:   "https://containerregistry.azure.net/.default",
+			wantScopes: []string{"https://containerregistry.azure.net/.default"},
+		},
+		{
+			name:       "custom bare audience is normalized before requesting a token",
+			audience:   "https://containerregistry.azure.net",
+			wantScopes: []string{"https://containerregistry.azure.net/.default"},
+		},
+		{
+			name:       "custom audience with trailing slash is normalized",
+			audience:   " https://containerregistry.azure.net/ ",
 			wantScopes: []string{"https://containerregistry.azure.net/.default"},
 		},
 		{

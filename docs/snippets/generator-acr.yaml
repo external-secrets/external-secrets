@@ -16,7 +16,7 @@ spec:
   environmentType: "PublicCloud"
 
   # optional; audience (scope) of the Microsoft Entra ID access token that is
-  # exchanged for an ACR token. Specify the full scope including "/.default".
+  # exchanged for an ACR token. The "/.default" suffix is added if omitted.
   # Defaults to the Azure Resource Manager audience for the environmentType.
   # audience: "https://containerregistry.azure.net/.default"
 

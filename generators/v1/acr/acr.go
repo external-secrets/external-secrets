@@ -251,7 +251,7 @@ func accessTokenForWorkloadIdentity(
 	namespace string,
 ) (string, error) {
 	aadEndpoint := keyvault.AadEndpointForType(envType)
-	scope := resolveAudience(audience, workloadIdentityDefaultAudience(envType))
+	scope := resolveAudience(audience, keyvault.ServiceManagementEndpointForType(envType))
 	// if no serviceAccountRef was provided
 	// we expect certain env vars to be present.
 	// They are set by the azure workload identity webhook.
@@ -388,35 +388,17 @@ func secretKeyRef(ctx context.Context, crClient client.Client, namespace string,
 	return value, nil
 }
 
-// resolveAudience returns the audience (scope) for the Microsoft Entra ID
-// access token in its canonical form: the full token scope, including the
-// "/.default" suffix, e.g. "https://containerregistry.azure.net/.default".
-// A custom audience from the spec is used as-is (surrounding whitespace is
-// trimmed); if none is configured, the given default audience for the
-// authentication method and cloud environment is returned unchanged.
+// resolveAudience normalizes a configured audience to a full token scope.
+// When it is omitted, the authentication method's existing default is returned
+// unchanged; the workload-identity token provider adds its own default suffix.
 func resolveAudience(custom, defaultAudience string) string {
 	if audience := strings.TrimSpace(custom); audience != "" {
+		if !strings.HasSuffix(audience, "/.default") {
+			audience = strings.TrimSuffix(audience, "/") + "/.default"
+		}
 		return audience
 	}
 	return defaultAudience
-}
-
-// workloadIdentityDefaultAudience returns the default audience for workload
-// identity. It preserves byte-for-byte the scope this path has always
-// requested: the service management endpoint of the cloud environment (which
-// itself ends in "/") with "/.default" appended, exactly as
-// keyvault.NewTokenProvider appended it to the bare endpoint before. Note
-// that this endpoint differs from the token
-// audience used by the managed identity and service principal paths (see
-// audienceForType), although both are Azure Resource Manager audiences.
-// For Azure Stack Cloud the endpoint is empty (unsupported), and the empty
-// string is returned as before.
-func workloadIdentityDefaultAudience(envType esv1.AzureEnvironmentType) string {
-	endpoint := keyvault.ServiceManagementEndpointForType(envType)
-	if endpoint == "" {
-		return ""
-	}
-	return endpoint + "/.default"
 }
 
 func audienceForType(t esv1.AzureEnvironmentType) string {
