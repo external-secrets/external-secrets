@@ -27,7 +27,8 @@ import (
 	"github.com/google/uuid"
 	tassert "github.com/stretchr/testify/assert"
 	"github.com/yandex-cloud/go-genproto/yandex/cloud/certificatemanager/v1"
-	"github.com/yandex-cloud/go-sdk/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -995,7 +996,10 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 		ctrl.Log.WithName("provider").WithName("yandex").WithName("certificatemanager"),
 		clock,
 		adaptInput,
-		func(_ context.Context, _, _ string, _ []byte) (ydxcommon.SecretGetter, error) {
+		func(context.Context, string, *tls.Config) (transport.Connector, error) {
+			return struct{ transport.Connector }{}, nil
+		},
+		func(transport.Connector) (ydxcommon.SecretGetter, error) {
 			return newCertificateManagerSecretGetter(client.NewFakeCertificateManagerClient(fakeCertificateManagerServer))
 		},
 		fakeIAMTokenCreators(fakeCertificateManagerServer),
@@ -1004,8 +1008,8 @@ func newCertificateManagerProvider(clock clock.Clock, fakeCertificateManagerServ
 }
 
 func fakeIAMTokenCreators(server *client.FakeCertificateManagerServer) ydxcommon.NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
+	return func(ctx context.Context, kube k8sclient.Client, store esv1.GenericStore, namespace string, input *ydxcommon.SecretsClientInput, sdk transport.Connector, caCertificate []byte) (iamtokencreator.Creator, error) {
+		creator, err := ydxcommon.NewIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificate)
 		if err != nil {
 			return nil, err
 		}

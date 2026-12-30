@@ -18,10 +18,10 @@ limitations under the License.
 package lockbox
 
 import (
-	"context"
 	"errors"
 	"time"
 
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
@@ -74,12 +74,8 @@ func adaptInput(store esv1.GenericStore) (*ydxcommon.SecretsClientInput, error) 
 	}, nil
 }
 
-func newSecretGetter(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (ydxcommon.SecretGetter, error) {
-	lockboxClient, err := client.NewGrpcLockboxClient(ctx, apiEndpoint, iamToken, caCertificate)
-	if err != nil {
-		return nil, err
-	}
-	return newLockboxSecretGetter(lockboxClient)
+func newSecretGetter(sdk transport.Connector) (ydxcommon.SecretGetter, error) {
+	return newLockboxSecretGetter(client.NewGrpcLockboxClient(sdk))
 }
 
 // NewProvider creates a new Provider instance.
@@ -88,6 +84,7 @@ func NewProvider() esv1.Provider {
 		log,
 		clock.NewRealClock(),
 		adaptInput,
+		ydxcommon.NewSDK,
 		newSecretGetter,
 		ydxcommon.NewIAMTokenCreator,
 		time.Hour,

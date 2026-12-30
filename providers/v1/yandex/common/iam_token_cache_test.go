@@ -19,14 +19,18 @@ package ydxcommon
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
 
 	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/clock"
+	"github.com/external-secrets/external-secrets/providers/v1/yandex/common/iamtokencreator"
 )
 
 func TestIAMTokenCacheDoesNotBlockOtherKeys(t *testing.T) {
@@ -87,5 +91,38 @@ func TestIAMTokenCacheTimeout(t *testing.T) {
 		}})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Equal(t, iamTokenTimeout, time.Since(start))
+	})
+}
+
+func TestIAMTokenCacheConcurrentMisses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := newIAMTokenCache(logr.Discard(), clock.NewRealClock())
+		keyWith := func(privateKey string) iamtokencreator.CacheKey {
+			return (&iamtokencreator.AuthorizedKey{Key: &iamkey.Key{Id: "key", PrivateKey: privateKey}}).CacheKey()
+		}
+		token := &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}
+		resume := make(chan struct{})
+		var exchanges atomic.Int32
+		for range 2 {
+			go func() {
+				got, err := cache.getOrCreate(t.Context(), fakeTokenCreator{keyWith("valid"), func(context.Context) (*IamToken, error) {
+					exchanges.Add(1)
+					<-resume
+					return token, nil
+				}})
+				assert.NoError(t, err)
+				assert.Same(t, token, got)
+			}()
+		}
+		synctest.Wait()
+
+		// The key ID is public: knowing it must not be enough to join another caller's exchange.
+		rejected := errors.New("invalid signature")
+		_, err := cache.getOrCreate(t.Context(), fakeTokenCreator{keyWith("forged"), func(context.Context) (*IamToken, error) { return nil, rejected }})
+		require.ErrorIs(t, err, rejected)
+
+		close(resume)
+		synctest.Wait()
+		require.EqualValues(t, 1, exchanges.Load(), "concurrent callers share one exchange")
 	})
 }

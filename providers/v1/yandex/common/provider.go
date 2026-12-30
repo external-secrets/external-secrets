@@ -26,7 +26,8 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-	"github.com/yandex-cloud/go-sdk/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -44,13 +45,13 @@ var _ esv1.Provider = &YandexCloudProvider{}
 // YandexCloudProvider implements the Provider interface for Yandex.Cloud services.
 type YandexCloudProvider struct {
 	logger              logr.Logger
-	clock               clock.Clock
 	adaptInputFunc      AdaptInputFunc
+	newSDK              NewSDKFunc
 	newSecretGetterFunc NewSecretGetterFunc
 	newIAMTokenCreator  NewIAMTokenCreatorFunc
 
-	secretGetters *secretGetterCache
-	iamTokens     *iamTokenCache
+	sdks      sdkCache
+	iamTokens *iamTokenCache
 }
 
 // InitYandexCloudProvider creates and initializes a new YandexCloudProvider instance.
@@ -58,17 +59,17 @@ func InitYandexCloudProvider(
 	logger logr.Logger,
 	clock clock.Clock,
 	adaptInputFunc AdaptInputFunc,
+	newSDK NewSDKFunc,
 	newSecretGetterFunc NewSecretGetterFunc,
 	newIAMTokenCreator NewIAMTokenCreatorFunc,
 	iamTokenCleanupDelay time.Duration,
 ) *YandexCloudProvider {
 	provider := &YandexCloudProvider{
 		logger:              logger,
-		clock:               clock,
 		adaptInputFunc:      adaptInputFunc,
+		newSDK:              newSDK,
 		newSecretGetterFunc: newSecretGetterFunc,
 		newIAMTokenCreator:  newIAMTokenCreator,
-		secretGetters:       newSecretGetterCache(),
 		iamTokens:           newIAMTokenCache(logger, clock),
 	}
 
@@ -90,8 +91,11 @@ type NewSecretSetterFunc func()
 // AdaptInputFunc defines a function type to adapt generic store to client input.
 type AdaptInputFunc func(store esv1.GenericStore) (*SecretsClientInput, error)
 
+// NewSDKFunc defines a function type to connect to an API endpoint.
+type NewSDKFunc func(ctx context.Context, apiEndpoint string, tlsConf *tls.Config) (transport.Connector, error)
+
 // NewSecretGetterFunc defines a function type to create a new secret getter.
-type NewSecretGetterFunc func(ctx context.Context, apiEndpoint, iamToken string, caCertificate []byte) (SecretGetter, error)
+type NewSecretGetterFunc func(sdk transport.Connector) (SecretGetter, error)
 
 // NewIAMTokenCreatorFunc defines a function type to create an IAM token creator for the store's authentication method.
 type NewIAMTokenCreatorFunc func(
@@ -100,8 +104,8 @@ type NewIAMTokenCreatorFunc func(
 	store esv1.GenericStore,
 	namespace string,
 	input *SecretsClientInput,
-	tlsConf *tls.Config,
-	clk clock.Clock,
+	sdk transport.Connector,
+	caCertificate []byte,
 ) (iamtokencreator.Creator, error)
 
 // IamToken represents an authentication token for Yandex Cloud API.
@@ -160,7 +164,14 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
 
-	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, p.clock)
+	sdk, err := p.sdks.getOrCreate(ctx, input.APIEndpoint, caCertificateData, func(ctx context.Context) (transport.Connector, error) {
+		p.logger.Info("creating SDK", "apiEndpoint", input.APIEndpoint)
+		return p.newSDK(ctx, input.APIEndpoint, tlsConf)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
+	}
+	creator, err := p.newIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificateData)
 	if err != nil {
 		return nil, err
 	}
@@ -168,10 +179,7 @@ func (p *YandexCloudProvider) NewClient(ctx context.Context, store esv1.GenericS
 	if err != nil {
 		return nil, fmt.Errorf("failed to create IAM token: %w", err)
 	}
-	getter, err := p.secretGetters.getOrCreate(ctx, newSecretGetterKey(input.APIEndpoint, caCertificateData), func(ctx context.Context) (SecretGetter, error) {
-		p.logger.Info("creating SecretGetter", "apiEndpoint", input.APIEndpoint)
-		return p.newSecretGetterFunc(ctx, input.APIEndpoint, iamToken.Token, caCertificateData)
-	})
+	getter, err := p.newSecretGetterFunc(sdk)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Yandex.Cloud client: %w", err)
 	}
@@ -186,17 +194,21 @@ func NewIAMTokenCreator(
 	store esv1.GenericStore,
 	namespace string,
 	input *SecretsClientInput,
-	tlsConf *tls.Config,
-	clk clock.Clock,
+	sdk transport.Connector,
+	caCertificate []byte,
 ) (iamtokencreator.Creator, error) {
 	switch {
 	case input.Auth.WorkloadIdentity != nil:
+		tlsConf, err := tlsConfig(caCertificate)
+		if err != nil {
+			return nil, err
+		}
 		transport, err := esutils.CloneDefaultHTTPTransport()
 		if err != nil {
 			return nil, err
 		}
 		transport.TLSClientConfig = tlsConf
-		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clk, transport)
+		creator, err := iamtokencreator.NewWorkloadIdentity(ctx, kube, store, input.Auth.WorkloadIdentity, clock.NewRealClock(), transport, caCertificate)
 		if err != nil {
 			return nil, err
 		}
@@ -207,9 +219,8 @@ func NewIAMTokenCreator(
 			return nil, err
 		}
 		return &iamtokencreator.AuthorizedKey{
-			APIEndpoint: input.APIEndpoint,
-			TLSConfig:   tlsConf,
-			Key:         authorizedKey,
+			Connector: sdk,
+			Key:       authorizedKey,
 		}, nil
 	default:
 		return &iamtokencreator.InstanceServiceAccount{}, nil

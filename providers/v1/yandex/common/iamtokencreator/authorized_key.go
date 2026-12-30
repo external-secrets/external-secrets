@@ -19,20 +19,22 @@ package iamtokencreator
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"fmt"
 
-	ycsdk "github.com/yandex-cloud/go-sdk"
-	"github.com/yandex-cloud/go-sdk/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/credentials"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/authentication"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
+	iamsdk "github.com/yandex-cloud/go-sdk/v2/services/iam/v1"
+	"go.uber.org/zap"
 )
 
 var _ Creator = (*AuthorizedKey)(nil)
 
 // AuthorizedKey obtains IAM tokens with a service account authorized key.
 type AuthorizedKey struct {
-	APIEndpoint string
-	TLSConfig   *tls.Config
-	Key         *iamkey.Key
+	Connector transport.Connector
+	Key       *iamkey.Key
 }
 
 type authorizedKeyCacheKey struct {
@@ -52,27 +54,15 @@ func (c *AuthorizedKey) CacheKey() CacheKey {
 
 // Create exchanges the authorized key for a new IAM token.
 func (c *AuthorizedKey) Create(ctx context.Context) (*Token, error) {
-	credentials, err := ycsdk.ServiceAccountKey(c.Key)
+	creds, err := credentials.ServiceAccountKey(c.Key)
 	if err != nil {
 		return nil, err
 	}
-	sdk, err := ycsdk.Build(ctx, ycsdk.Config{
-		Credentials: credentials,
-		Endpoint:    c.APIEndpoint,
-		TLSConfig:   c.TLSConfig,
-	})
+	iamToken, err := authentication.NewAuthenticator(zap.NewNop(), creds, iamsdk.NewIamTokenClient(c.Connector)).CreateIAMToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		_ = sdk.Shutdown(ctx)
-	}()
-
-	iamToken, err := sdk.CreateIAMToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &Token{Token: iamToken.IamToken, ExpiresAt: iamToken.ExpiresAt.AsTime()}, nil
+	return &Token{Token: iamToken.GetIamToken(), ExpiresAt: iamToken.GetExpiresAt()}, nil
 }
 
 func (k authorizedKeyCacheKey) String() string {

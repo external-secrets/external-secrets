@@ -19,7 +19,7 @@ package iamtokencreator
 import (
 	"context"
 
-	ycsdk "github.com/yandex-cloud/go-sdk"
+	"github.com/yandex-cloud/go-sdk/v2/credentials"
 )
 
 var _ Creator = (*InstanceServiceAccount)(nil)
@@ -34,13 +34,14 @@ func (*InstanceServiceAccount) CacheKey() CacheKey {
 	return instanceServiceAccountCacheKey{}
 }
 
-// Create obtains a new IAM token from the instance metadata service.
+// Create obtains an IAM token from the instance metadata service. The SDK caches and refreshes the token itself,
+// and reports at most a minute until it expires, so callers get a cached token however often they ask.
 func (*InstanceServiceAccount) Create(ctx context.Context) (*Token, error) {
-	iamToken, err := ycsdk.InstanceServiceAccount().IAMToken(ctx)
+	iamToken, err := credentials.InstanceServiceAccount().IAMToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &Token{Token: iamToken.IamToken, ExpiresAt: iamToken.ExpiresAt.AsTime()}, nil
+	return &Token{Token: iamToken.Token, ExpiresAt: iamToken.ExpiresAt}, nil
 }
 
 func (instanceServiceAccountCacheKey) String() string {

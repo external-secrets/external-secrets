@@ -83,8 +83,9 @@ func TestWorkloadIdentityToken(t *testing.T) {
 		body := fmt.Sprintf(`{"access_token":"iam-%d","token_type":"Bearer","expires_in":3600}`, exchanges)
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
+	var ca []byte
 	workloadIdentityToken := func() (*IamToken, error) {
-		creator, err := iamtokencreator.NewWorkloadIdentity(t.Context(), kube, store, auth, now, transport)
+		creator, err := iamtokencreator.NewWorkloadIdentity(t.Context(), kube, store, auth, now, transport, ca)
 		if err != nil {
 			return nil, err
 		}
@@ -116,6 +117,9 @@ func TestWorkloadIdentityToken(t *testing.T) {
 	auth.TokenExchangeEndpoint = "kz.auth.yandex.cloud:443"
 	get("iam-6")
 	get("iam-6")
+	ca = []byte("other")
+	get("iam-7")
+	get("iam-7")
 }
 
 func TestWorkloadIdentityValidation(t *testing.T) {

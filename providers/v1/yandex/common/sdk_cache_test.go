@@ -27,8 +27,10 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/yandex-cloud/go-sdk/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/iamkey"
+	"github.com/yandex-cloud/go-sdk/v2/pkg/transport"
 	corev1 "k8s.io/api/core/v1"
 	certutil "k8s.io/client-go/util/cert"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,6 +43,10 @@ import (
 )
 
 type fakeGetter struct{ SecretGetter }
+
+func newFakeGetter(transport.Connector) (SecretGetter, error) { return fakeGetter{}, nil }
+
+type fakeSDK struct{ transport.Connector }
 
 type fakeCacheKey string
 
@@ -56,8 +62,8 @@ func (c fakeTokenCreator) CacheKey() iamtokencreator.CacheKey { return c.key }
 func (c fakeTokenCreator) Create(ctx context.Context) (*IamToken, error) { return c.fn(ctx) }
 
 func fakeTokenCreators(newToken func(authorizedKey *iamkey.Key) *IamToken) NewIAMTokenCreatorFunc {
-	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, namespace string, input *SecretsClientInput, tlsConf *tls.Config, clk clock.Clock) (iamtokencreator.Creator, error) {
-		creator, err := NewIAMTokenCreator(ctx, kube, store, namespace, input, tlsConf, clk)
+	return func(ctx context.Context, kube kclient.Client, store esv1.GenericStore, namespace string, input *SecretsClientInput, sdk transport.Connector, caCertificate []byte) (iamtokencreator.Creator, error) {
+		creator, err := NewIAMTokenCreator(ctx, kube, store, namespace, input, sdk, caCertificate)
 		if err != nil {
 			return nil, err
 		}
@@ -69,18 +75,18 @@ func fakeTokenCreators(newToken func(authorizedKey *iamkey.Key) *IamToken) NewIA
 	}
 }
 
-func TestSecretGetterCacheRetainsGettersAcrossClients(t *testing.T) {
+func TestSDKCacheRetainsSDKsAcrossClients(t *testing.T) {
 	ctx := t.Context()
 	store := &esv1.SecretStore{}
 	input := SecretsClientInput{}
-	var created []*fakeGetter
+	created := 0
 	p := InitYandexCloudProvider(logr.Discard(), clock.NewRealClock(),
 		func(esv1.GenericStore) (*SecretsClientInput, error) { return &input, nil },
-		func(context.Context, string, string, []byte) (SecretGetter, error) {
-			g := &fakeGetter{}
-			created = append(created, g)
-			return g, nil
+		func(context.Context, string, *tls.Config) (transport.Connector, error) {
+			created++
+			return &fakeSDK{}, nil
 		},
+		newFakeGetter,
 		fakeTokenCreators(func(*iamkey.Key) *IamToken {
 			return &IamToken{Token: "test", ExpiresAt: time.Now().Add(time.Hour)}
 		}), 0)
@@ -111,7 +117,7 @@ func TestSecretGetterCacheRetainsGettersAcrossClients(t *testing.T) {
 		}
 	}
 	openAndClose("")
-	require.Len(t, created, endpoints+1)
+	require.Equal(t, endpoints+1, created)
 }
 
 func TestLegacyAuthCacheScope(t *testing.T) {
@@ -135,13 +141,14 @@ func TestLegacyAuthCacheScope(t *testing.T) {
 			}
 			kube := fake.NewClientBuilder().WithObjects(config).Build()
 			input := SecretsClientInput{Auth: esv1.YandexAuth{AuthorizedKey: tc.ref}}
-			var tokens, getters int
+			var tokens, sdks int
 			p := InitYandexCloudProvider(logr.Discard(), clock.NewRealClock(),
 				func(esv1.GenericStore) (*SecretsClientInput, error) { return &input, nil },
-				func(context.Context, string, string, []byte) (SecretGetter, error) {
-					getters++
-					return &fakeGetter{}, nil
+				func(context.Context, string, *tls.Config) (transport.Connector, error) {
+					sdks++
+					return &fakeSDK{}, nil
 				},
+				newFakeGetter,
 				fakeTokenCreators(func(key *iamkey.Key) *IamToken {
 					if tc.ref.Name != "" {
 						require.Equal(t, "key", key.GetId())
@@ -157,7 +164,7 @@ func TestLegacyAuthCacheScope(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, client.Close(ctx))
 				require.Equal(t, 1, tokens, "IAM tokens created")
-				require.Equal(t, want, getters, "SecretGetters created")
+				require.Equal(t, want, sdks, "SDKs created")
 			}
 			check(1)
 			check(1)
@@ -173,51 +180,52 @@ func TestLegacyAuthCacheScope(t *testing.T) {
 	}
 }
 
-func TestSecretGetterCacheConcurrentDiscovery(t *testing.T) {
-	ctx := t.Context()
-	cache := newSecretGetterCache()
-	getter := &fakeGetter{}
-	started, resume := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	type result struct {
-		getter SecretGetter
-		err    error
-	}
-	results := make(chan result, 2)
-	fetch := func() {
-		g, err := cache.getOrCreate(ctx, secretGetterKey{endpoint: "api"}, func(context.Context) (SecretGetter, error) {
-			if calls.Add(1) == 1 {
-				close(started)
-			}
-			<-resume
-			return getter, nil
-		})
-		results <- result{g, err}
-	}
-	go fetch()
-	<-started
-	go fetch()
-	close(resume)
-	for range 2 {
-		r := <-results
-		require.NoError(t, r.err)
-		require.Same(t, getter, r.getter)
-	}
-	require.EqualValues(t, 1, calls.Load(), "concurrent callers share one discovery")
+func TestSDKCacheConcurrentDiscovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var cache sdkCache
+		want := &fakeSDK{}
+		resume := make(chan struct{})
+		var calls atomic.Int32
+		for range 2 {
+			go func() {
+				sdk, err := cache.getOrCreate(t.Context(), "api", nil, func(context.Context) (transport.Connector, error) {
+					calls.Add(1)
+					<-resume
+					return want, nil
+				})
+				assert.NoError(t, err)
+				assert.Same(t, want, sdk)
+			}()
+		}
+		synctest.Wait()
 
-	failure := errors.New("discovery failed")
-	_, err := cache.getOrCreate(ctx, secretGetterKey{endpoint: "rotated"}, func(context.Context) (SecretGetter, error) { return nil, failure })
-	require.ErrorIs(t, err, failure)
-	rotated := &fakeGetter{}
-	next, err := cache.getOrCreate(ctx, secretGetterKey{endpoint: "rotated"}, func(context.Context) (SecretGetter, error) { return rotated, nil })
-	require.NoError(t, err)
-	require.Same(t, rotated, next, "failed discovery is not cached")
+		other := &fakeSDK{}
+		sdk, err := cache.getOrCreate(t.Context(), "other", nil, func(context.Context) (transport.Connector, error) { return other, nil })
+		require.NoError(t, err)
+		require.Same(t, other, sdk, "a slow endpoint does not block others")
+
+		close(resume)
+		synctest.Wait()
+		require.EqualValues(t, 1, calls.Load(), "concurrent callers share one discovery")
+	})
 }
 
-func TestSecretGetterCacheDiscoveryTimeout(t *testing.T) {
+func TestSDKCacheRetriesAfterFailure(t *testing.T) {
+	var cache sdkCache
+	failure := errors.New("discovery failed")
+	_, err := cache.getOrCreate(t.Context(), "api", nil, func(context.Context) (transport.Connector, error) { return nil, failure })
+	require.ErrorIs(t, err, failure)
+	want := &fakeSDK{}
+	sdk, err := cache.getOrCreate(t.Context(), "api", nil, func(context.Context) (transport.Connector, error) { return want, nil })
+	require.NoError(t, err)
+	require.Same(t, want, sdk)
+}
+
+func TestSDKCacheDiscoveryTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var cache sdkCache
 		start := time.Now()
-		_, err := newSecretGetterCache().getOrCreate(t.Context(), secretGetterKey{endpoint: "api"}, func(ctx context.Context) (SecretGetter, error) {
+		_, err := cache.getOrCreate(t.Context(), "api", nil, func(ctx context.Context) (transport.Connector, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		})

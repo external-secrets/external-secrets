@@ -293,6 +293,7 @@ require (
 	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/golang-jwt/jwt/v4 v4.5.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
+	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/cel-go v0.31.0 // indirect
 	github.com/google/gnostic-models v0.7.3 // indirect
 	github.com/google/go-github/v56 v56.0.0 // indirect
@@ -396,7 +397,9 @@ require (
 	github.com/volcengine/volcengine-go-sdk v1.2.75 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yandex-cloud/go-genproto v0.150.0 // indirect
-	github.com/yandex-cloud/go-sdk v0.58.0 // indirect
+	github.com/yandex-cloud/go-sdk/services/certificatemanager v0.0.115 // indirect
+	github.com/yandex-cloud/go-sdk/services/lockbox v0.0.115 // indirect
+	github.com/yandex-cloud/go-sdk/v2 v2.197.0 // indirect
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	github.com/zalando/go-keyring v0.2.9 // indirect
 	gitlab.com/gitlab-org/api/client-go v1.46.0 // indirect
