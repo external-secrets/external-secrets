@@ -2410,6 +2410,11 @@ func TestFetchWithBatchLogsPartialErrors(t *testing.T) {
 						ErrorCode: aws.String("AccessDeniedException"),
 						Message:   aws.String("User is not authorized to access secret"),
 					},
+					{
+						SecretId:  aws.String("missing-secret"),
+						ErrorCode: aws.String("ResourceNotFoundException"),
+						Message:   aws.String("Secret not found"),
+					},
 				},
 				NextToken: aws.String("page-2"),
 			}, nil
@@ -2445,12 +2450,12 @@ func TestFetchWithBatchLogsPartialErrors(t *testing.T) {
 		"allowed-secret-2": []byte("val-2"),
 	}, data)
 
+	assert.Len(t, logged, 2)
 	combinedLogs := strings.Join(logged, "\n")
-	assert.Contains(t, combinedLogs, "failed to fetch secret in batch")
-	assert.Contains(t, combinedLogs, "denied-secret")
-	assert.Contains(t, combinedLogs, "AccessDeniedException")
-	assert.Contains(t, combinedLogs, "decrypt-failed-secret")
-	assert.Contains(t, combinedLogs, "DecryptionFailure")
+	assert.Contains(t, combinedLogs, "some secrets could not be fetched in batch and were skipped")
+	assert.Contains(t, combinedLogs, "denied-secret (AccessDeniedException: User is not authorized to access secret)")
+	assert.Contains(t, combinedLogs, "missing-secret (ResourceNotFoundException: Secret not found)")
+	assert.Contains(t, combinedLogs, "decrypt-failed-secret (DecryptionFailure: KMS key unavailable)")
 }
 
 func TestSecretsManagerValidate(t *testing.T) {
