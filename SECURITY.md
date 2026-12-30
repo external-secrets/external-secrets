@@ -21,6 +21,8 @@ Before submission, read our attack surface: the [threat model](https://external-
 the [multi-tenancy guide](https://external-secrets.io/latest/guides/multi-tenancy/) and the
 [security best practices](https://external-secrets.io/latest/guides/security-best-practices/). Cross-examine
 whether your exploit reflects it, or whether it is simply a misconfiguration or ESO working as expected.
+A threat listed there is not a vulnerability by itself: the controls next to it are for the deployer to apply. What
+an administrator configured is trusted, including the endpoint a store points to.
 
 Loop through your submission and compact it, until you get to the point where you begin to lose valid and useful data
 for this submission.
