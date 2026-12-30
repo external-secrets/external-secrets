@@ -226,6 +226,7 @@ Use the following environment variables to point the controller to your custom e
 | AWS_STS_ENDPOINT            | Endpoint for the Security Token Service. The controller uses this endpoint when creating a session and when doing `assumeRole` or `assumeRoleWithWebIdentity` calls. |
 | AWS_ECR_ENDPOINT            | Endpoint for the ECR Service. The controller uses this endpoint to fetch authorization tokens from ECR.                                                              |
 | AWS_ECR_PUBLIC_ENDPOINT     | Endpoint for the Public ECR Service. The controller uses this endpoint to fetch authorization tokens from ECR.                                                       |
+| AWS_SIGNIN_ENDPOINT         | Endpoint for AWS Sign-In. The controller uses this endpoint to fetch global ECR authorization tokens.                                                                |
 
 ## STS Session Tags
 

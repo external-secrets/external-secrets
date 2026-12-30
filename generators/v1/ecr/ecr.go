@@ -24,11 +24,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/ecrpublic"
+	"github.com/aws/aws-sdk-go-v2/service/signin"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -45,41 +48,52 @@ type ecrPublicAPI interface {
 	GetAuthorizationToken(ctx context.Context, params *ecrpublic.GetAuthorizationTokenInput, optFuncs ...func(*ecrpublic.Options)) (*ecrpublic.GetAuthorizationTokenOutput, error)
 }
 
+type signinAPI interface {
+	CreateBearerToken(ctx context.Context, params *signin.CreateBearerTokenInput, optFuncs ...func(*signin.Options)) (*signin.CreateBearerTokenOutput, error)
+}
+
 // Generator implements ECR token generation functionality.
-type Generator struct{}
+type Generator struct {
+	newECR       ecrPrivateFactoryFunc
+	newECRPublic ecrPublicFactoryFunc
+	newSignin    signinFactoryFunc
+	now          func() time.Time
+}
 
 const (
 	errNoSpec          = "no config spec provided"
 	errParseSpec       = "unable to parse spec: %w"
+	errInvalidSpec     = "invalid spec: %w"
 	errCreateSess      = "unable to create aws session: %w"
 	errGetPrivateToken = "unable to get authorization token: %w"
 	errGetPublicToken  = "unable to get public authorization token: %w"
+	errGetGlobalToken  = "unable to get global authorization token: %w"
+
+	tokenTypeRegional = "regional"
+	tokenTypeGlobal   = "global"
+
+	// globalTokenResource is the resource the Sign-In token is requested for.
+	globalTokenResource = "ecr.amazonaws.com"
+	// globalTokenGrantType is the only grant type CreateBearerToken accepts.
+	globalTokenGrantType = "client_credentials"
+	// globalTokenUsername is the registry username for bearer tokens.
+	globalTokenUsername = "AWS"
+
+	minGlobalTokenDuration = 5 * time.Minute
+	maxGlobalTokenDuration = 12 * time.Hour
 )
 
 // Generate creates an authentication token for AWS ECR.
 func (g *Generator) Generate(ctx context.Context, jsonSpec *apiextensions.JSON, kube client.Client, namespace string) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	return g.generate(ctx, jsonSpec, kube, namespace, ecrPrivateFactory, ecrPublicFactory)
-}
-
-// Cleanup performs any necessary cleanup after token generation.
-func (g *Generator) Cleanup(_ context.Context, _ *apiextensions.JSON, _ genv1alpha1.GeneratorProviderState, _ client.Client, _ string) error {
-	return nil
-}
-
-func (g *Generator) generate(
-	ctx context.Context,
-	jsonSpec *apiextensions.JSON,
-	kube client.Client,
-	namespace string,
-	ecrPrivateFunc ecrPrivateFactoryFunc,
-	ecrPublicFunc ecrPublicFactoryFunc,
-) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
 	if jsonSpec == nil {
 		return nil, nil, errors.New(errNoSpec)
 	}
 	res, err := parseSpec(jsonSpec.Raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf(errParseSpec, err)
+	}
+	if err := validateSpec(&res.Spec); err != nil {
+		return nil, nil, fmt.Errorf(errInvalidSpec, err)
 	}
 	cfg, err := awsauth.NewGeneratorSession(
 		ctx,
@@ -98,14 +112,74 @@ func (g *Generator) generate(
 	}
 
 	if res.Spec.Scope == "public" {
-		return fetchECRPublicToken(ctx, cfg, ecrPublicFunc)
+		return fetchECRPublicToken(ctx, g.newECRPublic(cfg))
 	}
 
-	return fetchECRPrivateToken(ctx, cfg, ecrPrivateFunc)
+	if res.Spec.TokenType == tokenTypeGlobal {
+		return fetchECRGlobalToken(ctx, g.newSignin(cfg), res.Spec.Duration, g.now)
+	}
+
+	return fetchECRPrivateToken(ctx, g.newECR(cfg))
 }
 
-func fetchECRPrivateToken(ctx context.Context, cfg *aws.Config, ecrPrivateFunc ecrPrivateFactoryFunc) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	client := ecrPrivateFunc(cfg)
+// Cleanup performs any necessary cleanup after token generation.
+func (g *Generator) Cleanup(_ context.Context, _ *apiextensions.JSON, _ genv1alpha1.GeneratorProviderState, _ client.Client, _ string) error {
+	return nil
+}
+
+// validateSpec rejects combinations of fields that make no sense together.
+func validateSpec(spec *genv1alpha1.ECRAuthorizationTokenSpec) error {
+	switch spec.TokenType {
+	case "", tokenTypeRegional:
+		if spec.Duration != nil {
+			return errors.New("duration is only supported with tokenType global: regional tokens are always valid for 12 hours")
+		}
+	case tokenTypeGlobal:
+		if spec.Scope == "public" {
+			return errors.New("tokenType global is not supported with scope public")
+		}
+		if d := spec.Duration; d != nil && (d.Duration < minGlobalTokenDuration || d.Duration > maxGlobalTokenDuration) {
+			return fmt.Errorf("duration must be between %s and %s, got %s", minGlobalTokenDuration, maxGlobalTokenDuration, d.Duration)
+		}
+	default:
+		return fmt.Errorf("unknown tokenType %q: must be %q or %q", spec.TokenType, tokenTypeRegional, tokenTypeGlobal)
+	}
+	return nil
+}
+
+// fetchECRGlobalToken requests a token valid for every ECR private registry in the
+// partition from the AWS Sign-In CreateBearerToken API.
+func fetchECRGlobalToken(ctx context.Context, client signinAPI, duration *metav1.Duration, now func() time.Time) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
+	in := &signin.CreateBearerTokenInput{
+		GrantType: aws.String(globalTokenGrantType),
+		Resource:  aws.String(globalTokenResource),
+	}
+	if duration != nil {
+		in.DurationSeconds = aws.Int32(int32(duration.Duration / time.Second)) //nolint:gosec // bounded by validateSpec
+	}
+	// ExpiresIn counts from when the token was issued, which is somewhere between
+	// now and the response arriving. Measure from before the request so latency
+	// can only make expires_at earlier, never later than the real expiry.
+	requestedAt := now()
+	out, err := client.CreateBearerToken(ctx, in)
+	if err != nil {
+		return nil, nil, fmt.Errorf(errGetGlobalToken, err)
+	}
+	if out.AccessToken == nil || *out.AccessToken == "" || out.ExpiresIn == nil {
+		return nil, nil, errors.New("unexpected response from CreateBearerToken: missing access token or expiry")
+	}
+
+	exp := requestedAt.UTC().Add(time.Duration(*out.ExpiresIn) * time.Second).Unix()
+	// There is no proxy_endpoint: the token is not tied to a registry,
+	// use {account}.dkr.ecr.{region}.amazonaws.com.
+	return map[string][]byte{
+		"username":   []byte(globalTokenUsername),
+		"password":   []byte(*out.AccessToken),
+		"expires_at": []byte(strconv.FormatInt(exp, 10)),
+	}, nil, nil
+}
+
+func fetchECRPrivateToken(ctx context.Context, client ecrAPI) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
 	out, err := client.GetAuthorizationToken(ctx, &ecr.GetAuthorizationTokenInput{})
 	if err != nil {
 		return nil, nil, fmt.Errorf(errGetPrivateToken, err)
@@ -133,8 +207,7 @@ func fetchECRPrivateToken(ctx context.Context, cfg *aws.Config, ecrPrivateFunc e
 	}, nil, nil
 }
 
-func fetchECRPublicToken(ctx context.Context, cfg *aws.Config, ecrPublicFunc ecrPublicFactoryFunc) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
-	client := ecrPublicFunc(cfg)
+func fetchECRPublicToken(ctx context.Context, client ecrPublicAPI) (map[string][]byte, genv1alpha1.GeneratorProviderState, error) {
 	out, err := client.GetAuthorizationToken(ctx, &ecrpublic.GetAuthorizationTokenInput{})
 	if err != nil {
 		return nil, nil, fmt.Errorf(errGetPublicToken, err)
@@ -159,6 +232,13 @@ func fetchECRPublicToken(ctx context.Context, cfg *aws.Config, ecrPublicFunc ecr
 
 type ecrPrivateFactoryFunc func(aws *aws.Config) ecrAPI
 type ecrPublicFactoryFunc func(aws *aws.Config) ecrPublicAPI
+type signinFactoryFunc func(aws *aws.Config) signinAPI
+
+func signinFactory(cfg *aws.Config) signinAPI {
+	return signin.NewFromConfig(*cfg, func(o *signin.Options) {
+		o.EndpointResolverV2 = signinCustomEndpointResolver{}
+	})
+}
 
 func ecrPrivateFactory(cfg *aws.Config) ecrAPI {
 	return ecr.NewFromConfig(*cfg, func(o *ecr.Options) {
@@ -180,7 +260,12 @@ func parseSpec(data []byte) (*genv1alpha1.ECRAuthorizationToken, error) {
 
 // NewGenerator creates a new Generator instance.
 func NewGenerator() genv1alpha1.Generator {
-	return &Generator{}
+	return &Generator{
+		newECR:       ecrPrivateFactory,
+		newECRPublic: ecrPublicFactory,
+		newSignin:    signinFactory,
+		now:          time.Now,
+	}
 }
 
 // Kind returns the generator kind.
