@@ -36,6 +36,9 @@ jobs:
     # Without this, codeql scan builds databases separately for all modules during every run.
     - name: Run go work
       run: make go-work
+    # The wasm template renderer embeds this program, and git does not hold it: the Go build fails without it.
+    - name: Build the template sandbox program
+      run: make template.wasm
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
       uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6

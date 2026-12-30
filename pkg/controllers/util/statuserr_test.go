@@ -21,6 +21,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // providerErr stands in for an error returned by provider code, which may embed
@@ -150,5 +153,48 @@ func TestSafeMessageTruncatesOnRunes(t *testing.T) {
 func TestTruncateLimitBelowMarker(t *testing.T) {
 	if got := truncate("abcdef", 2); got != "ab" {
 		t.Errorf("truncate() = %q, want %q", got, "ab")
+	}
+}
+
+func TestAPIFailure(t *testing.T) {
+	const canary = "value-quoted-by-the-api-server"
+	secrets := schema.GroupResource{Resource: "secrets"}
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "invalid object", err: apierrors.NewInvalid(schema.GroupKind{Kind: "Secret"}, canary, nil), want: "Kubernetes object validation failed"},
+		{name: "bad request", err: apierrors.NewBadRequest(canary), want: "Kubernetes object validation failed"},
+		{name: "forbidden", err: apierrors.NewForbidden(secrets, canary, errors.New(canary)), want: "Kubernetes API denied access"},
+		{name: "conflict", err: apierrors.NewConflict(secrets, canary, errors.New(canary)), want: "Kubernetes object changed since ESO read it"},
+		{name: "already exists", err: apierrors.NewAlreadyExists(secrets, canary), want: "Kubernetes object already exists"},
+		{name: "not found", err: apierrors.NewNotFound(secrets, canary), want: "Kubernetes object not found"},
+		{name: "anything else", err: errors.New(canary), want: "Kubernetes API call failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := APIFailure(tt.err)
+			if got.Error() != tt.want || SafeMessage(got) != tt.want {
+				t.Errorf("APIFailure() says %q and publishes %q, want %q for both", got.Error(), SafeMessage(got), tt.want)
+			}
+			// The cause stays reachable for branching alone.
+			if !errors.Is(got, tt.err) {
+				t.Errorf("APIFailure() lost its cause")
+			}
+			for _, verb := range []string{"%v", "%+v", "%#v"} {
+				if strings.Contains(fmt.Sprintf(verb, got), canary) {
+					t.Errorf("APIFailure() printed with %s shows what the API server said", verb)
+				}
+			}
+		})
+	}
+
+	if APIFailure(nil) != nil {
+		t.Errorf("APIFailure(nil) must stay nil")
+	}
+	if !apierrors.IsConflict(APIFailure(tests[3].err)) {
+		t.Errorf("a caller must still see a conflict")
 	}
 }

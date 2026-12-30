@@ -19,12 +19,9 @@ package externalsecret
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,7 +40,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -57,10 +53,13 @@ import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	// Metrics.
 	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/esmetrics"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/target"
+	"github.com/external-secrets/external-secrets/pkg/controllers/externalsecret/validatingclient"
 	ctrlmetrics "github.com/external-secrets/external-secrets/pkg/controllers/metrics"
 	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 
 	// Loading registered generators.
 	_ "github.com/external-secrets/external-secrets/pkg/register"
@@ -83,6 +82,7 @@ const (
 
 	// condition messages for "SecretSyncedError" reason.
 	msgErrorGetSecretData   = "could not get secret data from provider"
+	msgErrorRenderTemplate  = "could not render template"
 	msgErrorDeleteSecret    = "could not delete secret"
 	msgErrorDeleteOrphaned  = "could not delete orphaned secrets"
 	msgErrorUpdateSecret    = "could not update secret"
@@ -111,12 +111,7 @@ const (
 	errDecode                = "error applying decoding strategy %s to data: %w"
 	errGenerate              = "error using generator: %w"
 	errInvalidKeys           = "invalid secret keys (TIP: use rewrite or conversionStrategy to change keys): %w"
-	errFetchTplFrom          = "error fetching templateFrom data: %w"
-	errApplyTemplate         = "could not apply template: %w"
-	errExecTpl               = "could not execute template: %w"
 	errMutate                = "unable to mutate secret %s: %w"
-	errUpdate                = "unable to update secret %s: %w"
-	errUpdateNotFound        = "unable to update secret %s: not found"
 	errDeleteCreatePolicy    = "unable to delete secret %s: creationPolicy=%s is not Owner"
 	errSecretCachesNotSynced = "controller caches for secret %s are not in sync"
 
@@ -137,11 +132,13 @@ const (
 
 // these errors are explicitly defined so we can detect them with `errors.Is()`.
 var (
-	ErrSecretImmutable     = fmt.Errorf("secret is immutable")
-	ErrSecretIsOwned       = fmt.Errorf("secret is owned by another ExternalSecret")
-	ErrSecretSetCtrlRef    = fmt.Errorf("could not set controller reference on secret")
-	ErrSecretRemoveCtrlRef = fmt.Errorf("could not remove controller reference on secret")
+	ErrSecretImmutable     = target.ErrSecretImmutable
+	ErrSecretIsOwned       = target.ErrSecretIsOwned
+	ErrSecretSetCtrlRef    = target.ErrSecretSetCtrlRef
+	ErrSecretRemoveCtrlRef = target.ErrSecretRemoveCtrlRef
 	ErrTargetNotControlled = fmt.Errorf("target is not controlled by this ExternalSecret")
+	// errTemplate marks a failure to load or to render the templates of a target.
+	errTemplate = errors.New(msgErrorRenderTemplate)
 )
 
 const (
@@ -164,6 +161,9 @@ type Reconciler struct {
 	EnableFloodGate                    bool
 	EnableGeneratorState               bool
 	AllowGenericTargets                bool
+	Renderer                           render.Renderer // evaluates the templates and the rewrites; main builds it
+	TemplateLeftDelimiter              string          // the delimiters of Renderer: they explain a template that does not parse
+	TemplateRightDelimiter             string
 	recorder                           record.EventRecorder
 
 	// informerManager manages dynamic informers for generic targets
@@ -176,7 +176,19 @@ type Reconciler struct {
 // Reconcile implements the main reconciliation loop
 // for watched objects (ExternalSecret, ClusterSecretStore and SecretStore),
 // and updates/creates a Kubernetes secret based on them.
-func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, err error) {
+func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	result, err := r.reconcile(ctx, req)
+	if err != nil {
+		// controller-runtime logs what a reconciler returns, and a logger may print every
+		// error of a chain. The cause of a failed write is what the API server answered, and
+		// it quotes the values that it rejects. Return the text of the error, and none of the
+		// errors it wraps.
+		err = errors.New(err.Error())
+	}
+	return result, err
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, err error) {
 	log := r.Log.WithValues("ExternalSecret", req.NamespacedName)
 
 	resourceLabels := ctrlmetrics.RefineNonConditionMetricLabels(map[string]string{"name": req.Name, "namespace": req.Namespace})
@@ -344,7 +356,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			secretPartial.Labels = make(map[string]string)
 		}
 		secretPartial.Labels[esv1.LabelManaged] = esv1.LabelManagedValue
-		err = r.Patch(ctx, secretPartial, patch, client.FieldOwner(fqdn))
+		err = validatingclient.New(r.Client).Patch(ctx, secretPartial, patch, secretIdentity(externalSecret.Namespace, secretName), client.FieldOwner(fqdn))
 		if err != nil {
 			log.Error(err, logErrorPatchSecret, "secretName", secretName, "secretNamespace", externalSecret.Namespace)
 			syncCallsError.With(resourceLabels).Inc()
@@ -436,12 +448,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		}
 	}()
 
-	// retrieve the provider secret data.
-	dataMap, err := r.GetProviderSecretData(ctx, externalSecret)
+	// fetch the provider data, then evaluate the rewrites and the templates in one session.
+	evaluated, err := r.evaluate(ctx, externalSecret, r.secretTemplates(externalSecret, existingSecret))
+	if errors.Is(err, errTemplate) {
+		r.markAsFailed(msgErrorRenderTemplate, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
+		return ctrl.Result{}, err
+	}
 	if err != nil {
 		r.markAsFailed(msgErrorGetSecretData, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
 		return ctrl.Result{}, err
 	}
+	dataMap := evaluated.providerData
 
 	// if no data was found we can delete the secret if needed.
 	if len(dataMap) == 0 {
@@ -490,58 +507,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		}
 	}
 
-	// mutationFunc is a function which can be applied to a secret to make it match the desired state.
-	mutationFunc := func(secret *v1.Secret) error {
-		// initialize maps within the secret so it's safe to set values
-		if secret.Annotations == nil {
-			secret.Annotations = make(map[string]string)
-		}
-		if secret.Labels == nil {
-			secret.Labels = make(map[string]string)
-		}
-		if secret.Data == nil {
-			secret.Data = make(map[string][]byte)
-		}
-
-		// set the immutable flag on the secret if requested by the ExternalSecret
-		if externalSecret.Spec.Target.Immutable {
-			secret.Immutable = new(true)
-		}
-
-		// only apply the template if the secret is mutable or if the secret is new (has no UID)
-		// otherwise we would mutate an object that is immutable and already exists
-		objectDoesNotExistOrCanBeMutated := secret.GetUID() == "" || !externalSecret.Spec.Target.Immutable
-
-		if objectDoesNotExistOrCanBeMutated {
-			// get the list of keys that are managed by this ExternalSecret
-			keys, err := getManagedDataKeys(secret, externalSecret.Name)
-			if err != nil {
-				return err
-			}
-			// remove any data keys that are managed by this ExternalSecret, so we can re-add them
-			// this ensures keys added by templates are not left behind when they are removed from the template
-			for _, key := range keys {
-				delete(secret.Data, key)
-			}
-
-			// WARNING: this will remove any labels or annotations managed by this ExternalSecret
-			//          so any updates to labels and annotations should be done AFTER this point
-			err = r.ApplyTemplate(ctx, externalSecret, secret, dataMap)
-			if err != nil {
-				return fmt.Errorf(errApplyTemplate, err)
-			}
-		}
-
-		if err := r.applyOwnership(externalSecret, secret); err != nil {
-			return err
-		}
-
-		secret.Labels[esv1.LabelManaged] = esv1.LabelManagedValue
-		secret.Annotations[esv1.AnnotationDataHash] = esutils.ObjectHash(secret.Data)
-
-		return validateSecretCandidate(secret)
-	}
-
 	switch externalSecret.Spec.Target.CreationPolicy {
 	case esv1.CreatePolicyNone:
 		log.V(1).Info("secret creation skipped due to CreationPolicy=None")
@@ -549,7 +514,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	case esv1.CreatePolicyMerge:
 		// update the secret, if it exists
 		if existingSecret.UID != "" {
-			err = r.updateSecret(ctx, log, existingSecret, mutationFunc, externalSecret, secretName)
+			err = r.writeSecret(ctx, log, externalSecret, existingSecret, secretName, evaluated)
 		} else {
 			// if the secret does not exist, we wait until the next refresh interval
 			// rather than returning an error which would requeue immediately
@@ -559,14 +524,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	case esv1.CreatePolicyOrphan, esv1.CreatePolicyCreateOrMerge:
 		// create the secret if it does not exist, otherwise update it.
 		// CreateOrMerge behaves like Orphan here (create-or-update, no
-		// ownerReference); it differs only in that ApplyTemplate keeps existing
-		// keys for it (see externalsecret_controller_template.go).
-		if existingSecret.UID == "" {
-			err = r.createSecret(ctx, mutationFunc, externalSecret, secretName)
-		} else {
-			// if the secret exists, we should update it
-			err = r.updateSecret(ctx, log, existingSecret, mutationFunc, externalSecret, secretName)
-		}
+		// ownerReference); it differs only in that target.BuildSecret keeps existing
+		// keys for it.
+		err = r.writeSecret(ctx, log, externalSecret, existingSecret, secretName, evaluated)
 	case esv1.CreatePolicyOwner:
 		// we may have orphaned secrets to clean up,
 		// for example, if the target secret name was changed
@@ -576,13 +536,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			return ctrl.Result{}, err
 		}
 
-		// create the secret, if it does not exist
-		if existingSecret.UID == "" {
-			err = r.createSecret(ctx, mutationFunc, externalSecret, secretName)
-		} else {
-			// if the secret exists, we should update it
-			err = r.updateSecret(ctx, log, existingSecret, mutationFunc, externalSecret, secretName)
-		}
+		// create the secret if it does not exist, otherwise update it.
+		err = r.writeSecret(ctx, log, externalSecret, existingSecret, secretName, evaluated)
 	}
 	if err != nil {
 		// the namespace is being deleted and takes the ExternalSecret with it: this is not a failure.
@@ -618,8 +573,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 			return ctrl.Result{}, nil
 		}
 
-		// not marked safe here: this path also carries template errors, which can
-		// echo rendered values. createSecret / updateSecret mark their own API errors.
+		// not marked safe here: the writers mark their own API errors.
 		r.markAsFailed(msgErrorUpdateSecret, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonSecretSyncedError)
 		return ctrl.Result{}, err
 	}
@@ -661,11 +615,17 @@ func (r *Reconciler) reconcileGenericTarget(
 		return r.getRequeueResult(externalSecret), nil
 	}
 
-	dataMap, err := r.GetProviderSecretData(ctx, externalSecret)
+	// One session evaluates the rewrites and the templates, before anything is built.
+	evaluated, err := r.evaluate(ctx, externalSecret, r.manifestTemplates(externalSecret))
 	if err != nil {
-		r.markAsFailed(msgErrorGetSecretData, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
+		msg := msgErrorGetSecretData
+		if errors.Is(err, errTemplate) {
+			msg = msgErrorApplyManifestTemplate
+		}
+		r.markAsFailed(msg, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
 		return ctrl.Result{}, err
 	}
+	dataMap := evaluated.providerData
 
 	if len(dataMap) == 0 {
 		switch externalSecret.Spec.Target.DeletionPolicy {
@@ -698,10 +658,10 @@ func (r *Reconciler) reconcileGenericTarget(
 		}
 	}
 
-	// Render from the live metadata for every policy; only Merge policies retain live content.
-	obj, err := r.applyTemplateToManifest(ctx, externalSecret, dataMap, existing)
+	// Build from the live metadata for every policy; only Merge policies retain live content.
+	obj, err := r.buildManifest(externalSecret, existing, evaluated)
 	if err != nil {
-		// applyTemplateToManifest also applies ownership, so the same dead-end
+		// buildManifest also applies ownership, so the same dead-end
 		// conflicts the Secret lane reports can surface here. Retrying does not
 		// fix either, hence no returned error.
 		switch {
@@ -714,7 +674,7 @@ func (r *Reconciler) reconcileGenericTarget(
 		}
 
 		// template errors stay generic: rendering can echo secret values.
-		r.markAsFailed("could not apply template to manifest", err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
+		r.markAsFailed(msgErrorApplyManifestTemplate, err, externalSecret, syncCallsError.With(resourceLabels), esv1.ConditionReasonResourceSyncedError)
 		return ctrl.Result{}, err
 	}
 
@@ -851,60 +811,6 @@ func (r *Reconciler) markAsFailed(msg string, err error, externalSecret *esv1.Ex
 	counter.Inc()
 }
 
-// applyOwnership handles ownership-related logic for target resources (Secrets and generic targets).
-// It detects ownership conflicts with other ExternalSecrets, sets or removes the controller reference
-// based on CreationPolicy, and manages the LabelOwner label.
-func (r *Reconciler) applyOwnership(es *esv1.ExternalSecret, target client.Object) error {
-	// get information about the current owner of the target
-	//  - we ignore the API version as it can change over time
-	//  - we ignore the UID for consistency with the SetControllerReference function
-	currentOwner := metav1.GetControllerOf(target)
-	ownerIsESKind := false
-	ownerIsCurrentES := false
-	if currentOwner != nil {
-		currentOwnerGK := schema.FromAPIVersionAndKind(currentOwner.APIVersion, currentOwner.Kind).GroupKind()
-		ownerIsESKind = currentOwnerGK.String() == esv1.ExtSecretGroupKind
-		ownerIsCurrentES = ownerIsESKind && currentOwner.Name == es.Name
-	}
-
-	// if another ExternalSecret is the owner, we should return an error
-	// otherwise the controller will fight with itself to update the target.
-	// note, this does not prevent other controllers from owning the target.
-	if ownerIsESKind && !ownerIsCurrentES {
-		return fmt.Errorf("%w: %s", ErrSecretIsOwned, currentOwner.Name)
-	}
-
-	// if the CreationPolicy is Owner, we should set ourselves as the owner of the target
-	if es.Spec.Target.CreationPolicy == esv1.CreatePolicyOwner {
-		if err := controllerutil.SetControllerReference(es, target, r.Scheme); err != nil {
-			return fmt.Errorf("%w: %w", ErrSecretSetCtrlRef, err)
-		}
-	}
-
-	// if the creation policy is not Owner, we should remove ourselves as the owner
-	// this could happen if the creation policy was changed after the target was created
-	if es.Spec.Target.CreationPolicy != esv1.CreatePolicyOwner && ownerIsCurrentES {
-		if err := controllerutil.RemoveControllerReference(es, target, r.Scheme); err != nil {
-			return fmt.Errorf("%w: %w", ErrSecretRemoveCtrlRef, err)
-		}
-	}
-
-	// we also use a label to keep track of the owner of the target
-	// this lets us remove targets that are no longer needed if the target name changes
-	labels := target.GetLabels()
-	if labels == nil {
-		labels = make(map[string]string)
-	}
-	if es.Spec.Target.CreationPolicy == esv1.CreatePolicyOwner {
-		labels[esv1.LabelOwner] = esutils.ObjectHash(fmt.Sprintf("%v/%v", es.Namespace, es.Name))
-	} else {
-		delete(labels, esv1.LabelOwner)
-	}
-	target.SetLabels(labels)
-
-	return nil
-}
-
 // isControlledByExternalSecret reports whether the target's controller owner reference names
 // this ExternalSecret as oppposed to labels.
 // It is read-only and a central function by design
@@ -1023,168 +929,66 @@ func (r *Reconciler) deleteOrphanedSecrets(ctx context.Context, log logr.Logger,
 	return nil
 }
 
-// createSecret creates a new secret with the given mutation function.
-func (r *Reconciler) createSecret(ctx context.Context, mutationFunc func(secret *v1.Secret) error, es *esv1.ExternalSecret, secretName string) error {
-	fqdn := fqdnFor(es.Name)
+// secretIdentity is the target Secret that the validating client must receive, and no other object.
+func secretIdentity(namespace, name string) validatingclient.Identity {
+	return validatingclient.Identity{GroupVersionKind: v1.SchemeGroupVersion.WithKind("Secret"), Namespace: namespace, Name: name}
+}
 
-	// define and mutate the new secret
-	newSecret := &v1.Secret{
-		Name:        secretName,
-		Namespace:   es.Namespace,
-		Labels:      map[string]string{},
-		Annotations: map[string]string{},
-		Data:        make(map[string][]byte),
+// writeSecret builds the target Secret and writes it: it creates the Secret when none
+// exists, and updates it otherwise. The writer reaches the API through the validating client.
+func (r *Reconciler) writeSecret(ctx context.Context, log logr.Logger, es *esv1.ExternalSecret, existingSecret *v1.Secret, secretName string, evaluated *evaluated) error {
+	var existing *v1.Secret
+	var writer target.KubernetesSecretWriter = target.SecretCreateWriter{
+		Client: validatingclient.New(r.Client), Want: secretIdentity(es.Namespace, secretName), FieldOwner: fqdnFor(es.Name),
 	}
-	if err := mutationFunc(newSecret); err != nil {
+	if existingSecret.UID != "" {
+		existing = existingSecret
+		writer = target.SecretUpdateWriter{
+			Client: validatingclient.New(r.Client), Want: secretIdentity(es.Namespace, secretName), FieldOwner: fqdnFor(es.Name),
+			Existing: existingSecret,
+		}
+		// set the binding reference to the secret
+		// https://github.com/external-secrets/external-secrets/pull/2263
+		es.Status.Binding = v1.LocalObjectReference{Name: secretName}
+	}
+
+	secret, err := target.BuildSecret(r.Scheme, es, existing, evaluated.providerData, evaluated.data, evaluated.labels, evaluated.annotations)
+	if err != nil && existing != nil {
+		return fmt.Errorf(errMutate, secretName, err)
+	}
+	if err != nil {
 		return err
 	}
 
-	// note, we set field owner even for Create
-	if err := r.Create(ctx, newSecret, client.FieldOwner(fqdn)); err != nil {
-		return ctrlutil.Safe(err)
+	result, err := writer.Write(ctx, secret)
+	if err != nil {
+		return err
 	}
-
-	// set the binding reference to the secret
-	// https://github.com/external-secrets/external-secrets/pull/2263
-	es.Status.Binding = v1.LocalObjectReference{Name: newSecret.Name}
-
-	r.recorder.Event(es, v1.EventTypeNormal, esv1.ReasonCreated, eventCreated)
-	return nil
-}
-
-func (r *Reconciler) updateSecret(ctx context.Context, log logr.Logger, existingSecret *v1.Secret, mutationFunc func(secret *v1.Secret) error, es *esv1.ExternalSecret, secretName string) error {
-	fqdn := fqdnFor(es.Name)
-
-	// fail if the secret does not exist
-	// this should never happen because we check this before calling this function
-	if existingSecret.UID == "" {
-		return ctrlutil.Safe(fmt.Errorf(errUpdateNotFound, secretName))
-	}
-
-	// set the binding reference to the secret
-	// https://github.com/external-secrets/external-secrets/pull/2263
-	es.Status.Binding = v1.LocalObjectReference{Name: secretName}
-
-	// mutate a copy of the existing secret with the mutation function
-	updatedSecret := existingSecret.DeepCopy()
-	if err := mutationFunc(updatedSecret); err != nil {
-		return fmt.Errorf(errMutate, updatedSecret.Name, err)
-	}
-
-	// if the secret does not need to be updated, return early
-	if equality.Semantic.DeepEqual(existingSecret, updatedSecret) {
-		return nil
-	}
-
-	// if the existing secret is immutable, we can only update the object metadata
-	if ptr.Deref(existingSecret.Immutable, false) {
-		// check if the metadata was changed
-		metadataChanged := !equality.Semantic.DeepEqual(existingSecret.ObjectMeta, updatedSecret.ObjectMeta)
-
-		// check if the immutable data/type was changed
-		var dataChanged bool
-		if metadataChanged {
-			// update the `existingSecret` object with the metadata from `updatedSecret`
-			// this lets us compare the objects to see if the immutable data/type was changed
-			existingSecret.ObjectMeta = *updatedSecret.ObjectMeta.DeepCopy()
-			dataChanged = !equality.Semantic.DeepEqual(existingSecret, updatedSecret)
-
-			// because we use labels and annotations to keep track of the secret,
-			// we need to update the metadata, regardless of if the immutable data was changed
-			// NOTE: we are using the `existingSecret` object here, as we ONLY want to update the metadata,
-			//       and we previously copied the metadata from the `updatedSecret` object
-			if err := r.Update(ctx, existingSecret, client.FieldOwner(fqdn)); err != nil {
-				// if we get a conflict, we should return early to requeue immediately
-				// note, we don't wrap this error so we can handle it in the caller
-				if apierrors.IsConflict(err) {
-					return err
-				}
-				return ctrlutil.Safe(fmt.Errorf(errUpdate, existingSecret.Name, err))
+	switch result {
+	case target.WriteCreated:
+		es.Status.Binding = v1.LocalObjectReference{Name: secret.Name}
+		r.recorder.Event(es, v1.EventTypeNormal, esv1.ReasonCreated, eventCreated)
+	case target.WriteUpdated:
+		// only compute the key diff when debug verbosity is active (--loglevel=debug /
+		// log.level=debug in Helm). skipping it by default avoids per-reconcile
+		// allocation on every managed secret. we only ever log key names, never values.
+		if log.V(1).Enabled() {
+			added, updated, removed, emptied := diffSecretDataKeys(existingSecret.Data, secret.Data)
+			if len(added) > 0 || len(updated) > 0 || len(removed) > 0 {
+				log.V(1).Info(logSecretDataChanged,
+					"secret", secretName,
+					"namespace", es.Namespace,
+					"added", added,
+					"updated", updated,
+					"removed", removed,
+					"emptied", emptied,
+				)
 			}
-		} else {
-			// we know there was some change in the secret (or we would have returned early)
-			// we know the metadata was NOT changed (metadataChanged == false)
-			// so, the only thing that could have changed is the immutable data/type fields
-			dataChanged = true
 		}
-
-		// if the immutable data was changed, we should return an error
-		if dataChanged {
-			return ctrlutil.Safe(fmt.Errorf(errUpdate, existingSecret.Name, ErrSecretImmutable))
-		}
+		r.recorder.Event(es, v1.EventTypeNormal, esv1.ReasonUpdated, eventUpdated)
+	case target.WriteUnchanged, target.WriteMetadataOnly:
 	}
-
-	// update the secret
-	if err := r.Update(ctx, updatedSecret, client.FieldOwner(fqdn)); err != nil {
-		// if we get a conflict, we should return early to requeue immediately
-		// note, we don't wrap this error so we can handle it in the caller
-		if apierrors.IsConflict(err) {
-			return err
-		}
-		return ctrlutil.Safe(fmt.Errorf(errUpdate, updatedSecret.Name, err))
-	}
-
-	// only compute the key diff when debug verbosity is active (--loglevel=debug /
-	// log.level=debug in Helm). skipping it by default avoids per-reconcile
-	// allocation on every managed secret. we only ever log key names, never values.
-	if log.V(1).Enabled() {
-		added, updated, removed, emptied := diffSecretDataKeys(existingSecret.Data, updatedSecret.Data)
-		if len(added) > 0 || len(updated) > 0 || len(removed) > 0 {
-			log.V(1).Info(logSecretDataChanged,
-				"secret", secretName,
-				"namespace", es.Namespace,
-				"added", added,
-				"updated", updated,
-				"removed", removed,
-				"emptied", emptied,
-			)
-		}
-	}
-
-	r.recorder.Event(es, v1.EventTypeNormal, esv1.ReasonUpdated, eventUpdated)
 	return nil
-}
-
-// getManagedDataKeys returns the list of data keys in a secret which are managed by a specified owner.
-func getManagedDataKeys(secret *v1.Secret, fieldOwner string) ([]string, error) {
-	return getManagedFieldKeys(secret, fieldOwner, func(fields map[string]any) []string {
-		dataFields := fields["f:data"]
-		if dataFields == nil {
-			return nil
-		}
-		df, ok := dataFields.(map[string]any)
-		if !ok {
-			return nil
-		}
-
-		return slices.Collect(maps.Keys(df))
-	})
-}
-
-func getManagedFieldKeys(
-	secret *v1.Secret,
-	fieldOwner string,
-	process func(fields map[string]any) []string,
-) ([]string, error) {
-	fqdn := fqdnFor(fieldOwner)
-	var keys []string
-	for _, v := range secret.ObjectMeta.ManagedFields {
-		if v.Manager != fqdn {
-			continue
-		}
-		fields := make(map[string]any)
-		err := json.Unmarshal(v.FieldsV1.Raw, &fields)
-		if err != nil {
-			return nil, fmt.Errorf("error unmarshaling managed fields: %w", err)
-		}
-		for _, key := range process(fields) {
-			if key == "." {
-				continue
-			}
-			keys = append(keys, strings.TrimPrefix(key, "f:"))
-		}
-	}
-	return keys, nil
 }
 
 // findAllReferencedSources iterates over all (cluster) secretStore references in the externalSecret spec,
@@ -1443,7 +1247,7 @@ func isGenericTargetValid(existingTarget *unstructured.Unstructured, es *esv1.Ex
 		return false, nil
 	}
 
-	hash, err := genericTargetContentHash(existingTarget)
+	hash, err := target.ManifestContentHash(existingTarget)
 	if err != nil {
 		return false, fmt.Errorf("failed to hash target: %w", err)
 	}
@@ -1453,20 +1257,6 @@ func isGenericTargetValid(existingTarget *unstructured.Unstructured, es *esv1.Ex
 	}
 
 	return true, nil
-}
-
-// genericTargetContentHash computes a hash over the hashable content of an unstructured object.
-// It uses the "spec" field if present, otherwise falls back to "data".
-func genericTargetContentHash(obj *unstructured.Unstructured) (string, error) {
-	content := obj.Object
-	switch {
-	case content["spec"] != nil:
-		return esutils.ObjectHash(content["spec"]), nil
-	case content["data"] != nil:
-		return esutils.ObjectHash(content["data"]), nil
-	default:
-		return "", errors.New("generic target content does not have a spec or data field for content hashing")
-	}
 }
 
 // SetupWithManager returns a new controller builder that will be started by the provided Manager.

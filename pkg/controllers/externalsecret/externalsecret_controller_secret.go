@@ -27,21 +27,39 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	apiextensions "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
+	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/decoding"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 	"github.com/external-secrets/external-secrets/runtime/statemanager"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 
 	// Loading registered generators.
 	_ "github.com/external-secrets/external-secrets/pkg/register"
 )
 
-// GetProviderSecretData returns the provider's secret data with the provided ExternalSecret.
-func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *esv1.ExternalSecret) (providerData map[string][]byte, err error) {
+// evaluated is what one reconcile fetched and evaluated for its target.
+type evaluated struct {
+	providerData map[string][]byte // what the providers returned, after the rewrites
+	// What the templates wrote. All three are nil when no template rendered.
+	data        map[string][]byte
+	labels      map[string]string
+	annotations map[string]string
+	// What the templates of a Manifest target wrote, in template order.
+	manifest render.TemplatedManifest
+	loaded   *templating.Loaded // names the template of a value that Build cannot place
+}
+
+// evaluate fetches the provider data of an ExternalSecret, then evaluates its rewrites and
+// the templates of spec in one session. A nil spec renders no template. A failure to load or
+// to render a template wraps errTemplate.
+func (r *Reconciler) evaluate(ctx context.Context, externalSecret *esv1.ExternalSecret, spec *templating.Spec) (out *evaluated, err error) {
 	// We MUST NOT create multiple instances of a provider client (mostly due to limitations with GCP)
 	// Clientmanager keeps track of the client instances
 	// that are created during the fetching process and closes clients
@@ -76,50 +94,198 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 			}
 		}()
 	}
-	providerData = make(map[string][]byte)
+	// Every provider and generator call comes first, so that the session never waits for one.
+	entries, data, err := r.fetch(ctx, externalSecret, mgr, genState)
+	if err != nil {
+		return nil, err
+	}
+
+	// The template texts are read before the session opens: a session waits for no API call.
+	// A failure counts only once templates must render, further down.
+	var loaded *templating.Loaded
+	var loadErr error
+	if spec != nil {
+		loaded, loadErr = templating.Load(ctx, templating.KubeReader{Client: r.Client}, *spec)
+	}
+
+	// One session evaluates the rewrites of every entry, then the templates. It closes before
+	// the deferred function above runs: the generator state is committed after the session,
+	// and a failing rewrite or template rolls the generated values back.
+	session := r.Renderer.Open(ctx)
+	defer session.Close()
+	providerData := make(map[string][]byte)
+	for _, entry := range entries {
+		remoteRef := externalSecret.Spec.DataFrom[entry.index]
+		secretMap, err := r.rewrite(session, remoteRef, entry.secretMap)
+		if failed, ok := errors.AsType[*render.TemplateError](err); ok {
+			// The session failed on a rewrite: its code and its place in the spec are public.
+			path := fmt.Sprintf("spec.dataFrom[%d].rewrite", entry.index)
+			if failed.Index >= 0 {
+				path += fmt.Sprintf("[%d]", failed.Index)
+			}
+			return nil, fmt.Errorf("%w: %w", errTemplate, ctrlutil.Safe(&templating.Error{Code: failed.Code, Path: path}))
+		}
+		if err != nil {
+			return nil, dataFromError(entry.index, remoteRef, err)
+		}
+		providerData = esutils.MergeByteMap(providerData, secretMap)
+	}
+	out = &evaluated{providerData: esutils.MergeByteMap(providerData, data)}
+
+	// Without provider data, deletionPolicy Delete and Retain end the reconcile before any
+	// template renders, so a template that fails then must not keep the target alive.
+	policy := externalSecret.Spec.Target.DeletionPolicy
+	if spec == nil || (len(out.providerData) == 0 && (policy == esv1.DeletionPolicyDelete || policy == esv1.DeletionPolicyRetain)) {
+		return out, nil
+	}
+	if loadErr != nil {
+		return nil, fmt.Errorf("%w: %w", errTemplate, loadErr)
+	}
+	out.loaded = loaded
+	if err := r.renderTemplates(session, externalSecret, spec.Manifest, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// renderTemplates evaluates the templates that out holds over its provider data, and stores
+// in out what they wrote. A failure wraps errTemplate.
+func (r *Reconciler) renderTemplates(session render.Session, externalSecret *esv1.ExternalSecret, manifest bool, out *evaluated) (err error) {
+	templates := out.loaded.Templates()
+	// No template means no call, and a session without a call takes no slot.
+	if len(templates) == 0 {
+		return nil
+	}
+
+	log := r.Log.WithValues("ExternalSecret", client.ObjectKeyFromObject(externalSecret))
+	log.V(1).Info("template render started")
+	defer log.V(1).Info("template render finished")
+	if manifest {
+		out.manifest, err = session.RenderManifest(out.providerData, templates)
+	} else {
+		out.data, out.labels, out.annotations, err = session.RenderSecret(out.providerData, templates)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errTemplate, out.loaded.Explain(err))
+	}
+	return nil
+}
+
+// secretTemplates returns the template part of the spec of a Secret target, or nil when this
+// reconcile writes nothing that a template could change.
+func (r *Reconciler) secretTemplates(es *esv1.ExternalSecret, existingSecret *v1.Secret) *templating.Spec {
+	exists := existingSecret.UID != ""
+	switch {
+	case es.Spec.Target.CreationPolicy == esv1.CreatePolicyNone, // no Secret is written
+		es.Spec.Target.CreationPolicy == esv1.CreatePolicyMerge && !exists, // nothing to merge into
+		es.Spec.Target.Immutable && exists:                                 // an immutable Secret keeps its content
+		return nil
+	}
+	return &templating.Spec{
+		Template: es.Spec.Target.Template, Namespace: es.Namespace, Path: "spec.target.template",
+		LeftDelim: r.TemplateLeftDelimiter, RightDelim: r.TemplateRightDelimiter,
+	}
+}
+
+// fetchedEntry is what one dataFrom entry returned, as the provider or the generator gave it.
+type fetchedEntry struct {
+	index     int // position in spec.dataFrom
+	secretMap map[string][]byte
+}
+
+// fetch calls the providers and the generators for every dataFrom and data entry. It returns
+// one secret map per dataFrom entry that returned one, and the values of the data entries.
+func (r *Reconciler) fetch(ctx context.Context, externalSecret *esv1.ExternalSecret, mgr *secretstore.Manager, genState *statemanager.Manager) ([]fetchedEntry, map[string][]byte, error) {
+	var entries []fetchedEntry
 	for i, remoteRef := range externalSecret.Spec.DataFrom {
 		var secretMap map[string][]byte
-
-		if remoteRef.Find != nil {
+		var err error
+		switch {
+		case remoteRef.Find != nil:
 			secretMap, err = r.handleFindAllSecrets(ctx, externalSecret, remoteRef, mgr, genState, i)
-			if err != nil {
-				err = fmt.Errorf("error processing spec.dataFrom[%d].find, err: %w", i, err)
-			}
-		} else if remoteRef.Extract != nil {
+		case remoteRef.Extract != nil:
 			secretMap, err = r.handleExtractSecrets(ctx, externalSecret, remoteRef, mgr, genState, i)
-			if err != nil {
-				err = fmt.Errorf("error processing spec.dataFrom[%d].extract, err: %w", i, err)
-			}
-		} else if remoteRef.SourceRef != nil && remoteRef.SourceRef.GeneratorRef != nil {
+		case remoteRef.SourceRef != nil && remoteRef.SourceRef.GeneratorRef != nil:
 			secretMap, err = r.handleGenerateSecrets(ctx, externalSecret.Namespace, remoteRef, i, genState)
-			if err != nil {
-				err = fmt.Errorf("error processing spec.dataFrom[%d].sourceRef.generatorRef, err: %w", i, err)
-			}
 		}
-
 		if errors.Is(err, esv1.NoSecretErr) && externalSecret.Spec.Target.DeletionPolicy != esv1.DeletionPolicyRetain {
 			r.recorder.Eventf(externalSecret, v1.EventTypeNormal, esv1.ReasonMissingProviderSecret, eventMissingProviderSecret, i)
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, dataFromError(i, remoteRef, err)
 		}
-
-		providerData = esutils.MergeByteMap(providerData, secretMap)
+		entries = append(entries, fetchedEntry{index: i, secretMap: secretMap})
 	}
 
+	data := make(map[string][]byte)
 	for i, secretRef := range externalSecret.Spec.Data {
-		err := r.handleSecretData(ctx, externalSecret, secretRef, providerData, mgr)
+		err := r.handleSecretData(ctx, externalSecret, secretRef, data, mgr)
 		if errors.Is(err, esv1.NoSecretErr) && externalSecret.Spec.Target.DeletionPolicy != esv1.DeletionPolicyRetain {
 			r.recorder.Eventf(externalSecret, v1.EventTypeNormal, esv1.ReasonMissingProviderSecret, eventMissingProviderSecretKey, i, secretRef.RemoteRef.Key)
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("error processing spec.data[%d] (key: %s), err: %w", i, secretRef.RemoteRef.Key, err)
+			return nil, nil, fmt.Errorf("error processing spec.data[%d] (key: %s), err: %w", i, secretRef.RemoteRef.Key, err)
 		}
 	}
+	return entries, data, nil
+}
 
-	return providerData, nil
+// dataFromError names the dataFrom entry that an error comes from.
+func dataFromError(i int, remoteRef esv1.ExternalSecretDataFromRemoteRef, err error) error {
+	switch {
+	case remoteRef.Find != nil:
+		return fmt.Errorf("error processing spec.dataFrom[%d].find, err: %w", i, err)
+	case remoteRef.Extract != nil:
+		return fmt.Errorf("error processing spec.dataFrom[%d].extract, err: %w", i, err)
+	default:
+		return fmt.Errorf("error processing spec.dataFrom[%d].sourceRef.generatorRef, err: %w", i, err)
+	}
+}
+
+// rewrite sends the rewrites of one fetched entry through the session. It then converts,
+// validates and decodes the entry the way its source asks.
+func (r *Reconciler) rewrite(session render.Session, remoteRef esv1.ExternalSecretDataFromRemoteRef, secretMap map[string][]byte) (map[string][]byte, error) {
+	// A generator has no strategy: what it returns is neither converted nor decoded.
+	var fromStore bool
+	var conversion esv1.ExternalSecretConversionStrategy
+	var decodingStrategy esv1.ExternalSecretDecodingStrategy
+	var nullBytes esv1.ExternalSecretNullBytePolicy
+	switch {
+	case remoteRef.Find != nil:
+		fromStore, conversion, decodingStrategy, nullBytes = true, remoteRef.Find.ConversionStrategy, remoteRef.Find.DecodingStrategy, remoteRef.Find.NullBytePolicy
+	case remoteRef.Extract != nil:
+		fromStore, conversion, decodingStrategy, nullBytes = true, remoteRef.Extract.ConversionStrategy, remoteRef.Extract.DecodingStrategy, remoteRef.Extract.NullBytePolicy
+	case remoteRef.SourceRef == nil || remoteRef.SourceRef.GeneratorRef == nil:
+		return secretMap, nil
+	}
+
+	secretMap, err := esutils.RewriteMap(session, remoteRef.Rewrite, secretMap)
+	if err != nil {
+		return nil, fmt.Errorf(errRewrite, err)
+	}
+	if fromStore && len(remoteRef.Rewrite) == 0 {
+		secretMap, err = esutils.ConvertKeys(conversion, secretMap)
+		if err != nil {
+			return nil, fmt.Errorf(errConvert, conversion, err)
+		}
+	}
+	if err := esutils.ValidateKeys(r.Log, secretMap); err != nil {
+		return nil, fmt.Errorf(errInvalidKeys, err)
+	}
+	if !fromStore {
+		return secretMap, nil
+	}
+
+	secretMap, err = decoding.DecodeMap(decodingStrategy, secretMap)
+	if err != nil {
+		return nil, fmt.Errorf(errDecode, decodingStrategy, err)
+	}
+	if err := validateFetchedSecretMap(nullBytes, secretMap); err != nil {
+		return nil, err
+	}
+	return secretMap, nil
 }
 
 func (r *Reconciler) handleSecretData(ctx context.Context, externalSecret *esv1.ExternalSecret, secretRef esv1.ExternalSecretData, providerData map[string][]byte, cmgr *secretstore.Manager) error {
@@ -195,19 +361,7 @@ func (r *Reconciler) handleGenerateSecrets(
 	if generatorState != nil {
 		generatorState.EnqueueSetLatest(ctx, generatorStateKey(i), namespace, generatorResource, impl, newState)
 	}
-	// rewrite the keys if needed
-	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errRewrite, err)
-	}
-
-	// validate the keys
-	err = esutils.ValidateKeys(r.Log, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errInvalidKeys, err)
-	}
-
-	return secretMap, err
+	return secretMap, nil
 }
 
 // We're using the index of the generator as the key for the generator state
@@ -235,33 +389,6 @@ func (r *Reconciler) handleExtractSecrets(
 	if err != nil {
 		return nil, err
 	}
-
-	// rewrite the keys if needed
-	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errRewrite, err)
-	}
-	if len(remoteRef.Rewrite) == 0 {
-		secretMap, err = esutils.ConvertKeys(remoteRef.Extract.ConversionStrategy, secretMap)
-		if err != nil {
-			return nil, fmt.Errorf(errConvert, remoteRef.Extract.ConversionStrategy, err)
-		}
-	}
-
-	// validate the keys
-	err = esutils.ValidateKeys(r.Log, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errInvalidKeys, err)
-	}
-
-	// decode the secrets if needed
-	secretMap, err = decoding.DecodeMap(remoteRef.Extract.DecodingStrategy, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errDecode, remoteRef.Extract.DecodingStrategy, err)
-	}
-	if err := validateFetchedSecretMap(remoteRef.Extract.NullBytePolicy, secretMap); err != nil {
-		return nil, err
-	}
 	if genState != nil {
 		genState.EnqueueFlagLatestStateForGC(generatorStateKey(i))
 	}
@@ -287,32 +414,6 @@ func (r *Reconciler) handleFindAllSecrets(
 		return nil, fmt.Errorf("error getting all secrets: %w", err)
 	}
 
-	// rewrite the keys if needed
-	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errRewrite, err)
-	}
-	if len(remoteRef.Rewrite) == 0 {
-		secretMap, err = esutils.ConvertKeys(remoteRef.Find.ConversionStrategy, secretMap)
-		if err != nil {
-			return nil, fmt.Errorf(errConvert, remoteRef.Find.ConversionStrategy, err)
-		}
-	}
-
-	// validate the keys
-	err = esutils.ValidateKeys(r.Log, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errInvalidKeys, err)
-	}
-
-	// decode the secrets if needed
-	secretMap, err = decoding.DecodeMap(remoteRef.Find.DecodingStrategy, secretMap)
-	if err != nil {
-		return nil, fmt.Errorf(errDecode, remoteRef.Find.DecodingStrategy, err)
-	}
-	if err := validateFetchedSecretMap(remoteRef.Find.NullBytePolicy, secretMap); err != nil {
-		return nil, err
-	}
 	if genState != nil {
 		genState.EnqueueFlagLatestStateForGC(generatorStateKey(i))
 	}

@@ -64,6 +64,15 @@ When working with custom resources that have complex structures, you can use `ta
 
 The `target` field accepts dot-notation paths like `spec.database` or `spec.logging` to place the rendered template output at specific locations in the resource structure. When `target` is not specified it defaults to `Data` for backward compatibility with Secrets.
 
+ESO renders every template once, then places what each template wrote:
+
+- A `literal` writes a YAML map. ESO merges its entries into the map that `target` holds. When `target` is a path of one segment, such as `spec`, the map replaces the field.
+- An item of a ConfigMap or a Secret goes under its own key at `target`. With `templateAs: KeysAndValues` it writes a YAML map, as a `literal` does.
+- `Labels` and `metadata.labels` name the same field, and so do `Annotations` and `metadata.annotations`. Their values are text: a number becomes `"1"`.
+- Template syntax in the output of a template stays text. ESO does not render it a second time.
+
+A later template overwrites an earlier one on the same key. A value that its target cannot hold, for example a path through a field that holds text, fails the ExternalSecret with `the target cannot hold a rendered value` and the place of the template in the spec.
+
 ### Array Index Notation
 
 Paths can navigate into arrays using `[n]` index notation, for example:

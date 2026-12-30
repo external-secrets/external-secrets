@@ -17,6 +17,9 @@ limitations under the License.
 package controller
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -50,6 +53,9 @@ import (
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore/cssmetrics"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore/ssmetrics"
 	"github.com/external-secrets/external-secrets/runtime/feature"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/inline"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/wasm"
 
 	// To allow using gcp auth.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -106,6 +112,12 @@ var (
 	tlsCurvePreferences                   []string
 	enableHTTP2                           bool
 	allowGenericTargets                   bool
+	templateLeftDelimiter                 string
+	templateRightDelimiter                string
+	templateRenderer                      string
+	templateRenderTimeout                 time.Duration
+	templateMaxConcurrentRenders          int
+	templateRenderMemory                  int
 )
 
 const (
@@ -232,6 +244,12 @@ var rootCmd = &cobra.Command{
 			setupLog.Error(err, errCreateController, "controller", "GeneratorState")
 			os.Exit(1)
 		}
+		// One renderer evaluates the templates, rewrites and key filters of every reconciler.
+		renderer, err := newRenderer(cmd.Context())
+		if err != nil {
+			setupLog.Error(err, "unable to start the template renderer")
+			os.Exit(1)
+		}
 		if err = (&externalsecret.Reconciler{
 			Client:                             mgr.GetClient(),
 			SecretClient:                       secretClient,
@@ -245,6 +263,9 @@ var rootCmd = &cobra.Command{
 			EnableFloodGate:                    enableFloodGate,
 			EnableGeneratorState:               enableGeneratorState,
 			AllowGenericTargets:                allowGenericTargets,
+			Renderer:                           renderer,
+			TemplateLeftDelimiter:              templateLeftDelimiter,
+			TemplateRightDelimiter:             templateRightDelimiter,
 		}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 			setupLog.Error(err, errCreateController, "controller", "ExternalSecret")
 			os.Exit(1)
@@ -259,6 +280,9 @@ var rootCmd = &cobra.Command{
 				ClusterSecretStoreEnabled: enableClusterStoreReconciler,
 				RestConfig:                mgr.GetConfig(),
 				RequeueInterval:           time.Hour,
+				Renderer:                  renderer,
+				TemplateLeftDelimiter:     templateLeftDelimiter,
+				TemplateRightDelimiter:    templateRightDelimiter,
 			}).SetupWithManager(cmd.Context(), mgr, ctrlcommon.BuildControllerOptions(concurrent)); err != nil {
 				setupLog.Error(err, errCreateController, "controller", "PushSecret")
 				os.Exit(1)
@@ -328,6 +352,24 @@ var rootCmd = &cobra.Command{
 	},
 }
 
+// newRenderer builds the renderer that --template-renderer names, with its limits.
+func newRenderer(ctx context.Context) (render.Renderer, error) {
+	if templateRenderTimeout < 0 {
+		return nil, errors.New("--template-render-timeout must not be negative")
+	}
+	switch templateRenderer {
+	case "inline":
+		return inline.New(templateLeftDelimiter, templateRightDelimiter, templateRenderTimeout), nil
+	case "wasm":
+		return wasm.New(ctx, wasm.Options{
+			LeftDelim: templateLeftDelimiter, RightDelim: templateRightDelimiter,
+			Timeout: templateRenderTimeout, Slots: templateMaxConcurrentRenders, MemoryMiB: templateRenderMemory,
+		})
+	default:
+		return nil, fmt.Errorf("--template-renderer must be wasm or inline, not %q", templateRenderer)
+	}
+}
+
 // Execute starts the command execution process.
 func Execute() {
 	cobra.CheckErr(rootCmd.Execute())
@@ -391,6 +433,22 @@ func init() {
 		"If set, HTTP/2 will be enabled for the metrics server")
 	rootCmd.Flags().
 		BoolVar(&allowGenericTargets, "unsafe-allow-generic-targets", false, "Enable support for creating generic resources (ConfigMaps, Custom Resources). WARNING: Using generic resources, please sure all policies are correctly configured.")
+	rootCmd.Flags().StringVar(&templateLeftDelimiter, "template-left-delimiter", "{{", "templating left delimiter")
+	rootCmd.Flags().StringVar(&templateRightDelimiter, "template-right-delimiter", "}}", "templating right delimiter")
+	rootCmd.Flags().StringVar(&templateRenderer, "template-renderer", "wasm",
+		"Where the controller evaluates templates, rewrites and key filters. "+
+			"wasm: in a WebAssembly sandbox, which enforces the time and memory limits. "+
+			"inline: in the controller itself, which is faster and only checks the time limit between two templates")
+	rootCmd.Flags().DurationVar(&templateRenderTimeout, "template-render-timeout", 10*time.Second,
+		"Time limit of one evaluation of templates, rewrites or key filters. Zero disables the limit")
+	// 2: the ExternalSecret and the PushSecret controllers each run --concurrent workers, 1 by
+	// default, and a worker holds one session at a time. It does not follow --concurrent,
+	// because it also bounds the memory that all sandboxes take together.
+	rootCmd.Flags().IntVar(&templateMaxConcurrentRenders, "template-max-concurrent-renders", 2,
+		"Number of evaluations that the wasm renderer runs at the same time. Workers wait for each other below twice --concurrent")
+	// 64: the benchmark's largest ordinary need is 39.5 MiB, to parse 1 MiB with fromYaml.
+	rootCmd.Flags().IntVar(&templateRenderMemory, "template-render-memory", 64,
+		"Most memory in MiB that one sandbox of the wasm renderer can take, from 16 to 4096")
 	fs := feature.Features()
 	for _, f := range fs {
 		rootCmd.Flags().AddFlagSet(f.Flags)

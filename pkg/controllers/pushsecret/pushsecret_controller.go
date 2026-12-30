@@ -22,10 +22,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
-	"text/template"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -51,11 +49,12 @@ import (
 	ctrlmetrics "github.com/external-secrets/external-secrets/pkg/controllers/metrics"
 	"github.com/external-secrets/external-secrets/pkg/controllers/pushsecret/psmetrics"
 	"github.com/external-secrets/external-secrets/pkg/controllers/secretstore"
+	"github.com/external-secrets/external-secrets/pkg/controllers/templating"
 	ctrlutil "github.com/external-secrets/external-secrets/pkg/controllers/util"
 	"github.com/external-secrets/external-secrets/runtime/esutils"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
 	"github.com/external-secrets/external-secrets/runtime/statemanager"
-	estemplate "github.com/external-secrets/external-secrets/runtime/template/v2"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 	"github.com/external-secrets/external-secrets/runtime/util/locks"
 
 	// Load registered generators.
@@ -69,6 +68,7 @@ const (
 	errGetClusterSecretStore   = "could not get ClusterSecretStore %q, %w"
 	errSetSecretFailed         = "could not write remote ref %v to target secretstore %v: %v"
 	errFailedSetSecret         = "set secret failed"
+	errRenderTemplate          = "could not render template"
 	errConvert                 = "could not apply conversion strategy to keys: %v"
 	pushSecretFinalizer        = "pushsecret.externalsecrets.io/finalizer"
 	errCloudNotUpdateFinalizer = "could not update finalizers: %w"
@@ -87,14 +87,13 @@ type Reconciler struct {
 	RequeueInterval           time.Duration
 	ControllerClass           string
 	ClusterSecretStoreEnabled bool
+	Renderer                  render.Renderer // evaluates the templates, the key filters and the rewrites; main builds it
+	TemplateLeftDelimiter     string          // the delimiters of Renderer: they explain a template that does not parse
+	TemplateRightDelimiter    string
 }
 
-// storeInfo holds the identifying attributes of a secret store for per-store processing.
-type storeInfo struct {
-	Name   string
-	Kind   string
-	Labels map[string]string
-}
+// errTemplate marks a failure to render the templates of a source Secret.
+var errTemplate = errors.New(errRenderTemplate)
 
 // SetupWithManager sets up the controller with the Manager.
 // It configures the controller to watch PushSecret resources and
@@ -175,6 +174,16 @@ func shouldReconcilePushSecretUpdate(oldObj, newObj client.Object) bool {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	result, err := r.reconcile(ctx, req)
+	if err != nil {
+		// controller-runtime logs what a reconciler returns, and a logger may print every
+		// error of a chain. Return the text of the error, and none of the errors it wraps.
+		err = errors.New(err.Error())
+	}
+	return result, err
+}
+
+func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := r.Log.WithValues("pushsecret", req.NamespacedName)
 
 	resourceLabels := ctrlmetrics.RefineNonConditionMetricLabels(map[string]string{"name": req.Name, "namespace": req.Namespace})
@@ -321,13 +330,31 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
+	// The template texts are read once, before any session opens: a session waits for no API call.
+	loaded, err := templating.Load(ctx, templating.KubeReader{Client: r.Client}, templating.Spec{
+		Template: ps.Spec.Template, Namespace: ps.Namespace, Path: "spec.template",
+		LeftDelim: r.TemplateLeftDelimiter, RightDelim: r.TemplateRightDelimiter,
+	})
+	if err != nil {
+		r.markAsFailed(errRenderTemplate, err, &ps, nil)
+		return ctrl.Result{}, err
+	}
+
+	writer := ProviderWriter{Clients: mgr}
 	allSyncedSecrets := make(esapi.SyncedPushSecretsMap)
 	for _, secret := range secrets {
-		if err := r.applyTemplate(ctx, &ps, &secret); err != nil {
+		// One session per source Secret evaluates its templates, then the key filters and the
+		// rewrites of every store. It is closed when pushPayload returns, before the first push.
+		payload, err := r.pushPayload(ctx, &ps, &secret, loaded, secretStores)
+		if errors.Is(err, errTemplate) {
+			r.markAsFailed(errRenderTemplate, err, &ps, nil)
 			return ctrl.Result{}, err
 		}
 
-		syncedSecrets, err := r.PushSecretToProviders(ctx, secretStores, ps, &secret, mgr)
+		var syncedSecrets PushResult
+		if err == nil {
+			syncedSecrets, err = writer.Write(ctx, payload)
+		}
 		if err != nil {
 			if errors.Is(err, locks.ErrConflict) {
 				log.Info("retry to acquire lock to update the secret later", "error", err)
@@ -523,80 +550,64 @@ func (r *Reconciler) DeleteSecretFromStore(ctx context.Context, client esv1.Secr
 	return client.DeleteSecret(ctx, data.Match.RemoteRef)
 }
 
-// PushSecretToProviders pushes the secret data to the specified secret stores.
-// It iterates over each store and handles the push operation according to the
-// defined update policies and conversion strategies.
-func (r *Reconciler) PushSecretToProviders(
+// pushPayload evaluates everything that one source Secret needs, in one session: its
+// templates, then the key filters and the rewrites of every store. It returns what to push.
+// A failure to render a template wraps errTemplate.
+func (r *Reconciler) pushPayload(
 	ctx context.Context,
+	ps *esapi.PushSecret,
+	source *v1.Secret,
+	loaded *templating.Loaded,
 	stores map[esapi.PushSecretStoreRef]esv1.GenericStore,
-	ps esapi.PushSecret,
-	secret *v1.Secret,
-	mgr *secretstore.Manager,
-) (esapi.SyncedPushSecretsMap, error) {
-	out := make(esapi.SyncedPushSecretsMap)
-	var err error
+) (*PushPayload, error) {
+	session := r.Renderer.Open(ctx)
+	defer session.Close()
+
+	// The templates change a copy that lives in memory only: ESO never writes it back.
+	secret := source.DeepCopy()
+	if tpl := ps.Spec.Template; tpl != nil {
+		secret.Type = tpl.Type
+		if secret.Data == nil {
+			secret.Data = make(map[string][]byte)
+		}
+		if secret.Labels == nil {
+			secret.Labels = make(map[string]string)
+		}
+		if secret.Annotations == nil {
+			secret.Annotations = make(map[string]string)
+		}
+		// No template means no call, and a session without a call takes no slot.
+		if len(loaded.Templates()) > 0 {
+			// Every template reads the data of the source Secret, never what another template wrote.
+			data, labels, annotations, err := session.RenderSecret(source.Data, loaded.Templates())
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", errTemplate, loaded.Explain(err))
+			}
+			maps.Copy(secret.Data, data)
+			maps.Copy(secret.Labels, labels)
+			maps.Copy(secret.Annotations, annotations)
+		}
+	}
+
+	entries := make([]StoreEntries, 0, len(stores))
 	for ref, store := range stores {
-		si := storeInfo{Name: store.GetName(), Kind: ref.Kind, Labels: store.GetLabels()}
-		out, err = r.handlePushSecretDataForStore(ctx, ps, secret, out, mgr, si)
+		filteredDataTo, err := filterDataToForStore(ps.Spec.DataTo, store.GetName(), ref.Kind, store.GetLabels())
 		if err != nil {
-			return out, err
+			return nil, fmt.Errorf("failed to filter dataTo: %w", err)
 		}
-	}
-	return out, nil
-}
 
-func (r *Reconciler) handlePushSecretDataForStore(
-	ctx context.Context,
-	ps esapi.PushSecret,
-	secret *v1.Secret,
-	out esapi.SyncedPushSecretsMap,
-	mgr *secretstore.Manager,
-	si storeInfo,
-) (esapi.SyncedPushSecretsMap, error) {
-	storeKey := fmt.Sprintf("%v/%v", si.Kind, si.Name)
-	out[storeKey] = make(map[string]esapi.PushSecretData)
-	storeRef := esv1.SecretStoreRef{
-		Name: si.Name,
-		Kind: si.Kind,
-	}
-	secretClient, err := mgr.Get(ctx, storeRef, ps.GetNamespace(), nil)
-	if err != nil {
-		return out, fmt.Errorf("could not get secrets client for store %v: %w", si.Name, err)
-	}
-
-	storeSecret := secret.DeepCopy()
-
-	filteredDataTo, err := filterDataToForStore(ps.Spec.DataTo, si.Name, si.Kind, si.Labels)
-	if err != nil {
-		return out, fmt.Errorf("failed to filter dataTo: %w", err)
-	}
-
-	dataToEntries, bundleOverrides, err := r.expandDataTo(storeSecret, filteredDataTo)
-	if err != nil {
-		return out, fmt.Errorf("failed to expand dataTo: %w", err)
-	}
-
-	allData, err := mergeDataEntries(dataToEntries, ps.Spec.Data, storeSecret)
-	if err != nil {
-		return out, fmt.Errorf("failed to merge data entries: %w", err)
-	}
-
-	originalStoreSecretData := storeSecret.Data
-
-	for _, data := range allData {
-		params := pushEntryParams{
-			data:         data,
-			updatePolicy: ps.Spec.UpdatePolicy,
-			originalData: originalStoreSecretData,
-			dataOverride: bundleOverrides[statusRef(data)],
-			storeName:    si.Name,
+		dataToEntries, bundleOverrides, err := r.expandDataTo(session, secret, filteredDataTo)
+		if err != nil {
+			return nil, fmt.Errorf("failed to expand dataTo: %w", err)
 		}
-		if err := r.pushSecretEntry(ctx, secretClient, storeSecret, params); err != nil {
-			return out, err
+
+		allData, err := mergeDataEntries(dataToEntries, ps.Spec.Data, secret)
+		if err != nil {
+			return nil, fmt.Errorf("failed to merge data entries: %w", err)
 		}
-		out[storeKey][statusRef(data)] = data
+		entries = append(entries, StoreEntries{Name: store.GetName(), Kind: ref.Kind, Entries: allData, Bundles: bundleOverrides})
 	}
-	return out, nil
+	return NewPushPayload(ps, secret, entries), nil
 }
 
 // pushEntryParams groups the parameters for pushSecretEntry to keep the
@@ -613,7 +624,7 @@ type pushEntryParams struct {
 // If the update policy is IfNotExists and the secret already exists, the push is skipped.
 // params.dataOverride, when non-nil, replaces params.originalData for the conversion step —
 // used by bundle entries (dataTo with remoteKey) to restrict the pushed payload to matched keys only.
-func (r *Reconciler) pushSecretEntry(
+func pushSecretEntry(
 	ctx context.Context,
 	secretClient esv1.SecretsClient,
 	storeSecret *v1.Secret,
@@ -902,24 +913,15 @@ func removeUnmanagedStores(r *Reconciler, ss map[esapi.PushSecretStoreRef]esv1.G
 
 // matchKeys filters secret keys based on the provided match pattern.
 // If pattern is nil or empty, all keys are matched.
-func matchKeys(allKeys []string, match *esapi.PushSecretDataToMatch) ([]string, error) {
+func matchKeys(session render.Session, allKeys []string, match *esapi.PushSecretDataToMatch) ([]string, error) {
 	if match == nil || match.RegExp == "" {
 		return allKeys, nil
 	}
-
-	re, err := regexp.Compile(match.RegExp)
+	keys, err := session.FilterKeys(allKeys, match.RegExp)
 	if err != nil {
-		return nil, fmt.Errorf("failed to compile regexp pattern %q: %w", match.RegExp, err)
+		return nil, render.Failure(err)
 	}
-
-	matched := make([]string, 0)
-	for _, key := range allKeys {
-		if re.MatchString(key) {
-			matched = append(matched, key)
-		}
-	}
-
-	return matched, nil
+	return keys, nil
 }
 
 // filterDataToForStore returns dataTo entries that target the given store.
@@ -974,7 +976,7 @@ func dataToMatchesStore(dataTo esapi.PushSecretDataTo, storeName, storeKind stri
 //
 // Returns the expanded entries, a bundleOverrides map (remoteKey -> filtered data),
 // and any error.
-func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecretDataTo) ([]esapi.PushSecretData, map[string]map[string][]byte, error) {
+func (r *Reconciler) expandDataTo(session render.Session, secret *v1.Secret, dataToList []esapi.PushSecretDataTo) ([]esapi.PushSecretData, map[string]map[string][]byte, error) {
 	if len(dataToList) == 0 {
 		return nil, nil, nil
 	}
@@ -984,7 +986,7 @@ func (r *Reconciler) expandDataTo(secret *v1.Secret, dataToList []esapi.PushSecr
 	overallRemoteKeys := make(map[string]string)
 
 	for i, dataTo := range dataToList {
-		entries, keyMap, filteredData, err := r.expandSingleDataTo(secret, dataTo)
+		entries, keyMap, filteredData, err := r.expandSingleDataTo(session, secret, dataTo)
 		if err != nil {
 			return nil, nil, fmt.Errorf("dataTo[%d]: %w", i, err)
 		}
@@ -1040,7 +1042,7 @@ func recordBundleOverrides(overrides map[string]map[string][]byte, entries []esa
 //
 // Per-key mode: when dataTo.RemoteKey is empty, one PushSecretData entry is
 // produced per matched key. The third return value is nil.
-func (r *Reconciler) expandSingleDataTo(secret *v1.Secret, dataTo esapi.PushSecretDataTo) ([]esapi.PushSecretData, map[string]string, map[string][]byte, error) {
+func (r *Reconciler) expandSingleDataTo(session render.Session, secret *v1.Secret, dataTo esapi.PushSecretDataTo) ([]esapi.PushSecretData, map[string]string, map[string][]byte, error) {
 	if dataTo.RemoteKey != "" && len(dataTo.Rewrite) > 0 {
 		return nil, nil, nil, fmt.Errorf("remoteKey and rewrite are mutually exclusive: rewrite is only supported in per-key mode (without remoteKey)")
 	}
@@ -1069,7 +1071,7 @@ func (r *Reconciler) expandSingleDataTo(secret *v1.Secret, dataTo esapi.PushSecr
 	}
 	slices.Sort(allKeys)
 
-	matchedKeys, err := matchKeys(allKeys, dataTo.Match)
+	matchedKeys, err := matchKeys(session, allKeys, dataTo.Match)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("match failed: %w", err)
 	}
@@ -1097,7 +1099,7 @@ func (r *Reconciler) expandSingleDataTo(secret *v1.Secret, dataTo esapi.PushSecr
 		return []esapi.PushSecretData{entry}, keyMap, matchedData, nil
 	}
 
-	keyMap, err := rewriteWithKeyMapping(dataTo.Rewrite, matchedData)
+	keyMap, err := rewriteWithKeyMapping(session, dataTo.Rewrite, matchedKeys)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("rewrite failed: %w", err)
 	}
@@ -1204,65 +1206,36 @@ func anyStoreMatchesSelector(kind string, selector labels.Selector, stores map[e
 }
 
 // rewriteWithKeyMapping applies rewrites and returns originalKey -> rewrittenKey mapping.
-func rewriteWithKeyMapping(rewrites []esapi.PushSecretRewrite, data map[string][]byte) (map[string]string, error) {
-	keyMap := make(map[string]string, len(data))
-	for k := range data {
-		keyMap[k] = k
-	}
-
-	for i, op := range rewrites {
-		applyFn, err := compileRewrite(op)
-		if err != nil {
-			return nil, fmt.Errorf("rewrite[%d]: %w", i, err)
-		}
-		newKeyMap := make(map[string]string, len(keyMap))
-		for origKey, currentKey := range keyMap {
-			newKey, err := applyFn(currentKey)
-			if err != nil {
-				return nil, fmt.Errorf("rewrite[%d] on key %q: %w", i, currentKey, err)
+func rewriteWithKeyMapping(session render.Session, rewrites []esapi.PushSecretRewrite, keys []string) (map[string]string, error) {
+	newKeys := render.RewrittenKeys(keys)
+	if len(rewrites) > 0 {
+		keyRewrites := make([]render.KeyRewrite, len(rewrites))
+		for i, op := range rewrites {
+			if op.Regexp != nil {
+				keyRewrites[i].Regexp = &render.RegexpRewrite{Source: op.Regexp.Source, Target: op.Regexp.Target}
+			} else if op.Transform != nil {
+				keyRewrites[i].Transform = &render.TransformRewrite{Template: op.Transform.Template}
 			}
-			newKeyMap[origKey] = newKey
 		}
-		keyMap = newKeyMap
+		var err error
+		newKeys, err = session.RewriteKeys(keys, keyRewrites)
+		if err != nil {
+			failed := render.Failure(err)
+			if failed.Index >= 0 {
+				return nil, fmt.Errorf("rewrite[%d]: %w", failed.Index, failed)
+			}
+			return nil, failed
+		}
+		if len(newKeys) != len(keys) {
+			return nil, fmt.Errorf("the renderer returned %d keys for %d", len(newKeys), len(keys))
+		}
 	}
 
+	keyMap := make(map[string]string, len(keys))
+	for i, key := range keys {
+		keyMap[key] = newKeys[i]
+	}
 	return keyMap, nil
-}
-
-// compileRewrite pre-compiles a rewrite operation (regexp or template) and
-// returns a function that applies it to a key. This avoids re-compiling the
-// same regexp or re-parsing the same template for every key.
-func compileRewrite(op esapi.PushSecretRewrite) (func(string) (string, error), error) {
-	// compileRewrite runs once per rewrite operation, so this is a budget per operation.
-	budget := esutils.MaxRewrittenKeysBytes
-	switch {
-	case op.Regexp != nil:
-		re, err := regexp.Compile(op.Regexp.Source)
-		if err != nil {
-			return nil, fmt.Errorf("invalid regexp %q: %w", op.Regexp.Source, err)
-		}
-		target := op.Regexp.Target
-		return func(key string) (string, error) {
-			return esutils.ReplaceKeyBounded(re, key, target, &budget)
-		}, nil
-	case op.Transform != nil:
-		tmpl, err := template.New("t").Funcs(estemplate.FuncMap()).Parse(op.Transform.Template)
-		if err != nil {
-			return nil, fmt.Errorf("invalid template: %w", err)
-		}
-		return func(key string) (string, error) {
-			result, err := estemplate.ExecuteTemplate(tmpl, map[string]string{"value": key})
-			if err != nil {
-				return "", fmt.Errorf("template exec: %w", err)
-			}
-			if budget -= len(result); budget < 0 {
-				return "", fmt.Errorf("transform rewrite result exceeds %d bytes", esutils.MaxRewrittenKeysBytes)
-			}
-			return string(result), nil
-		}, nil
-	default:
-		return func(key string) (string, error) { return key, nil }, nil
-	}
 }
 
 // resolveSourceKeyConflicts merges dataTo and explicit data entries.

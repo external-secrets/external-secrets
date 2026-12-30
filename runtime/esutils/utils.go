@@ -33,10 +33,8 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
-	template "text/template"
 	"time"
 	"unicode"
 
@@ -56,8 +54,9 @@ import (
 	esv1alpha1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1alpha1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
 	"github.com/external-secrets/external-secrets/runtime/decoding"
+	"github.com/external-secrets/external-secrets/runtime/esutils/jsonvalue"
 	"github.com/external-secrets/external-secrets/runtime/esutils/resolvers"
-	estemplate "github.com/external-secrets/external-secrets/runtime/template/v2"
+	"github.com/external-secrets/external-secrets/runtime/template/v2/render"
 )
 
 var (
@@ -69,11 +68,7 @@ var (
 
 // JSONMarshal takes an interface and returns a new escaped and encoded byte slice.
 func JSONMarshal(t any) ([]byte, error) {
-	buffer := &bytes.Buffer{}
-	encoder := json.NewEncoder(buffer)
-	encoder.SetEscapeHTML(false)
-	err := encoder.Encode(t)
-	return bytes.TrimRight(buffer.Bytes(), "\n"), err
+	return jsonvalue.Marshal(t)
 }
 
 // MergeByteMap merges map of byte slices.
@@ -82,187 +77,63 @@ func MergeByteMap(dst, src map[string][]byte) map[string][]byte {
 	return dst
 }
 
-// RewriteMap applies a series of rewrite operations to the input map.
-func RewriteMap(operations []esv1.ExternalSecretRewrite, in map[string][]byte) (map[string][]byte, error) {
+// RewriteMap applies a series of rewrite operations to the input map. The session evaluates
+// them: consecutive regexp and transform operations make one call, and each merge makes one.
+// When the session fails, the error holds a *render.TemplateError whose index is the position
+// of the operation, and no text of the session.
+func RewriteMap(session render.Session, operations []esv1.ExternalSecretRewrite, in map[string][]byte) (map[string][]byte, error) {
 	out := in
-	var err error
-	for i, op := range operations {
-		out, err = handleRewriteOperation(op, out)
-		if err != nil {
-			return nil, fmt.Errorf("failed rewrite operation[%v]: %w", i, err)
-		}
-	}
-	return out, nil
-}
-
-func handleRewriteOperation(op esv1.ExternalSecretRewrite, in map[string][]byte) (map[string][]byte, error) {
-	switch {
-	case op.Merge != nil:
-		return RewriteMerge(*op.Merge, in)
-	case op.Regexp != nil:
-		return RewriteRegexp(*op.Regexp, in)
-	case op.Transform != nil:
-		return RewriteTransform(*op.Transform, in)
-	default:
-		return in, nil
-	}
-}
-
-// RewriteMerge merges input values according to the operation's strategy and conflict policy.
-func RewriteMerge(operation esv1.ExternalSecretRewriteMerge, in map[string][]byte) (map[string][]byte, error) {
-	var out map[string][]byte
-
-	mergedMap, conflicts, err := merge(operation, in)
-	if err != nil {
-		return nil, err
-	}
-
-	if operation.ConflictPolicy != esv1.ExternalSecretRewriteMergeConflictPolicyIgnore {
-		if len(conflicts) > 0 {
-			return nil, fmt.Errorf("merge failed with conflicts: %v", strings.Join(conflicts, ", "))
-		}
-	}
-
-	switch operation.Strategy {
-	case esv1.ExternalSecretRewriteMergeStrategyExtract, "":
-		out = make(map[string][]byte)
-		for k, v := range mergedMap {
-			byteValue, err := GetByteValue(v)
+	for start := 0; start < len(operations); {
+		if merge := operations[start].Merge; merge != nil {
+			merged, err := session.MergeSecretMap(out, render.MergeRewrite{
+				Into:           merge.Into,
+				Priority:       merge.Priority,
+				PriorityPolicy: string(merge.PriorityPolicy),
+				ConflictPolicy: string(merge.ConflictPolicy),
+				Strategy:       string(merge.Strategy),
+			})
 			if err != nil {
-				return nil, fmt.Errorf("merge failed with failed to convert value to []byte: %w", err)
+				return nil, fmt.Errorf("failed rewrite operation[%v]: %w", start, &render.TemplateError{Index: start, Code: render.Failure(err).Code})
 			}
-			out[k] = byteValue
+			out = merged
+			start++
+			continue
 		}
-	case esv1.ExternalSecretRewriteMergeStrategyJSON:
-		out = make(map[string][]byte)
-		if operation.Into == "" {
-			return nil, fmt.Errorf("merge failed with missing 'into' field")
-		}
-		mergedBytes, err := JSONMarshal(mergedMap)
-		if err != nil {
-			return nil, fmt.Errorf("merge failed with failed to marshal merged map: %w", err)
-		}
-		maps.Copy(out, in)
-		out[operation.Into] = mergedBytes
-	}
 
-	return out, nil
-}
-
-// merge merges the input maps and returns the merged map and a list of conflicting keys.
-func merge(operation esv1.ExternalSecretRewriteMerge, in map[string][]byte) (map[string]any, []string, error) {
-	mergedMap := make(map[string]any)
-	conflicts := make([]string, 0)
-
-	// sort keys with priority keys at the end in their specified order
-	keys := sortKeysWithPriority(operation, in)
-
-	for _, key := range keys {
-		value, exists := in[key]
-		if !exists {
-			if operation.PriorityPolicy == esv1.ExternalSecretRewriteMergePriorityPolicyIgnoreNotFound {
-				continue
+		var rewrites []render.KeyRewrite
+		for _, op := range operations[start:] {
+			if op.Merge != nil {
+				break
 			}
-			return nil, nil, fmt.Errorf("merge failed with key %q not found in input map", key)
-		}
-		var jsonMap map[string]any
-		if err := json.Unmarshal(value, &jsonMap); err != nil {
-			return nil, nil, fmt.Errorf("merge failed with failed to unmarshal JSON: %w", err)
-		}
-
-		for k, v := range jsonMap {
-			if _, conflict := mergedMap[k]; conflict {
-				conflicts = append(conflicts, k)
+			var rewrite render.KeyRewrite
+			if op.Regexp != nil {
+				rewrite.Regexp = &render.RegexpRewrite{Source: op.Regexp.Source, Target: op.Regexp.Target}
+			} else if op.Transform != nil {
+				rewrite.Transform = &render.TransformRewrite{Template: op.Transform.Template}
 			}
-			mergedMap[k] = v
+			rewrites = append(rewrites, rewrite)
 		}
-	}
-
-	return mergedMap, conflicts, nil
-}
-
-// sortKeysWithPriority sorts keys with priority keys at the end in their specified order.
-// Non-priority keys are sorted alphabetically and placed before priority keys.
-func sortKeysWithPriority(operation esv1.ExternalSecretRewriteMerge, in map[string][]byte) []string {
-	keys := make([]string, 0, len(in))
-	for k := range in {
-		if !slices.Contains(operation.Priority, k) {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	keys = append(keys, operation.Priority...)
-	return keys
-}
-
-// RewriteRegexp rewrites a single Regexp Rewrite Operation.
-func RewriteRegexp(operation esv1.ExternalSecretRewriteRegexp, in map[string][]byte) (map[string][]byte, error) {
-	out := make(map[string][]byte)
-	re, err := regexp.Compile(operation.Source)
-	if err != nil {
-		return nil, fmt.Errorf("regexp failed with failed to compile: %w", err)
-	}
-	budget := MaxRewrittenKeysBytes
-	for key, value := range in {
-		newKey, err := ReplaceKeyBounded(re, key, operation.Target, &budget)
+		// Sorted, so that the same value wins on every run when two keys get the same new name.
+		keys := slices.Sorted(maps.Keys(out))
+		newKeys, err := session.RewriteKeys(keys, rewrites)
 		if err != nil {
-			return nil, err
+			// The error names an operation of this call: return its place among all of them.
+			failed := render.Failure(err)
+			if failed.Index < 0 {
+				return nil, fmt.Errorf("failed rewrite operation: %w", failed)
+			}
+			return nil, fmt.Errorf("failed rewrite operation[%v]: %w", start+failed.Index, &render.TemplateError{Index: start + failed.Index, Code: failed.Code})
 		}
-		out[newKey] = value
-	}
-	return out, nil
-}
-
-// MaxRewrittenKeysBytes is the total size of the keys that one rewrite
-// operation may produce: the size limit of a Kubernetes Secret (1 MiB).
-const MaxRewrittenKeysBytes = corev1.MaxSecretSize
-
-// ReplaceKeyBounded is re.ReplaceAllString(key, target), refused when the
-// result could exceed what is left of budget. It takes the result out of budget.
-//
-// It refuses before building, from an upper bound of the result:
-//
-//	len(key)                    the parts of the key that no match covers
-//	(len(key)+1) * len(target)  the target's own text, once per match; a key of n
-//	                            bytes has at most n+1 matches (empty ones included)
-//	count("$") * len(key)       each "$" in the target copies a part of its match;
-//	                            matches do not overlap, so over all matches one "$"
-//	                            copies at most len(key) bytes
-//
-// It is arithmetic on lengths, not a parser for the replacement syntax. It
-// over-estimates, which is the safe direction.
-func ReplaceKeyBounded(re *regexp.Regexp, key, target string, budget *int) (string, error) {
-	// shortcut: the products assume a 64-bit int (amd64, arm64, ppc64le), use int64 if a 32-bit build is added.
-	worst := len(key) + (len(key)+1)*len(target) + strings.Count(target, "$")*len(key)
-	if worst > *budget {
-		return "", fmt.Errorf("regexp rewrite result may exceed %d bytes", MaxRewrittenKeysBytes)
-	}
-	out := re.ReplaceAllString(key, target)
-	*budget -= len(out)
-	return out, nil
-}
-
-// RewriteTransform applies string transformation on each secret key name to rewrite.
-func RewriteTransform(operation esv1.ExternalSecretRewriteTransform, in map[string][]byte) (map[string][]byte, error) {
-	out := make(map[string][]byte)
-
-	tmpl, err := template.New("transform").Funcs(estemplate.FuncMap()).Parse(operation.Template)
-	if err != nil {
-		return nil, fmt.Errorf("transform failed with failed to parse template: %w", err)
-	}
-
-	budget := MaxRewrittenKeysBytes
-	for key, value := range in {
-		result, err := estemplate.ExecuteTemplate(tmpl, map[string]string{"value": key})
-		if err != nil {
-			return nil, fmt.Errorf("transform failed with failed to execute template for key %q: %w", key, err)
+		if len(newKeys) != len(keys) {
+			return nil, fmt.Errorf("failed rewrite operation[%v]: the renderer returned %d keys for %d", start, len(newKeys), len(keys))
 		}
-		if budget -= len(result); budget < 0 {
-			return nil, fmt.Errorf("transform rewrite result exceeds %d bytes", MaxRewrittenKeysBytes)
+		renamed := make(map[string][]byte, len(keys))
+		for i, key := range keys {
+			renamed[newKeys[i]] = out[key]
 		}
-		out[string(result)] = value
+		out = renamed
+		start += len(rewrites)
 	}
-
 	return out, nil
 }
 
@@ -384,7 +255,7 @@ var (
 	// ErrUnexpectedKey is returned when an unexpected key is found in the data.
 	ErrUnexpectedKey = errors.New("unexpected key in data")
 	// ErrSecretType is returned when a secret value cannot be handled due to its type.
-	ErrSecretType = errors.New("can not handle secret value with type")
+	ErrSecretType = jsonvalue.ErrSecretType
 )
 
 // JSONToSecretDataMap unmarshals a JSON object into secret key/value pairs.
@@ -419,31 +290,7 @@ func GetByteValueFromMap(data map[string]any, key string) ([]byte, error) {
 
 // GetByteValue converts an interface value to a byte slice.
 func GetByteValue(v any) ([]byte, error) {
-	switch t := v.(type) {
-	case string:
-		return []byte(t), nil
-	case map[string]any:
-		return json.Marshal(t)
-	case []string:
-		return []byte(strings.Join(t, "\n")), nil
-	case json.RawMessage:
-		return t, nil
-	case []byte:
-		return t, nil
-	// also covers int and float32 due to json.Marshal
-	case float64:
-		return []byte(strconv.FormatFloat(t, 'f', -1, 64)), nil
-	case json.Number:
-		return []byte(t.String()), nil
-	case []any:
-		return json.Marshal(t)
-	case bool:
-		return []byte(strconv.FormatBool(t)), nil
-	case nil:
-		return []byte(nil), nil
-	default:
-		return nil, fmt.Errorf("%w: %T", ErrSecretType, t)
-	}
+	return jsonvalue.Bytes(v)
 }
 
 // IsNil checks if an Interface is nil.

@@ -92,7 +92,7 @@ buildtags = settings.get('buildtags', 'all_providers')
 
 local_resource(
     'external-secret-binary',
-    "{prefix}CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags '{buildtags}' -gcflags '{gcflags}' -v -o bin/external-secrets ./".format(prefix=build_command_prefix, buildtags=buildtags, gcflags=gcflags),
+    "{prefix}./hack/template-wasm.sh && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags '{buildtags}' -gcflags '{gcflags}' -v -o bin/external-secrets ./".format(prefix=build_command_prefix, buildtags=buildtags, gcflags=gcflags),
     deps = binary_deps,
 )
 

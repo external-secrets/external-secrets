@@ -6,6 +6,10 @@ Each data value is interpreted as a [Go template](https://golang.org/pkg/text/te
 
 Rendered template values (including key rewrites) must be smaller than 1 MiB; rendering fails rather than truncating oversized values. Functions that can generate large values, such as `until`, `untilStep`, `seq`, `repeat`, `join`, `randAlpha`, `randAlphaNum`, `randBytes`, `randAscii`, `randNumeric`, `(n)indent`, and `replace`, also reject oversized arguments before allocating. Sequences are limited to endpoints within ±10,000. The complete Secret can have a lower effective size limit due to metadata and encoding overhead.
 
+When ESO reads a rendered value as YAML, the limit also applies to what the YAML aliases of that value expand to. This is the case for a `literal`, for an item with `templateAs: KeysAndValues`, and for a value that goes to a path of a ConfigMap or a custom resource.
+
+All the values that the templates of one object render must together stay below 3 MiB, the largest write that the Kubernetes API accepts by default.
+
 !!! note
 
     Consider using camelcase when defining  **.'spec.data.secretkey'**, example: serviceAccountToken
@@ -286,6 +290,84 @@ created at the provider.
 ```yaml
 {% include 'template-v2-push-secret.yaml' %}
 ```
+
+## Renderers
+
+The controller evaluates three things that a spec can contain: templates, `rewrite` entries, and the key filters of a PushSecret. A renderer decides where that evaluation runs. The controller flag `--template-renderer` selects it.
+
+| Renderer | Where it evaluates | What it enforces |
+|---|---|---|
+| `wasm` (default) | In a WebAssembly sandbox inside the controller process. Each evaluation gets its own sandbox, which is destroyed afterwards. | It stops the evaluation at the time limit, even in the middle of a template, and it limits its memory. The sandbox has no network and no file system. |
+| `inline` | In the controller itself. | It checks the time limit between two templates. It cannot stop a template that is running, and it cannot limit the memory a template uses. |
+
+!!! warning
+
+    With `inline`, anyone who can create an ExternalSecret or a PushSecret can write a template that takes far more time or memory than the limits allow, until the controller stops. Choose `inline` only if you trust everyone who can create these objects.
+
+One evaluation is:
+
+- the rewrites and the templates of one ExternalSecret;
+- the templates of one source Secret of a PushSecret, with the key filters and the rewrites of all its stores.
+
+Three flags set the limits:
+
+| Flag | Default | What it limits |
+|---|---|---|
+| `--template-render-timeout` | `10s` | The time of one evaluation. With `wasm`, the time an evaluation waits for its turn does not count. Zero disables the limit. |
+| `--template-max-concurrent-renders` | `2` | The number of evaluations that `wasm` runs at the same time. `inline` ignores it. |
+| `--template-render-memory` | `64` | The most memory that one `wasm` sandbox can take, in MiB, from 16 to 4096. `inline` ignores it. |
+
+A sandbox takes memory as its object needs it: 10 to 15 MiB for most objects, and never more than `--template-render-memory`. All sandboxes together take at most `--template-max-concurrent-renders` × `--template-render-memory`, which is 128 MiB with the defaults. The controller needs more than that sum: while a sandbox grows, the controller holds its old and its new memory for a moment, and it frees the memory of a finished sandbox only at its next garbage collection. The measurements below say how much.
+
+The ExternalSecret and the PushSecret controllers each run `--concurrent` workers, and a worker evaluates one object at a time. The default of `2` fits the default `--concurrent` of `1`. If you raise `--concurrent`, the workers wait for each other until you also raise `--template-max-concurrent-renders`, up to twice `--concurrent`. The flag does not follow `--concurrent` on its own, because it also sets how much memory the evaluations can take together.
+
+Every template renders the same on both renderers, with these exceptions for `wasm`:
+
+- **It is slower.** Every evaluation starts a sandbox, and WebAssembly runs slower than the controller's own code. On architectures other than amd64 and arm64 it is much slower, because the sandbox program is interpreted there.
+- **It takes time and memory at start.** The controller compiles the sandbox program before it starts to reconcile, and the compiled program stays in its memory.
+- **A large input can reach the memory limit.** A sandbox receives all the data of its object. Parsing a large YAML or JSON document, for example with `fromYaml` or `fromJson`, takes many times its size. The evaluation then fails with `evaluation exceeded its memory limit (--template-render-memory)`.
+- **The local time zone comes from the `TZ` variable only.** The sandbox cannot read `/etc/localtime`. A controller without `TZ` renders local times in UTC.
+
+These numbers come from `make bench.template` on one desktop processor (AMD Ryzen AI 9 HX 370, amd64). Yours will differ, and a CPU limit on the controller makes every time longer:
+
+| What | `wasm` | `inline` |
+|---|---|---|
+| Start of the controller | About 3 s longer. The controller takes about 200 MiB more while it starts, and keeps 80 to 100 MiB of it. | No change. |
+| An object with 1 template | 19 ms, 9.5 MiB in its sandbox | 0.04 ms |
+| An object with 400 templates | 66 ms, 11.5 MiB | 0.8 ms |
+| An object with 1 MiB of provider data | 113 ms, 13 MiB | 0.1 ms |
+| An object with 16 MiB of provider data | 1.4 s, 53 MiB | 1.4 ms |
+| `fromYaml` on a value of 1 MiB | 2.5 s, 39.5 MiB | 29 ms |
+| Two workers that evaluate objects of 100 templates without a pause | The controller takes up to 300 MiB more than before it started the renderer. | |
+
+Earlier versions of ESO evaluated the way `inline` does. Before you upgrade from one of them:
+
+1. If the controller has a memory limit, raise it by about 300 MiB, and by more if you raise `--template-max-concurrent-renders` or `--template-render-memory`.
+2. If a liveness or a startup probe watches the controller, check that it allows for the longer start.
+3. After the upgrade, look for objects whose condition says `evaluation exceeded its memory limit` or `evaluation exceeded its time budget`, and raise the flag that the message names.
+
+To evaluate the way earlier versions did, set `--template-renderer=inline`. With Helm:
+
+```yaml
+extraArgs:
+  template-renderer: inline
+```
+
+When an evaluation fails, the status condition and the Event name the reason, for example `template execution failed` or `evaluation exceeded its time budget (--template-render-timeout)`. They do not show the template's own error text, because that text can quote secret data.
+
+They also name the template that failed by its place in the spec. When that template is written in the spec and does not parse, they add what the parser said:
+
+```
+could not render template: template parsing failed at spec.target.template.data["config.yaml"]: function "foo" not defined
+```
+
+A rewrite of an ExternalSecret that fails is named the same way:
+
+```
+could not render template: regexp rewrite failed at spec.dataFrom[0].rewrite[1]
+```
+
+A template that a ConfigMap or a Secret holds gets its place only, for example `spec.target.template.templateFrom[0].configMap.items[1]`. So does every template that parses and then fails.
 
 ## Helper functions
 

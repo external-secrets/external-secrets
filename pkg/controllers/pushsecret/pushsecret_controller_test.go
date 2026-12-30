@@ -2952,31 +2952,36 @@ var _ = Describe("mergeDataEntries unit tests", func() {
 		})
 
 		It("should bound transform rewrites", func() {
-			rewrite, err := compileRewrite(v1alpha1.PushSecretRewrite{Transform: &esv1.ExternalSecretRewriteTransform{Template: `{{ until 35000000 | join " " }}`}})
-			Expect(err).ToNot(HaveOccurred())
-			_, err = rewrite("key")
-			Expect(err).To(MatchError(ContainSubstring("safety limit")))
+			session := testRenderer.Open(context.Background())
+			defer session.Close()
+			rewrites := []v1alpha1.PushSecretRewrite{{Transform: &esv1.ExternalSecretRewriteTransform{Template: `{{ until 35000000 | join " " }}`}}}
+			_, err := rewriteWithKeyMapping(session, rewrites, []string{"key"})
+			Expect(err).To(MatchError(ContainSubstring("rewrite[0]: template execution failed")))
 		})
 
 		It("should bound regexp rewrites", func() {
+			session := testRenderer.Open(context.Background())
+			defer session.Close()
 			// 24 rules that double a 1-byte key would build 2^24 bytes = 16 MiB.
 			rewrites := make([]v1alpha1.PushSecretRewrite, 24)
 			for i := range rewrites {
 				rewrites[i].Regexp = &esv1.ExternalSecretRewriteRegexp{Source: "^.*$", Target: "$0$0"}
 			}
-			_, err := rewriteWithKeyMapping(rewrites, map[string][]byte{"k": nil})
-			Expect(err).To(MatchError(ContainSubstring("may exceed")))
+			_, err := rewriteWithKeyMapping(session, rewrites, []string{"k"})
+			Expect(err).To(MatchError(ContainSubstring("output exceeds the limit")))
 		})
 
 		It("should bound the total of transform rewrites", func() {
+			session := testRenderer.Open(context.Background())
+			defer session.Close()
 			// 5000 keys x 250 bytes = 1250000 bytes > 1 MiB.
-			many := make(map[string][]byte, 5000)
-			for i := range 5000 {
-				many[fmt.Sprintf("%0250d", i)] = nil
+			many := make([]string, 5000)
+			for i := range many {
+				many[i] = fmt.Sprintf("%0250d", i)
 			}
 			rewrites := []v1alpha1.PushSecretRewrite{{Transform: &esv1.ExternalSecretRewriteTransform{Template: "{{ .value }}"}}}
-			_, err := rewriteWithKeyMapping(rewrites, many)
-			Expect(err).To(MatchError(ContainSubstring("exceeds")))
+			_, err := rewriteWithKeyMapping(session, rewrites, many)
+			Expect(err).To(MatchError(ContainSubstring("rewrite[0]: output exceeds the limit")))
 		})
 
 		It("should override dataTo with explicit for same source key", func() {

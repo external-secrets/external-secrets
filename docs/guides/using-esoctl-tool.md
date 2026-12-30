@@ -48,11 +48,19 @@ bin/esoctl template --source-templated-object template-test/push-secret.yaml --s
 data:
   token: VE9LRU4gd2FzIHRlbXBsYXRlZA==
 metadata:
-  creationTimestamp: null
+  annotations:
+    reconcile.external-secrets.io/data-hash: 5ffcde9eefb1fdfd4605cc5d30117ed594fb0af3fd71041cee170522
+  labels:
+    reconcile.external-secrets.io/managed: "true"
+  name: example-push-secret-with-template
 
 echo -n "VE9LRU4gd2FzIHRlbXBsYXRlZA==" | base64 -d
 TOKEN was templated⏎
 ```
+
+The command runs the code of the controller on your files. The output is the Secret that an ExternalSecret with this template would write, with the label and the annotation that ESO adds to every Secret it manages. For a PushSecret, read the templated values in it: the controller applies them over the source Secret, which this command does not know.
+
+When a template fails, the command names it by its place in the object, for example `spec.template.data["token"]`. As the controller does, it adds what Go's parser said only when the template does not parse.
 
 Further options can be used to provide templates from a ConfigMap or a Secret:
 ```

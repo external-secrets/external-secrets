@@ -1,0 +1,41 @@
+name: Template sandbox
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'runtime/template/**'
+      - 'runtime/go.mod'
+      - 'hack/template-wasm.sh'
+  pull_request:
+    paths:
+      - 'runtime/template/**'
+      - 'runtime/go.mod'
+      - 'hack/template-wasm.sh'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  hostile-templates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+
+      # Templates that loop, allocate and crash without bound, against the wasm renderer.
+      # They are too heavy under the race detector for "make test".
+      - name: Run hostile templates
+        run: make test.sandbox

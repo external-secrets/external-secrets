@@ -17,7 +17,6 @@ limitations under the License.
 package templating
 
 import (
-	"context"
 	"crypto/sha3"
 	"fmt"
 	"strings"
@@ -27,50 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 )
-
-func TestParserMergeLiteralPassesTemplateFromValuesDecodingStrategy(t *testing.T) {
-	literal := "decoded: SGVsbG8="
-	var got esv1.ExternalSecretDecodingStrategy
-
-	p := &Parser{
-		Exec: func(_ map[string][]byte, _ map[string][]byte, _ esv1.TemplateScope, _ string, _ client.Object, decodingStrategy esv1.ExternalSecretDecodingStrategy) error {
-			got = decodingStrategy
-			return nil
-		},
-		DataMap:      map[string][]byte{},
-		TargetSecret: &corev1.Secret{},
-	}
-
-	err := p.MergeLiteral(context.Background(), esv1.TemplateFrom{
-		Literal:                &literal,
-		ValuesDecodingStrategy: esv1.ExternalSecretDecodeBase64,
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, esv1.ExternalSecretDecodeBase64, got)
-}
-
-func TestParserMergeMapKeepsTemplateDataUndecoded(t *testing.T) {
-	var got esv1.ExternalSecretDecodingStrategy
-
-	p := &Parser{
-		Exec: func(_ map[string][]byte, _ map[string][]byte, _ esv1.TemplateScope, _ string, _ client.Object, decodingStrategy esv1.ExternalSecretDecodingStrategy) error {
-			got = decodingStrategy
-			return nil
-		},
-		DataMap:      map[string][]byte{},
-		TargetSecret: &corev1.Secret{},
-	}
-
-	err := p.MergeMap(map[string]string{"encoded": "SGVsbG8="}, esv1.TemplateTargetData)
-
-	require.NoError(t, err)
-	assert.Equal(t, esv1.ExternalSecretDecodeNone, got)
-}
 
 // writerManager derives the field manager name independently of the production helper, so the
 // tests below compare against an oracle rather than against FieldOwner itself. The prefix is

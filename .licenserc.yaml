@@ -23,7 +23,7 @@ header:
   paths:
     - "**/*.go"
   paths-ignore:
-    - "runtime/template/v2/pem_chain.go"
+    - "runtime/template/v2/funcs/pem_chain.go"
     - "runtime/template/v2/sprig/**"
 
   comment: on-failure

@@ -193,6 +193,7 @@ func TestDeleteGenericResourceAuthorization(t *testing.T) {
 			es := deletionES(esv1.DeletionPolicyDelete, manifest)
 			target := configMapTarget(tt.owners)
 			r := &Reconciler{
+				Renderer: testRenderer,
 				Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(target).Build(),
 				Scheme:   scheme.Scheme,
 				recorder: record.NewFakeRecorder(10),
@@ -226,6 +227,7 @@ func TestDeleteGenericResourceMissingAndFailing(t *testing.T) {
 
 	t.Run("missing target is a no-op", func(t *testing.T) {
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).Build(),
 			Scheme:   scheme.Scheme,
 			recorder: record.NewFakeRecorder(10),
@@ -238,6 +240,7 @@ func TestDeleteGenericResourceMissingAndFailing(t *testing.T) {
 	t.Run("a real read failure is still an error", func(t *testing.T) {
 		boom := errors.New("api is down")
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithInterceptorFuncs(interceptor.Funcs{
 					Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
@@ -264,8 +267,9 @@ func TestCleanupManagedSecretsAuthorization(t *testing.T) {
 			es := deletionES(esv1.DeletionPolicyDelete, nil)
 			target := secretTarget(tt.owners)
 			r := &Reconciler{
-				Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(target).Build(),
-				Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10),
+				Renderer: testRenderer,
+				Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(target).Build(),
+				Scheme:   scheme.Scheme, recorder: record.NewFakeRecorder(10),
 			}
 
 			require.NoError(t, r.cleanupManagedSecrets(context.Background(), logr.Discard(), es))
@@ -285,8 +289,9 @@ func TestCleanupManagedSecretsAuthorization(t *testing.T) {
 			es := deletionES(esv1.DeletionPolicyDelete, &esv1.ManifestReference{APIVersion: "v1", Kind: "ConfigMap"})
 			target := configMapTarget(tt.owners)
 			r := &Reconciler{
-				Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(target).Build(),
-				Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10),
+				Renderer: testRenderer,
+				Client:   fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(target).Build(),
+				Scheme:   scheme.Scheme, recorder: record.NewFakeRecorder(10),
 
 				AllowGenericTargets: true,
 			}
@@ -312,6 +317,7 @@ func TestCleanupManagedSecretsPropagatesAPIFailure(t *testing.T) {
 	_ = esv1.AddToScheme(scheme.Scheme)
 	boom := errors.New("api is down")
 	r := &Reconciler{
+		Renderer: testRenderer,
 		Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 			WithInterceptorFuncs(interceptor.Funcs{
 				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
@@ -374,7 +380,8 @@ func TestProviderEmptyDeletionAuthorization(t *testing.T) {
 				WithStatusSubresource(&esv1.ExternalSecret{}).
 				WithInterceptorFuncs(refuseTargetWrites).Build()
 			r := &Reconciler{
-				Client: fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
 				Log: logr.Discard(), recorder: record.NewFakeRecorder(100),
 				RequeueInterval: time.Hour,
 			}
@@ -403,7 +410,8 @@ func TestProviderEmptyDeletionAuthorization(t *testing.T) {
 				WithObjects(deletionStore(), configMapTarget(tt.owners)).
 				WithInterceptorFuncs(refuseTargetWrites).Build()
 			r := &Reconciler{
-				Client: fakeClient, Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeClient, Scheme: scheme.Scheme,
 				Log: logr.Discard(), recorder: record.NewFakeRecorder(100),
 				AllowGenericTargets: true, informerManager: noopInformerManager{},
 				RequeueInterval: time.Hour,
@@ -458,7 +466,8 @@ func TestProviderEmptyDeletionRequeuesAndRecovers(t *testing.T) {
 				WithObjects(es, deletionStore(), target).
 				WithStatusSubresource(&esv1.ExternalSecret{}).Build()
 			r := &Reconciler{
-				Client: fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
+				Renderer: testRenderer,
+				Client:   fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
 				Log: logr.Discard(), recorder: record.NewFakeRecorder(100),
 				AllowGenericTargets: true, informerManager: noopInformerManager{},
 				RequeueInterval: time.Hour,
@@ -532,6 +541,7 @@ func TestDeletePinsTargetVersion(t *testing.T) {
 		var captured *metav1.Preconditions
 		es := deletionES(esv1.DeletionPolicyDelete, &esv1.ManifestReference{APIVersion: "v1", Kind: "ConfigMap"})
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithObjects(configMapTarget(owned)).
 				WithInterceptorFuncs(capturePreconditions(&captured)).Build(),
@@ -548,6 +558,7 @@ func TestDeletePinsTargetVersion(t *testing.T) {
 		var captured *metav1.Preconditions
 		es := deletionES(esv1.DeletionPolicyDelete, nil)
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithObjects(secretTarget(owned)).
 				WithInterceptorFuncs(capturePreconditions(&captured)).Build(),
@@ -570,7 +581,8 @@ func TestDeletePinsTargetVersion(t *testing.T) {
 			WithStatusSubresource(&esv1.ExternalSecret{}).
 			WithInterceptorFuncs(capturePreconditions(&captured)).Build()
 		r := &Reconciler{
-			Client: fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
+			Renderer: testRenderer,
+			Client:   fakeClient, SecretClient: fakeClient, Scheme: scheme.Scheme,
 			Log: logr.Discard(), recorder: record.NewFakeRecorder(100),
 			RequeueInterval: time.Hour,
 		}
@@ -589,6 +601,7 @@ func TestDeletePinsTargetVersion(t *testing.T) {
 		orphan := secretTarget(owned)
 		orphan.Labels[esv1.LabelOwner] = esutils.ObjectHash(deletionNamespace + "/" + deletionESName)
 		r := &Reconciler{
+			Renderer: testRenderer,
 			Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithObjects(orphan).
 				WithInterceptorFuncs(capturePreconditions(&captured)).Build(),
@@ -628,6 +641,7 @@ func TestDeleteOrphanedSecretsAuthorization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			es := deletionES(esv1.DeletionPolicyDelete, nil)
 			r := &Reconciler{
+				Renderer: testRenderer,
 				Client: fakeclient.NewClientBuilder().WithScheme(scheme.Scheme).
 					WithObjects(labeled(orphanName, tt.owners), labeled(deletionTargetName, tt.owners)).Build(),
 				Scheme: scheme.Scheme, recorder: record.NewFakeRecorder(10),
