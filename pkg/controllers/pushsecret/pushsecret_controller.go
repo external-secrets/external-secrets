@@ -342,11 +342,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
 		allAttemptedSecrets = mergeSecretState(allAttemptedSecrets, attemptedSecrets)
 		if err != nil {
+			totalSecrets := mergeSecretState(ps.Status.SyncedPushSecrets, allSyncedSecrets)
 			if errors.Is(err, locks.ErrConflict) {
 				log.Info("retry to acquire lock to update the secret later", "error", err)
+				if aggregated := tracker.aggregated(); aggregated != nil {
+					r.reportPushFailure(&ps, aggregated, totalSecrets)
+				} else {
+					r.setSecrets(&ps, totalSecrets)
+				}
 				return ctrl.Result{Requeue: true}, nil
 			}
-			totalSecrets := mergeSecretState(allSyncedSecrets, ps.Status.SyncedPushSecrets)
 			r.markAsFailed(errFailedSetSecret, err, &ps, totalSecrets)
 			return ctrl.Result{}, err
 		}
@@ -366,7 +371,7 @@ func (r *Reconciler) finishReconcile(
 	tracker *pushFailureTracker,
 ) (ctrl.Result, error) {
 	aggregated := tracker.aggregated()
-	statusState := mergeSecretState(synced, ps.Status.SyncedPushSecrets)
+	statusState := mergeSecretState(ps.Status.SyncedPushSecrets, synced)
 
 	if !tracker.cleanupBlocked && ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
 		desired := mergeSecretState(attempted, synced)
@@ -598,14 +603,19 @@ func syncedAfterCleanup(
 	oldStatus esapi.SyncedPushSecretsMap,
 	cleaned esapi.SyncedPushSecretsMap,
 ) esapi.SyncedPushSecretsMap {
-	out := mergeSecretState(synced, oldStatus)
+	out := mergeSecretState(oldStatus, synced)
 	for storeName, oldData := range oldStatus {
-		cleanedData := cleaned[storeName]
+		cleanedData, cleanedStore := cleaned[storeName]
 		for entry := range oldData {
 			if _, ok := cleanedData[entry]; !ok {
 				if data, exists := out[storeName]; exists {
 					delete(data, entry)
 				}
+			}
+		}
+		if !cleanedStore {
+			if data, exists := out[storeName]; exists && len(data) == 0 {
+				delete(out, storeName)
 			}
 		}
 	}
@@ -645,8 +655,8 @@ func (r *Reconciler) DeleteSecretFromProviders(ctx context.Context, ps *esapi.Pu
 					if err != nil {
 						return out, err
 					}
+					delete(out[storeName], oldEntry)
 				}
-				delete(out[storeName], oldEntry)
 			}
 		}
 	}

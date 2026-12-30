@@ -426,3 +426,89 @@ func TestPushSecretFailurePolicyFinishReconcilePersistsCleanupState(t *testing.T
 		t.Errorf("attempted-only failed entry must not be stored, got %v", status)
 	}
 }
+
+func TestPushSecretFailurePolicyCleanupKeepsSuppressedPreviousRef(t *testing.T) {
+	fakeProvider.Reset()
+	var deletes atomic.Int32
+	fakeProvider.WithDeleteSecretFn(func() error {
+		deletes.Add(1)
+		return nil
+	})
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyDelete
+	oldRef := failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath)
+	oldRef.Match.RemoteRef.Property = "old"
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			"path/to/old-property": oldRef,
+			"path/to/removed":      failurePolicyData(failurePolicySecretKey, "path/to/removed"),
+		},
+	}
+	desired := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		},
+	}
+
+	out, err := r.DeleteSecretFromProviders(context.Background(), &ps, desired, mgr)
+	if err != nil {
+		t.Fatalf("unexpected cleanup error: %v", err)
+	}
+	if deletes.Load() != 1 {
+		t.Errorf("expected only the obsolete entry to be deleted, got %d deletions", deletes.Load())
+	}
+	if _, ok := out[failurePolicyStoreKey]["path/to/old-property"]; !ok {
+		t.Errorf("suppressed previous reference must be kept in synced state, got %v", out[failurePolicyStoreKey])
+	}
+
+	status := syncedAfterCleanup(desired, ps.Status.SyncedPushSecrets, out)
+	if _, ok := status[failurePolicyStoreKey]["path/to/old-property"]; !ok {
+		t.Errorf("suppressed previous reference must be kept in status, got %v", status[failurePolicyStoreKey])
+	}
+	if _, ok := status[failurePolicyStoreKey]["path/to/removed"]; ok {
+		t.Errorf("deleted entry must not remain in status, got %v", status[failurePolicyStoreKey])
+	}
+}
+
+func TestPushSecretFailurePolicySyncedAfterCleanupRemovesEmptyStore(t *testing.T) {
+	oldStatus := esapi.SyncedPushSecretsMap{
+		"SecretStore/removed-store": {
+			"path/to/entry": failurePolicyData(failurePolicySecretKey, "path/to/entry"),
+		},
+	}
+	cleaned := esapi.SyncedPushSecretsMap{}
+
+	status := syncedAfterCleanup(esapi.SyncedPushSecretsMap{}, oldStatus, cleaned)
+	if _, ok := status["SecretStore/removed-store"]; ok {
+		t.Errorf("cleaned-up store must not remain in status, got %v", status)
+	}
+}
+
+func TestPushSecretFailurePolicyFinishReconcileCurrentPushOverridesStatus(t *testing.T) {
+	fakeProvider.Reset()
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	r.recorder = record.NewFakeRecorder(10)
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicyOtherKey, failurePolicyGoodPath),
+		},
+	}
+	synced := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		},
+	}
+	tracker := newPushFailureTracker(esapi.PushSecretFailurePolicyFailContinue)
+
+	if _, err := r.finishReconcile(context.Background(), &ps, mgr, time.Now(), time.Minute, synced, synced, tracker); err != nil {
+		t.Fatalf("unexpected reconcile error: %v", err)
+	}
+	got := ps.Status.SyncedPushSecrets[failurePolicyStoreKey][failurePolicyGoodPath]
+	if got.Match.SecretKey != failurePolicySecretKey {
+		t.Errorf("current successful push must override previous status, got %q", got.Match.SecretKey)
+	}
+}
