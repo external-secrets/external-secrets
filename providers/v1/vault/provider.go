@@ -289,10 +289,7 @@ func isReferentSpec(prov *esv1.VaultProvider) bool {
 	if prov.Auth.AppRole != nil && prov.Auth.AppRole.SecretRef.Namespace == nil {
 		return true
 	}
-	if prov.Auth.Kubernetes != nil && prov.Auth.Kubernetes.SecretRef != nil && prov.Auth.Kubernetes.SecretRef.Namespace == nil {
-		return true
-	}
-	if prov.Auth.Kubernetes != nil && prov.Auth.Kubernetes.ServiceAccountRef != nil && prov.Auth.Kubernetes.ServiceAccountRef.Namespace == nil {
+	if isReferentKubernetesAuth(prov.Auth.Kubernetes) {
 		return true
 	}
 	if prov.Auth.Ldap != nil && prov.Auth.Ldap.SecretRef.Namespace == nil {
@@ -301,25 +298,46 @@ func isReferentSpec(prov *esv1.VaultProvider) bool {
 	if prov.Auth.UserPass != nil && prov.Auth.UserPass.SecretRef.Namespace == nil {
 		return true
 	}
-	if prov.Auth.Jwt != nil && prov.Auth.Jwt.SecretRef != nil && prov.Auth.Jwt.SecretRef.Namespace == nil {
-		return true
-	}
-	if prov.Auth.Jwt != nil && prov.Auth.Jwt.KubernetesServiceAccountToken != nil && prov.Auth.Jwt.KubernetesServiceAccountToken.ServiceAccountRef.Namespace == nil {
+	if isReferentJwtAuth(prov.Auth.Jwt) {
 		return true
 	}
 	if prov.Auth.Cert != nil && prov.Auth.Cert.SecretRef.Namespace == nil {
 		return true
 	}
-	if prov.Auth.Iam != nil && prov.Auth.Iam.JWTAuth != nil && prov.Auth.Iam.JWTAuth.ServiceAccountRef != nil && prov.Auth.Iam.JWTAuth.ServiceAccountRef.Namespace == nil {
+	return isReferentIamAuth(prov.Auth.Iam)
+}
+
+func isReferentKubernetesAuth(auth *esv1.VaultKubernetesAuth) bool {
+	if auth == nil {
+		return false
+	}
+	if auth.SecretRef != nil && auth.SecretRef.Namespace == nil {
 		return true
 	}
-	if prov.Auth.Iam != nil && prov.Auth.Iam.SecretRef != nil &&
-		(prov.Auth.Iam.SecretRef.AccessKeyID.Namespace == nil ||
-			prov.Auth.Iam.SecretRef.SecretAccessKey.Namespace == nil ||
-			(prov.Auth.Iam.SecretRef.SessionToken != nil && prov.Auth.Iam.SecretRef.SessionToken.Namespace == nil)) {
+	return auth.ServiceAccountRef != nil && auth.ServiceAccountRef.Namespace == nil
+}
+
+func isReferentJwtAuth(auth *esv1.VaultJwtAuth) bool {
+	if auth == nil {
+		return false
+	}
+	if auth.SecretRef != nil && auth.SecretRef.Namespace == nil {
 		return true
 	}
-	return false
+	return auth.KubernetesServiceAccountToken != nil && auth.KubernetesServiceAccountToken.ServiceAccountRef.Namespace == nil
+}
+
+func isReferentIamAuth(auth *esv1.VaultIamAuth) bool {
+	if auth == nil {
+		return false
+	}
+	if auth.JWTAuth != nil && auth.JWTAuth.ServiceAccountRef != nil && auth.JWTAuth.ServiceAccountRef.Namespace == nil {
+		return true
+	}
+	return auth.SecretRef != nil &&
+		(auth.SecretRef.AccessKeyID.Namespace == nil ||
+			auth.SecretRef.SecretAccessKey.Namespace == nil ||
+			(auth.SecretRef.SessionToken != nil && auth.SecretRef.SessionToken.Namespace == nil))
 }
 
 func initCache(size int) {

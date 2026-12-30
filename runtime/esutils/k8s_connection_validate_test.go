@@ -240,13 +240,18 @@ func TestValidateKubernetesConnection(t *testing.T) {
 			if tt.errContains != "" && (err == nil || !strings.Contains(err.Error(), tt.errContains)) {
 				t.Errorf("ValidateKubernetesConnection() error = %v, want contains %q", err, tt.errContains)
 			}
-			if tt.wantWarning {
-				if len(warnings) != 1 || warnings[0] != WarnNoCAConfigured {
-					t.Errorf("ValidateKubernetesConnection() warnings = %v, want [%q]", warnings, WarnNoCAConfigured)
-				}
-			} else if len(warnings) > 0 {
-				t.Errorf("ValidateKubernetesConnection() unexpected warnings: %v", warnings)
-			}
+			assertNoCAWarning(t, warnings, tt.wantWarning)
 		})
+	}
+}
+
+func assertNoCAWarning(t *testing.T, warnings []string, want bool) {
+	t.Helper()
+	if want {
+		if len(warnings) != 1 || warnings[0] != WarnNoCAConfigured {
+			t.Errorf("ValidateKubernetesConnection() warnings = %v, want [%q]", warnings, WarnNoCAConfigured)
+		}
+	} else if len(warnings) > 0 {
+		t.Errorf("ValidateKubernetesConnection() unexpected warnings: %v", warnings)
 	}
 }

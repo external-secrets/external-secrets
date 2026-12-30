@@ -246,38 +246,47 @@ func (m *Manager) shouldProcessSecret(store esv1.GenericStore, ns string) (bool,
 
 	nsLabels := labels.Set(namespace.GetLabels())
 	for _, condition := range store.GetSpec().Conditions {
-		var labelSelectors []*metav1.LabelSelector
-		if condition.NamespaceSelector != nil {
-			labelSelectors = append(labelSelectors, condition.NamespaceSelector)
+		match, err := conditionMatchesNamespace(condition, ns, nsLabels)
+		if err != nil || match {
+			return match, err
 		}
-		for _, n := range condition.Namespaces {
-			labelSelectors = append(labelSelectors, &metav1.LabelSelector{
-				MatchLabels: map[string]string{
-					"kubernetes.io/metadata.name": n,
-				},
-			})
+	}
+
+	return false, nil
+}
+
+func conditionMatchesNamespace(condition esv1.ClusterSecretStoreCondition, ns string, nsLabels labels.Set) (bool, error) {
+	var labelSelectors []*metav1.LabelSelector
+	if condition.NamespaceSelector != nil {
+		labelSelectors = append(labelSelectors, condition.NamespaceSelector)
+	}
+	for _, n := range condition.Namespaces {
+		labelSelectors = append(labelSelectors, &metav1.LabelSelector{
+			MatchLabels: map[string]string{
+				"kubernetes.io/metadata.name": n,
+			},
+		})
+	}
+
+	for _, ls := range labelSelectors {
+		selector, err := metav1.LabelSelectorAsSelector(ls)
+		if err != nil {
+			return false, fmt.Errorf("failed to convert label selector into selector %v: %w", ls, err)
+		}
+		if selector.Matches(nsLabels) {
+			return true, nil
+		}
+	}
+
+	for _, reg := range condition.NamespaceRegexes {
+		match, err := regexp.MatchString(reg, ns)
+		if err != nil {
+			// Should not happen since store validation already verified the regexes.
+			return false, fmt.Errorf("failed to compile regex %v: %w", reg, err)
 		}
 
-		for _, ls := range labelSelectors {
-			selector, err := metav1.LabelSelectorAsSelector(ls)
-			if err != nil {
-				return false, fmt.Errorf("failed to convert label selector into selector %v: %w", ls, err)
-			}
-			if selector.Matches(nsLabels) {
-				return true, nil
-			}
-		}
-
-		for _, reg := range condition.NamespaceRegexes {
-			match, err := regexp.MatchString(reg, ns)
-			if err != nil {
-				// Should not happen since store validation already verified the regexes.
-				return false, fmt.Errorf("failed to compile regex %v: %w", reg, err)
-			}
-
-			if match {
-				return true, nil
-			}
+		if match {
+			return true, nil
 		}
 	}
 

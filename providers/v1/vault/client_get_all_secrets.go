@@ -55,19 +55,11 @@ func (c *client) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecretFind)
 func (c *client) findSecretsFromTags(ctx context.Context, candidates []string, tags map[string]string) (map[string][]byte, error) {
 	secrets := make(map[string][]byte)
 	for _, name := range candidates {
-		match := true
 		metadata, err := c.readSecretMetadata(ctx, name, false)
 		if err != nil {
 			return nil, err
 		}
-		for tk, tv := range tags {
-			p, ok := metadata[tk]
-			if !ok || p != tv {
-				match = false
-				break
-			}
-		}
-		if match {
+		if matchesTags(metadata, tags) {
 			secret, err := c.GetSecret(ctx, esv1.ExternalSecretDataRemoteRef{Key: name})
 			if errors.Is(err, esv1.NoSecretError{}) {
 				continue
@@ -81,6 +73,16 @@ func (c *client) findSecretsFromTags(ctx context.Context, candidates []string, t
 		}
 	}
 	return secrets, nil
+}
+
+func matchesTags(metadata, tags map[string]string) bool {
+	for tk, tv := range tags {
+		p, ok := metadata[tk]
+		if !ok || p != tv {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *client) findSecretsFromName(ctx context.Context, candidates []string, ref esv1.FindName) (map[string][]byte, error) {

@@ -18,6 +18,7 @@ linters:
     - forbidigo
     - copyloopvar
     - goheader
+    - gocognit
     - gocritic
     - godot
     - goprintffuncname
@@ -112,6 +113,8 @@ linters:
           sizeThreshold: 512
         hugeParam:
           sizeThreshold: 512
+    gocognit:
+      min-complexity: 15
     gocyclo:
       min-complexity: 16
     goheader:
@@ -149,6 +152,7 @@ linters:
           - errcheck
           - errorlint
           - exhaustive
+          - gocognit
           - gocritic
           - godot
           - goheader

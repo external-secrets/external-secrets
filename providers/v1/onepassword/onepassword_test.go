@@ -369,18 +369,7 @@ func TestFindItem(t *testing.T) {
 			for _, check := range tc.checks {
 				got, err := tc.provider.findItem(check.findItemName)
 				notes := fmt.Sprintf(setupCheckFormat, tc.setupNote, check.checkNote)
-				if check.expectedErr == nil && err != nil {
-					// expected no error, got one
-					t.Errorf(findItemErrFormat, notes, nil, err)
-				}
-				if check.expectedErr != nil && err == nil {
-					// expected an error, didn't get one
-					t.Errorf(findItemErrFormat, notes, check.expectedErr.Error(), nil)
-				}
-				if check.expectedErr != nil && err != nil && err.Error() != check.expectedErr.Error() {
-					// expected an error, got the wrong one
-					t.Errorf(findItemErrFormat, notes, check.expectedErr.Error(), err.Error())
-				}
+				checkErr(t, findItemErrFormat, notes, check.expectedErr, err)
 				if check.expectedItem != nil {
 					if !reflect.DeepEqual(check.expectedItem, got) {
 						// expected a predefined item, got something else
@@ -389,6 +378,22 @@ func TestFindItem(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkErr(t *testing.T, format, notes string, expectedErr, err error) {
+	t.Helper()
+	if expectedErr == nil && err != nil {
+		// expected no error, got one
+		t.Errorf(format, notes, nil, err)
+	}
+	if expectedErr != nil && err == nil {
+		// expected an error, didn't get one
+		t.Errorf(format, notes, expectedErr.Error(), nil)
+	}
+	if expectedErr != nil && err != nil && err.Error() != expectedErr.Error() {
+		// expected an error, got the wrong one
+		t.Errorf(format, notes, expectedErr.Error(), err.Error())
 	}
 }
 
@@ -974,18 +979,7 @@ func TestGetSecret(t *testing.T) {
 		for _, check := range tc.checks {
 			got, err := tc.provider.GetSecret(context.Background(), check.ref)
 			notes := fmt.Sprintf(setupCheckFormat, tc.setupNote, check.checkNote)
-			if check.expectedErr == nil && err != nil {
-				// expected no error, got one
-				t.Errorf(getSecretErrFormat, notes, nil, err)
-			}
-			if check.expectedErr != nil && err == nil {
-				// expected an error, didn't get one
-				t.Errorf(getSecretErrFormat, notes, check.expectedErr.Error(), nil)
-			}
-			if check.expectedErr != nil && err != nil && err.Error() != check.expectedErr.Error() {
-				// expected an error, got the wrong one
-				t.Errorf(getSecretErrFormat, notes, check.expectedErr.Error(), err.Error())
-			}
+			checkErr(t, getSecretErrFormat, notes, check.expectedErr, err)
 			if check.expectedValue != "" {
 				if check.expectedValue != string(got) {
 					// expected a predefined value, got something else
@@ -1198,18 +1192,7 @@ func TestGetSecretMap(t *testing.T) {
 		for _, check := range tc.checks {
 			gotMap, err := tc.provider.GetSecretMap(context.Background(), check.ref)
 			notes := fmt.Sprintf(setupCheckFormat, tc.setupNote, check.checkNote)
-			if check.expectedErr == nil && err != nil {
-				// expected no error, got one
-				t.Errorf(getSecretMapErrFormat, notes, nil, err)
-			}
-			if check.expectedErr != nil && err == nil {
-				// expected an error, didn't get one
-				t.Errorf(getSecretMapErrFormat, notes, check.expectedErr.Error(), nil)
-			}
-			if check.expectedErr != nil && err != nil && err.Error() != check.expectedErr.Error() {
-				// expected an error, got the wrong one
-				t.Errorf(getSecretMapErrFormat, notes, check.expectedErr.Error(), err.Error())
-			}
+			checkErr(t, getSecretMapErrFormat, notes, check.expectedErr, err)
 			if !reflect.DeepEqual(check.expectedMap, gotMap) {
 				// expected a predefined map, got something else
 				t.Errorf(getSecretMapErrFormat, notes, check.expectedMap, gotMap)
@@ -1603,14 +1586,7 @@ func TestGetAllSecrets(t *testing.T) {
 				// expected no error, got one
 				t.Fatalf(getAllSecretsErrFormat, notes, nil, err)
 			}
-			if check.expectedErr != nil && err == nil {
-				// expected an error, didn't get one
-				t.Errorf(getAllSecretsErrFormat, notes, check.expectedErr.Error(), nil)
-			}
-			if check.expectedErr != nil && err != nil && err.Error() != check.expectedErr.Error() {
-				// expected an error, got the wrong one
-				t.Errorf(getAllSecretsErrFormat, notes, check.expectedErr.Error(), err.Error())
-			}
+			checkErr(t, getAllSecretsErrFormat, notes, check.expectedErr, err)
 			if !reflect.DeepEqual(check.expectedMap, gotMap) {
 				// expected a predefined map, got something else
 				t.Errorf(getAllSecretsErrFormat, notes, check.expectedMap, gotMap)

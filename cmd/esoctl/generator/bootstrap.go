@@ -199,23 +199,19 @@ func updateRegisterFile(rootDir string, cfg Config) error {
 		newLines = append(newLines, line)
 
 		// Add import after the last generator import
-		if !importAdded && strings.Contains(line, "\""+generatorImportPath) {
-			// Look ahead to see if next line is still an import or closing paren
-			if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == ")" {
-				newLines = append(newLines, importLine)
-				importAdded = true
-			}
+		// Look ahead to see if next line is still an import or closing paren
+		if !importAdded && strings.Contains(line, "\""+generatorImportPath) && nextLineIs(lines, i, ")") {
+			newLines = append(newLines, importLine)
+			importAdded = true
 		}
 
 		// Add register call after the last Register call
-		if !registerAdded && strings.Contains(line, "genv1alpha1.Register(") {
-			// Look ahead to see if next line is closing brace
-			if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "}" {
-				registerLine := fmt.Sprintf("\tgenv1alpha1.Register(%s.Kind(), %s.NewGenerator())",
-					cfg.PackageName, cfg.PackageName)
-				newLines = append(newLines, registerLine)
-				registerAdded = true
-			}
+		// Look ahead to see if next line is closing brace
+		if !registerAdded && strings.Contains(line, "genv1alpha1.Register(") && nextLineIs(lines, i, "}") {
+			registerLine := fmt.Sprintf("\tgenv1alpha1.Register(%s.Kind(), %s.NewGenerator())",
+				cfg.PackageName, cfg.PackageName)
+			newLines = append(newLines, registerLine)
+			registerAdded = true
 		}
 	}
 
@@ -229,6 +225,10 @@ func updateRegisterFile(rootDir string, cfg Config) error {
 
 	fmt.Printf("✓ Updated register file: %s\n", registerFile)
 	return nil
+}
+
+func nextLineIs(lines []string, i int, want string) bool {
+	return i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == want
 }
 
 func updateTypesClusterFile(rootDir string, cfg Config) error {
@@ -247,11 +247,32 @@ func updateTypesClusterFile(rootDir string, cfg Config) error {
 		return nil
 	}
 
-	lines := strings.Split(content, "\n")
-	newLines := make([]string, 0, len(lines)+2)
-	enumAdded := false
-	constAdded := false
-	specAdded := false
+	newLines, enumAdded, constAdded, specAdded := insertTypesClusterLines(strings.Split(content, "\n"), cfg)
+
+	if !enumAdded || !constAdded || !specAdded {
+		fmt.Printf("⚠ Warning: Could not fully update types_cluster.go. Please manually add:\n")
+		if !enumAdded {
+			fmt.Printf("   1. Add '%s' to the kubebuilder:validation:Enum annotation\n", cfg.GeneratorName)
+		}
+		if !constAdded {
+			fmt.Printf("   2. Add the const: %s GeneratorKind = \"%s\"\n", cfg.GeneratorKind, cfg.GeneratorName)
+		}
+		if !specAdded {
+			fmt.Printf("   3. Add to GeneratorSpec struct: %sSpec *%sSpec `json:\"%sSpec,omitempty\"`\n",
+				cfg.GeneratorName, cfg.GeneratorName, strings.ToLower(cfg.GeneratorName))
+		}
+	} else {
+		if err := os.WriteFile(filepath.Clean(typesClusterFile), []byte(strings.Join(newLines, "\n")), 0o600); err != nil {
+			return err
+		}
+		fmt.Printf("✓ Updated types_cluster.go\n")
+	}
+
+	return nil
+}
+
+func insertTypesClusterLines(lines []string, cfg Config) (newLines []string, enumAdded, constAdded, specAdded bool) {
+	newLines = make([]string, 0, len(lines)+2)
 
 	for i, line := range lines {
 		// Update the enum validation annotation
@@ -267,53 +288,30 @@ func updateTypesClusterFile(rootDir string, cfg Config) error {
 		newLines = append(newLines, line)
 
 		// Add const after the last GeneratorKind const
-		if !constAdded && strings.Contains(line, "GeneratorKind") && strings.Contains(line, "GeneratorKind = \"") {
-			// Look ahead to check if next line is closing paren
-			if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == ")" {
-				constLine := fmt.Sprintf("\t// %s represents a %s generator.",
-					cfg.GeneratorKind, strings.ToLower(cfg.GeneratorName))
-				newLines = append(newLines, constLine)
-				constValueLine := fmt.Sprintf("\t%s GeneratorKind = %q",
-					cfg.GeneratorKind, cfg.GeneratorName)
-				newLines = append(newLines, constValueLine)
-				constAdded = true
-			}
+		// Look ahead to check if next line is closing paren
+		if !constAdded && strings.Contains(line, "GeneratorKind") && strings.Contains(line, "GeneratorKind = \"") && nextLineIs(lines, i, ")") {
+			constLine := fmt.Sprintf("\t// %s represents a %s generator.",
+				cfg.GeneratorKind, strings.ToLower(cfg.GeneratorName))
+			newLines = append(newLines, constLine)
+			constValueLine := fmt.Sprintf("\t%s GeneratorKind = %q",
+				cfg.GeneratorKind, cfg.GeneratorName)
+			newLines = append(newLines, constValueLine)
+			constAdded = true
 		}
 
 		// Add spec field to GeneratorSpec struct
-		if !specAdded && strings.Contains(line, "Spec") && strings.Contains(line, "`json:") && strings.Contains(line, "omitempty") {
-			// Look ahead to check if next line is closing brace of the struct
-			if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "}" {
-				// Add the new spec field
-				jsonTag := strings.ToLower(cfg.GeneratorName) + "Spec"
-				specLine := fmt.Sprintf("\t%sSpec             *%sSpec             `json:\"%s,omitempty\"`",
-					cfg.GeneratorName, cfg.GeneratorName, jsonTag)
-				newLines = append(newLines, specLine)
-				specAdded = true
-			}
+		// Look ahead to check if next line is closing brace of the struct
+		if !specAdded && strings.Contains(line, "Spec") && strings.Contains(line, "`json:") && strings.Contains(line, "omitempty") && nextLineIs(lines, i, "}") {
+			// Add the new spec field
+			jsonTag := strings.ToLower(cfg.GeneratorName) + "Spec"
+			specLine := fmt.Sprintf("\t%sSpec             *%sSpec             `json:\"%s,omitempty\"`",
+				cfg.GeneratorName, cfg.GeneratorName, jsonTag)
+			newLines = append(newLines, specLine)
+			specAdded = true
 		}
 	}
 
-	if !enumAdded || !constAdded || !specAdded {
-		fmt.Printf("⚠ Warning: Could not fully update types_cluster.go. Please manually add:\n")
-		if !enumAdded {
-			fmt.Printf("   1. Add '%s' to the kubebuilder:validation:Enum annotation\n", cfg.GeneratorName)
-		}
-		if !constAdded {
-			fmt.Printf("   2. Add the const: %s GeneratorKind = \"%s\"\n", cfg.GeneratorKind, cfg.GeneratorName)
-		}
-		if !specAdded {
-			fmt.Printf("   3. Add to GeneratorSpec struct: %sSpec *%sSpec `json:\"%sSpec,omitempty\"`\n",
-				cfg.GeneratorName, cfg.GeneratorName, strings.ToLower(cfg.GeneratorName))
-		}
-	} else {
-		if err := os.WriteFile(filepath.Clean(typesClusterFile), []byte(strings.Join(newLines, "\n")), 0o600); err != nil { //nolint:gosec // paths are constructed internally
-			return err
-		}
-		fmt.Printf("✓ Updated types_cluster.go\n")
-	}
-
-	return nil
+	return newLines, enumAdded, constAdded, specAdded
 }
 
 func updateMainGoMod(rootDir string, cfg Config) error {
@@ -356,12 +354,10 @@ func updateMainGoMod(rootDir string, cfg Config) error {
 		newLines = append(newLines, line)
 
 		// If this was the last generator and we haven't added yet, add after it
-		if i == lastGeneratorIdx && !added && lastGeneratorIdx != -1 {
-			// Check if next line is NOT a generator (meaning this is the last one)
-			if i+1 >= len(lines) || !strings.Contains(lines[i+1], generatorImportPath) {
-				newLines = append(newLines, replaceLine)
-				added = true
-			}
+		// Check if next line is NOT a generator (meaning this is the last one)
+		if i == lastGeneratorIdx && !added && lastGeneratorIdx != -1 && (i+1 >= len(lines) || !strings.Contains(lines[i+1], generatorImportPath)) {
+			newLines = append(newLines, replaceLine)
+			added = true
 		}
 	}
 
@@ -412,18 +408,22 @@ func updateResolverFile(rootDir string, cfg Config) error {
 		return nil
 	}
 
-	// Create the case statement to add
+	// Create the case statement to add, and the function it calls
 	caseBlock := fmt.Sprintf(`	case genv1alpha1.GeneratorKind%s:
-		if gen.Spec.Generator.%sSpec == nil {
-			return nil, fmt.Errorf("when kind is %%s, %sSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.%s{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-				Kind:       genv1alpha1.%sKind,
-			},
-			Spec: *gen.Spec.Generator.%sSpec,
-		}, nil`,
+		return virtual%s(gen)`,
+		cfg.GeneratorName, cfg.GeneratorName)
+	funcBlock := fmt.Sprintf(`
+func virtual%s(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.%sSpec == nil {
+		return nil, fmt.Errorf("when kind is %%s, %sSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.%s{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.%sKind,
+		Spec:       *gen.Spec.Generator.%sSpec,
+	}, nil
+}
+`,
 		cfg.GeneratorName, cfg.GeneratorName, cfg.GeneratorName,
 		cfg.GeneratorName, cfg.GeneratorName, cfg.GeneratorName)
 
@@ -445,7 +445,7 @@ func updateResolverFile(rootDir string, cfg Config) error {
 		return fmt.Errorf("could not find default case in resolver file")
 	}
 
-	if err := os.WriteFile(filepath.Clean(resolverFile), []byte(strings.Join(newLines, "\n")), 0o600); err != nil { //nolint:gosec // paths are constructed internally
+	if err := os.WriteFile(filepath.Clean(resolverFile), []byte(strings.Join(newLines, "\n")+funcBlock), 0o600); err != nil { //nolint:gosec // paths are constructed internally
 		return err
 	}
 
@@ -469,38 +469,7 @@ func updateRegisterKindFile(rootDir string, cfg Config) error {
 		return nil
 	}
 
-	lines := strings.Split(content, "\n")
-	newLines := make([]string, 0, len(lines)+4)
-	kindAdded := false
-	schemeAdded := false
-
-	for i, line := range lines {
-		newLines = append(newLines, line)
-
-		// Add Kind constant before closing paren of var block
-		if !kindAdded && strings.Contains(line, "Kind = reflect.TypeOf(") && strings.Contains(line, "{}).Name()") {
-			// Look ahead to see if next line is closing paren
-			if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == ")" {
-				// Add blank line and then the new kind
-				newLines = append(newLines, "")
-				kindComment := fmt.Sprintf("\t// %sKind is the kind name for %s resource.", cfg.GeneratorName, cfg.GeneratorName)
-				newLines = append(newLines, kindComment)
-				kindLine := fmt.Sprintf("\t%sKind = reflect.TypeOf(%s{}).Name()", cfg.GeneratorName, cfg.GeneratorName)
-				newLines = append(newLines, kindLine)
-				kindAdded = true
-			}
-		}
-
-		// Add SchemeBuilder.Register call before closing brace of init function
-		if !schemeAdded && strings.Contains(line, "SchemeBuilder.Register(&") && strings.Contains(line, "List{})") {
-			// Look ahead to see if next line is closing brace
-			if i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "}" {
-				registerLine := fmt.Sprintf("\tSchemeBuilder.Register(&%s{}, &%sList{})", cfg.GeneratorName, cfg.GeneratorName)
-				newLines = append(newLines, registerLine)
-				schemeAdded = true
-			}
-		}
-	}
+	newLines, kindAdded, schemeAdded := insertRegisterKindLines(strings.Split(content, "\n"), cfg)
 
 	if !kindAdded || !schemeAdded {
 		fmt.Printf("⚠ Warning: Could not fully update register.go. Please manually add:\n")
@@ -511,13 +480,43 @@ func updateRegisterKindFile(rootDir string, cfg Config) error {
 			fmt.Printf("   2. Add SchemeBuilder registration: SchemeBuilder.Register(&%s{}, &%sList{})\n", cfg.GeneratorName, cfg.GeneratorName)
 		}
 	} else {
-		if err := os.WriteFile(filepath.Clean(registerFile), []byte(strings.Join(newLines, "\n")), 0o600); err != nil { //nolint:gosec // paths are constructed internally
+		if err := os.WriteFile(filepath.Clean(registerFile), []byte(strings.Join(newLines, "\n")), 0o600); err != nil {
 			return err
 		}
 		fmt.Printf("✓ Updated register.go\n")
 	}
 
 	return nil
+}
+
+func insertRegisterKindLines(lines []string, cfg Config) (newLines []string, kindAdded, schemeAdded bool) {
+	newLines = make([]string, 0, len(lines)+4)
+
+	for i, line := range lines {
+		newLines = append(newLines, line)
+
+		// Add Kind constant before closing paren of var block
+		// Look ahead to see if next line is closing paren
+		if !kindAdded && strings.Contains(line, "Kind = reflect.TypeOf(") && strings.Contains(line, "{}).Name()") && nextLineIs(lines, i, ")") {
+			// Add blank line and then the new kind
+			newLines = append(newLines, "")
+			kindComment := fmt.Sprintf("\t// %sKind is the kind name for %s resource.", cfg.GeneratorName, cfg.GeneratorName)
+			newLines = append(newLines, kindComment)
+			kindLine := fmt.Sprintf("\t%sKind = reflect.TypeOf(%s{}).Name()", cfg.GeneratorName, cfg.GeneratorName)
+			newLines = append(newLines, kindLine)
+			kindAdded = true
+		}
+
+		// Add SchemeBuilder.Register call before closing brace of init function
+		// Look ahead to see if next line is closing brace
+		if !schemeAdded && strings.Contains(line, "SchemeBuilder.Register(&") && strings.Contains(line, "List{})") && nextLineIs(lines, i, "}") {
+			registerLine := fmt.Sprintf("\tSchemeBuilder.Register(&%s{}, &%sList{})", cfg.GeneratorName, cfg.GeneratorName)
+			newLines = append(newLines, registerLine)
+			schemeAdded = true
+		}
+	}
+
+	return newLines, kindAdded, schemeAdded
 }
 
 func updateExternalSecretGeneratorRef(rootDir string, cfg Config) error {

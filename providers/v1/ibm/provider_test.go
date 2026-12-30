@@ -756,15 +756,17 @@ func TestIBMSecretManagerGetSecret(t *testing.T) {
 		})
 	}
 
-	t.Run("missing secrets return NoSecretErr", func(t *testing.T) {
-		ibm := &providerIBM{IBMClient: fakesm.NewInMemoryClient(nil)}
-		for _, key := range []string{"default/arbitrary/missing", "kv/" + secretUUID} {
-			_, err := ibm.GetSecret(t.Context(), esv1.ExternalSecretDataRemoteRef{Key: key})
-			if !errors.Is(err, esv1.NoSecretErr) {
-				t.Errorf("GetSecret(%s): expected NoSecretErr, got %v", key, err)
-			}
+	t.Run("missing secrets return NoSecretErr", testGetSecretMissing)
+}
+
+func testGetSecretMissing(t *testing.T) {
+	ibm := &providerIBM{IBMClient: fakesm.NewInMemoryClient(nil)}
+	for _, key := range []string{"default/arbitrary/missing", "kv/" + secretUUID} {
+		_, err := ibm.GetSecret(t.Context(), esv1.ExternalSecretDataRemoteRef{Key: key})
+		if !errors.Is(err, esv1.NoSecretErr) {
+			t.Errorf("GetSecret(%s): expected NoSecretErr, got %v", key, err)
 		}
-	})
+	}
 }
 
 func TestGetSecretMap(t *testing.T) {
@@ -1446,19 +1448,7 @@ func TestGetSecretMap(t *testing.T) {
 			}
 			if err == nil && !reflect.DeepEqual(out, v.expectedData) {
 				// Add some debug logs because t.Errorf is hard to debug at a glance.
-				for k, val := range out {
-					if val2, ok := v.expectedData[k]; !ok {
-						t.Logf("%s was not in expected data\n", k)
-					} else if !bytes.Equal(val2, val) {
-						fmt.Printf("%s did not equal expected value: %s\n", string(val), string(val2))
-					}
-				}
-
-				for k := range v.expectedData {
-					if _, ok := out[k]; !ok {
-						t.Logf("%s expected key was not in out\n", k)
-					}
-				}
+				logSecretDataDiff(t, out, v.expectedData)
 				t.Errorf("unexpected secret data: expected:\n%+v\ngot:\n%+v", v.expectedData, out)
 			}
 		})
@@ -1471,6 +1461,23 @@ func TestGetSecretMap(t *testing.T) {
 			t.Errorf("expected NoSecretErr, got %v", err)
 		}
 	})
+}
+
+func logSecretDataDiff(t *testing.T, out, expectedData map[string][]byte) {
+	t.Helper()
+	for k, val := range out {
+		if val2, ok := expectedData[k]; !ok {
+			t.Logf("%s was not in expected data\n", k)
+		} else if !bytes.Equal(val2, val) {
+			fmt.Printf("%s did not equal expected value: %s\n", string(val), string(val2))
+		}
+	}
+
+	for k := range expectedData {
+		if _, ok := out[k]; !ok {
+			t.Logf("%s expected key was not in out\n", k)
+		}
+	}
 }
 
 func TestValidRetryInput(t *testing.T) {

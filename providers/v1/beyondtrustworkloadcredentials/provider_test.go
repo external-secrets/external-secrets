@@ -247,13 +247,7 @@ func TestGetSecret(t *testing.T) {
 
 			// assert error
 
-			if tc.expectedError == nil && err != nil {
-				t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
-			}
-
-			if tc.expectedError != nil && !ErrorContains(err, *tc.expectedError) {
-				t.Errorf("[%d] unexpected error: expected %q, got %q", i, *tc.expectedError, err)
-			}
+			assertExpectedError(t, i, tc.expectedError, err)
 
 			// assert response
 
@@ -276,6 +270,18 @@ func ErrorContains(out error, want string) bool {
 		return false
 	}
 	return strings.Contains(out.Error(), want)
+}
+
+func assertExpectedError(t *testing.T, i int, expectedError *string, err error) {
+	t.Helper()
+
+	if expectedError == nil && err != nil {
+		t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
+	}
+
+	if expectedError != nil && !ErrorContains(err, *expectedError) {
+		t.Errorf("[%d] unexpected error: expected %q, got %q", i, *expectedError, err)
+	}
 }
 
 func TestGetAllSecrets(t *testing.T) {
@@ -530,13 +536,7 @@ func TestGetAllSecrets(t *testing.T) {
 
 			// assert error
 
-			if tc.expectedError == nil && err != nil {
-				t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
-			}
-
-			if tc.expectedError != nil && !ErrorContains(err, *tc.expectedError) {
-				t.Errorf("[%d] unexpected error: expected %q, got %q", i, *tc.expectedError, err)
-			}
+			assertExpectedError(t, i, tc.expectedError, err)
 
 			// assert response
 
@@ -640,13 +640,7 @@ func TestGetSecretMap(t *testing.T) {
 			out, err := c.GetSecretMap(context.Background(), tc.remoteRef)
 
 			// assert error
-			if tc.expectedError == nil && err != nil {
-				t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
-			}
-
-			if tc.expectedError != nil && !ErrorContains(err, *tc.expectedError) {
-				t.Errorf("[%d] unexpected error: expected %q, got %q", i, *tc.expectedError, err)
-			}
+			assertExpectedError(t, i, tc.expectedError, err)
 
 			// For happy path tests with complex types, just verify no error and non-nil response
 			if i < 2 && tc.expectedError == nil {

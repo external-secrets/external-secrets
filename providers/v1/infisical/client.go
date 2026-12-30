@@ -191,7 +191,10 @@ func (p *Provider) GetAllSecrets(_ context.Context, ref esv1.ExternalSecretFind)
 	if err != nil {
 		return nil, err
 	}
+	return selectSecrets(secrets, matcher, tagSlugs, metadata)
+}
 
+func selectSecrets(secrets []models.Secret, matcher *find.Matcher, tagSlugs []string, metadata map[string]string) (map[string][]byte, error) {
 	selected := make(map[string][]byte, len(secrets))
 	selectedPaths := make(map[string]string, len(secrets))
 	for _, secret := range secrets {

@@ -334,15 +334,8 @@ func (a *Azure) ValidateStore(store esv1.GenericStore) (admission.Warnings, erro
 		return nil, errors.New(errInvalidAzureProv)
 	}
 	if p.AuthSecretRef != nil {
-		if p.AuthSecretRef.ClientID != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, *p.AuthSecretRef.ClientID); err != nil {
-				return nil, fmt.Errorf(errInvalidSecRefClientID, err)
-			}
-		}
-		if p.AuthSecretRef.ClientSecret != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, *p.AuthSecretRef.ClientSecret); err != nil {
-				return nil, fmt.Errorf(errInvalidSecRefClientSecret, err)
-			}
+		if err := validateAuthSecretRef(store, p.AuthSecretRef); err != nil {
+			return nil, err
 		}
 	}
 	if p.ServiceAccountRef != nil {
@@ -351,20 +344,38 @@ func (a *Azure) ValidateStore(store esv1.GenericStore) (admission.Warnings, erro
 		}
 	}
 
+	return nil, validateCustomCloudConfig(p)
+}
+
+func validateAuthSecretRef(store esv1.GenericStore, ref *esv1.AzureKVAuth) error {
+	if ref.ClientID != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *ref.ClientID); err != nil {
+			return fmt.Errorf(errInvalidSecRefClientID, err)
+		}
+	}
+	if ref.ClientSecret != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *ref.ClientSecret); err != nil {
+			return fmt.Errorf(errInvalidSecRefClientSecret, err)
+		}
+	}
+	return nil
+}
+
+func validateCustomCloudConfig(p *esv1.AzureKVProvider) error {
 	if p.CustomCloudConfig != nil {
 		if !ptr.ToBool(p.UseAzureSDK) {
-			return nil, errors.New("CustomCloudConfig requires UseAzureSDK to be set to true - the legacy SDK does not support custom clouds")
+			return errors.New("CustomCloudConfig requires UseAzureSDK to be set to true - the legacy SDK does not support custom clouds")
 		}
 		if p.CustomCloudConfig.ActiveDirectoryEndpoint == "" {
-			return nil, errors.New("activeDirectoryEndpoint is required in CustomCloudConfig")
+			return errors.New("activeDirectoryEndpoint is required in CustomCloudConfig")
 		}
 	}
 
 	if p.EnvironmentType == esv1.AzureEnvironmentAzureStackCloud && p.CustomCloudConfig == nil {
-		return nil, errors.New("CustomCloudConfig is required when EnvironmentType is AzureStackCloud")
+		return errors.New("CustomCloudConfig is required when EnvironmentType is AzureStackCloud")
 	}
 
-	return nil, nil
+	return nil
 }
 
 func canDelete(tags map[string]*string, err error) (bool, error) {
@@ -795,6 +806,10 @@ func (a *Azure) PushSecret(ctx context.Context, secret *corev1.Secret, data esv1
 	}
 
 	objectType, secretName := getObjType(esv1.ExternalSecretDataRemoteRef{Key: data.GetRemoteKey()})
+	return a.setKeyVaultObject(ctx, objectType, secretName, value, expires, contentType, tags)
+}
+
+func (a *Azure) setKeyVaultObject(ctx context.Context, objectType, secretName string, value []byte, expires *date.UnixTime, contentType *string, tags map[string]string) error {
 	switch objectType {
 	case defaultObjType:
 		if a.useNewSDK() {
@@ -927,22 +942,20 @@ func getSecretTag(tags map[string]*string, property string) ([]byte, error) {
 	}
 
 	idx := strings.Index(property, ".")
-	if idx < 0 {
+	if idx <= 0 {
 		return nil, fmt.Errorf(errTagNotExist, property)
 	}
 
-	if idx > 0 {
-		tagName := property[0:idx]
-		if val, exist := tags[tagName]; exist {
-			if val == nil {
-				return nil, nil
-			}
-			key := strings.Replace(property, tagName+".", "", 1)
-			return getProperty(*val, key, property)
-		}
+	tagName := property[0:idx]
+	val, exist := tags[tagName]
+	if !exist {
+		return nil, fmt.Errorf(errTagNotExist, property)
 	}
-
-	return nil, fmt.Errorf(errTagNotExist, property)
+	if val == nil {
+		return nil, nil
+	}
+	key := strings.Replace(property, tagName+".", "", 1)
+	return getProperty(*val, key, property)
 }
 
 // Retrieves a property value if specified and the secret value if not.
@@ -1111,22 +1124,7 @@ func (a *Azure) authorizerForWorkloadIdentity(ctx context.Context, tokenProvider
 	// They are set by the azure workload identity webhook
 	// by adding the label `azure.workload.identity/use: "true"` to the external-secrets pod
 	if a.provider.ServiceAccountRef == nil {
-		clientID := os.Getenv("AZURE_CLIENT_ID")
-		tenantID := os.Getenv("AZURE_TENANT_ID")
-		tokenFilePath := os.Getenv("AZURE_FEDERATED_TOKEN_FILE")
-		if clientID == "" || tenantID == "" || tokenFilePath == "" {
-			return nil, errors.New(errMissingWorkloadEnvVars)
-		}
-		// The webhook-provided path is the intended token file; its location is configurable.
-		token, err := os.ReadFile(filepath.Clean(tokenFilePath)) //nolint:gosec // G703: AZURE_FEDERATED_TOKEN_FILE is a trusted pod environment setting
-		if err != nil {
-			return nil, fmt.Errorf(errReadTokenFile, tokenFilePath, err)
-		}
-		tp, err := tokenProvider(ctx, string(token), clientID, tenantID, aadEndpoint, kvResource)
-		if err != nil {
-			return nil, err
-		}
-		return autorest.NewBearerAuthorizer(tp), nil
+		return authorizerFromWorkloadIdentityEnv(ctx, tokenProvider, aadEndpoint, kvResource)
 	}
 	ns := a.namespace
 	if a.store.GetKind() == esv1.ClusterSecretStoreKind && a.provider.ServiceAccountRef.Namespace != nil {
@@ -1140,76 +1138,13 @@ func (a *Azure) authorizerForWorkloadIdentity(ctx context.Context, tokenProvider
 	if err != nil {
 		return nil, err
 	}
-	// Extract clientID
-	var clientID string
-	// First check if AuthSecretRef is set and clientID can be fetched from there
-	if a.provider.AuthSecretRef != nil {
-		if a.provider.AuthSecretRef.ClientID == nil {
-			return nil, errors.New(errMissingClientIDSecret)
-		}
-		clientID, err = resolvers.SecretKeyRef(
-			ctx,
-			a.crClient,
-			a.store.GetKind(),
-			a.namespace, a.provider.AuthSecretRef.ClientID)
-		if err != nil {
-			return nil, err
-		}
+	clientID, err := a.workloadIdentityClientID(ctx, sa.ObjectMeta.Annotations)
+	if err != nil {
+		return nil, err
 	}
-	// If AuthSecretRef is not set, use default (Service Account) implementation
-	// Try to get clientID from Annotations
-	if len(sa.ObjectMeta.Annotations) > 0 {
-		if val, found := sa.ObjectMeta.Annotations[AnnotationClientID]; found {
-			// If clientID is defined in both Annotations and AuthSecretRef, return an error
-			if clientID != "" {
-				return nil, errors.New(errMultipleClientID)
-			}
-			clientID = val
-		}
-	}
-	// Return an error if clientID is still empty
-	if clientID == "" {
-		return nil, fmt.Errorf(errMissingClient, AnnotationClientID)
-	}
-	// Extract tenantID
-	var tenantID string
-	// First check if AuthSecretRef is set and tenantID can be fetched from there
-	if a.provider.AuthSecretRef != nil {
-		// We may want to set tenantID explicitly in the `spec.provider.azurekv` section of the SecretStore object
-		// So that is okay if it is not there
-		if a.provider.AuthSecretRef.TenantID != nil {
-			tenantID, err = resolvers.SecretKeyRef(
-				ctx,
-				a.crClient,
-				a.store.GetKind(),
-				a.namespace, a.provider.AuthSecretRef.TenantID)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	// Check if spec.provider.azurekv.tenantID is set
-	if tenantID == "" && a.provider.TenantID != nil {
-		tenantID = *a.provider.TenantID
-	}
-	// Try to get tenantID from Annotations first. Default implementation.
-	if len(sa.ObjectMeta.Annotations) > 0 {
-		if val, found := sa.ObjectMeta.Annotations[AnnotationTenantID]; found {
-			// If tenantID is defined in both Annotations and AuthSecretRef, return an error
-			if tenantID != "" {
-				return nil, errors.New(errMultipleTenantID)
-			}
-			tenantID = val
-		}
-	}
-	// Fallback: use the AZURE_TENANT_ID env var which is set by the azure workload identity webhook
-	// https://azure.github.io/azure-workload-identity/docs/topics/service-account-labels-and-annotations.html#service-account
-	if tenantID == "" {
-		tenantID = os.Getenv("AZURE_TENANT_ID")
-	}
-	// Return an error if tenantID is still empty
-	if tenantID == "" {
-		return nil, errors.New(errMissingTenant)
+	tenantID, err := a.workloadIdentityTenantID(ctx, sa.ObjectMeta.Annotations)
+	if err != nil {
+		return nil, err
 	}
 	audiences := []string{AzureDefaultAudience}
 	if len(a.provider.ServiceAccountRef.Audiences) > 0 {
@@ -1226,6 +1161,104 @@ func (a *Azure) authorizerForWorkloadIdentity(ctx context.Context, tokenProvider
 		return nil, err
 	}
 	return autorest.NewBearerAuthorizer(tp), nil
+}
+
+func authorizerFromWorkloadIdentityEnv(ctx context.Context, tokenProvider tokenProviderFunc, aadEndpoint, kvResource string) (autorest.Authorizer, error) {
+	clientID := os.Getenv("AZURE_CLIENT_ID")
+	tenantID := os.Getenv("AZURE_TENANT_ID")
+	tokenFilePath := os.Getenv("AZURE_FEDERATED_TOKEN_FILE")
+	if clientID == "" || tenantID == "" || tokenFilePath == "" {
+		return nil, errors.New(errMissingWorkloadEnvVars)
+	}
+	// The webhook-provided path is the intended token file; its location is configurable.
+	token, err := os.ReadFile(filepath.Clean(tokenFilePath)) //nolint:gosec // G703: AZURE_FEDERATED_TOKEN_FILE is a trusted pod environment setting
+	if err != nil {
+		return nil, fmt.Errorf(errReadTokenFile, tokenFilePath, err)
+	}
+	tp, err := tokenProvider(ctx, string(token), clientID, tenantID, aadEndpoint, kvResource)
+	if err != nil {
+		return nil, err
+	}
+	return autorest.NewBearerAuthorizer(tp), nil
+}
+
+func (a *Azure) workloadIdentityClientID(ctx context.Context, annotations map[string]string) (string, error) {
+	// Extract clientID
+	var clientID string
+	var err error
+	// First check if AuthSecretRef is set and clientID can be fetched from there
+	if a.provider.AuthSecretRef != nil {
+		if a.provider.AuthSecretRef.ClientID == nil {
+			return "", errors.New(errMissingClientIDSecret)
+		}
+		clientID, err = resolvers.SecretKeyRef(
+			ctx,
+			a.crClient,
+			a.store.GetKind(),
+			a.namespace, a.provider.AuthSecretRef.ClientID)
+		if err != nil {
+			return "", err
+		}
+	}
+	// If AuthSecretRef is not set, use default (Service Account) implementation
+	// Try to get clientID from Annotations
+	if len(annotations) > 0 {
+		if val, found := annotations[AnnotationClientID]; found {
+			// If clientID is defined in both Annotations and AuthSecretRef, return an error
+			if clientID != "" {
+				return "", errors.New(errMultipleClientID)
+			}
+			clientID = val
+		}
+	}
+	// Return an error if clientID is still empty
+	if clientID == "" {
+		return "", fmt.Errorf(errMissingClient, AnnotationClientID)
+	}
+	return clientID, nil
+}
+
+func (a *Azure) workloadIdentityTenantID(ctx context.Context, annotations map[string]string) (string, error) {
+	// Extract tenantID
+	var tenantID string
+	var err error
+	// First check if AuthSecretRef is set and tenantID can be fetched from there
+	// We may want to set tenantID explicitly in the `spec.provider.azurekv` section of the SecretStore object
+	// So that is okay if it is not there
+	if a.provider.AuthSecretRef != nil && a.provider.AuthSecretRef.TenantID != nil {
+		tenantID, err = resolvers.SecretKeyRef(
+			ctx,
+			a.crClient,
+			a.store.GetKind(),
+			a.namespace, a.provider.AuthSecretRef.TenantID)
+		if err != nil {
+			return "", err
+		}
+	}
+	// Check if spec.provider.azurekv.tenantID is set
+	if tenantID == "" && a.provider.TenantID != nil {
+		tenantID = *a.provider.TenantID
+	}
+	// Try to get tenantID from Annotations first. Default implementation.
+	if len(annotations) > 0 {
+		if val, found := annotations[AnnotationTenantID]; found {
+			// If tenantID is defined in both Annotations and AuthSecretRef, return an error
+			if tenantID != "" {
+				return "", errors.New(errMultipleTenantID)
+			}
+			tenantID = val
+		}
+	}
+	// Fallback: use the AZURE_TENANT_ID env var which is set by the azure workload identity webhook
+	// https://azure.github.io/azure-workload-identity/docs/topics/service-account-labels-and-annotations.html#service-account
+	if tenantID == "" {
+		tenantID = os.Getenv("AZURE_TENANT_ID")
+	}
+	// Return an error if tenantID is still empty
+	if tenantID == "" {
+		return "", errors.New(errMissingTenant)
+	}
+	return tenantID, nil
 }
 
 // FetchSAToken retrieves a service account token from Kubernetes with the specified audiences.

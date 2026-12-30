@@ -69,16 +69,14 @@ func TestShouldSkipUnmanagedStoreAfterClusterStore(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			es := &esv1.ExternalSecret{Spec: esv1.ExternalSecretSpec{SecretStoreRef: tt.top}}
-			if tt.source != nil {
-				if tt.dataFrom {
-					es.Spec.DataFrom = []esv1.ExternalSecretDataFromRemoteRef{{
-						SourceRef: &esv1.StoreGeneratorSourceRef{SecretStoreRef: tt.source},
-					}}
-				} else {
-					es.Spec.Data = []esv1.ExternalSecretData{{
-						SourceRef: &esv1.StoreSourceRef{SecretStoreRef: *tt.source},
-					}}
-				}
+			if tt.source != nil && tt.dataFrom {
+				es.Spec.DataFrom = []esv1.ExternalSecretDataFromRemoteRef{{
+					SourceRef: &esv1.StoreGeneratorSourceRef{SecretStoreRef: tt.source},
+				}}
+			} else if tt.source != nil {
+				es.Spec.Data = []esv1.ExternalSecretData{{
+					SourceRef: &esv1.StoreSourceRef{SecretStoreRef: *tt.source},
+				}}
 			}
 
 			r := &Reconciler{Client: kube, ControllerClass: "my-eso", ClusterSecretStoreEnabled: !tt.clusterDisabled}

@@ -216,14 +216,7 @@ func TestGetAllSecrets(t *testing.T) {
 
 			got, err := client.GetAllSecrets(ctx, tc.ref)
 			if err != nil {
-				if tc.expectedErr == "" {
-					t.Fatalf("failed to call GetAllSecrets: %v", err)
-				}
-
-				if !strings.Contains(err.Error(), tc.expectedErr) {
-					t.Fatalf("%q expected to contain substring %q", err.Error(), tc.expectedErr)
-				}
-
+				assertGetAllSecretsErr(t, err, tc.expectedErr)
 				return
 			}
 
@@ -235,6 +228,17 @@ func TestGetAllSecrets(t *testing.T) {
 				t.Fatalf("(-got, +want)\n%s", diff)
 			}
 		})
+	}
+}
+
+func assertGetAllSecretsErr(t *testing.T, err error, expectedErr string) {
+	t.Helper()
+	if expectedErr == "" {
+		t.Fatalf("failed to call GetAllSecrets: %v", err)
+	}
+
+	if !strings.Contains(err.Error(), expectedErr) {
+		t.Fatalf("%q expected to contain substring %q", err.Error(), expectedErr)
 	}
 }
 

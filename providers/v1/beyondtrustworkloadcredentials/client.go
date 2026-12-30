@@ -171,59 +171,8 @@ func (c *Client) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecretFind)
 	}
 
 	for _, item := range secretsList {
-		// item.Path may be a full path; split to derive folder/name as the API expects
-		dir, itemName := path.Split(item.Path)
-		dir = strings.TrimSuffix(dir, "/")
-		itemFolderPath := folderPath
-		if dir != "" {
-			itemFolderPath = dir
-		}
-
-		if nameRe != nil {
-			if !nameRe.MatchString(itemName) {
-				continue
-			}
-		}
-
-		// Fetch the full secret for this matched item
-		fullSecret, err := c.beyondtrustWorkloadCredentialsClient.GetSecret(ctx, itemName, &itemFolderPath)
-		if err != nil {
-			// In name-regex listing, skip missing items instead of failing the entire operation
-			var apiErr *httpclient.APIError
-			if errors.As(err, &apiErr) && apiErr.StatusCode == 404 {
-				continue
-			}
-			return nil, fmt.Errorf("failed to get secret at path %q: %w", path.Join(itemFolderPath, itemName), err)
-		}
-		if fullSecret == nil || fullSecret.Secret == nil {
-			// Skip empty/missing entries in list mode
-			continue
-		}
-
-		// Filter by tags if specified (all tags must match)
-		if ref.Tags != nil && len(ref.Tags) > 0 {
-			if fullSecret.Metadata == nil || !matchTags(fullSecret.Metadata.Tags, ref.Tags) {
-				continue
-			}
-		}
-
-		// Add each property in the secret namespaced by the secret path to avoid key collisions
-		// across secrets that share inner property names.
-		for k, v := range fullSecret.Secret {
-			key := item.Path + "/" + k
-			switch val := v.(type) {
-			case string:
-				result[key] = []byte(val)
-			case []byte:
-				result[key] = val
-			default:
-				// non-string: marshal to JSON to preserve structure
-				b, err := json.Marshal(val)
-				if err != nil {
-					return nil, fmt.Errorf("failed to marshal secret value for key %q: %w", key, err)
-				}
-				result[key] = b
-			}
+		if err := c.addListedSecret(ctx, result, item.Path, folderPath, nameRe, ref.Tags); err != nil {
+			return nil, err
 		}
 	}
 
@@ -233,6 +182,69 @@ func (c *Client) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecretFind)
 	}
 
 	return result, nil
+}
+
+// addListedSecret fetches the listed secret and adds its properties to result, unless a filter excludes it.
+func (c *Client) addListedSecret(ctx context.Context, result map[string][]byte, itemPath, folderPath string, nameRe *regexp.Regexp, tags map[string]string) error {
+	// item.Path may be a full path; split to derive folder/name as the API expects
+	dir, itemName := path.Split(itemPath)
+	dir = strings.TrimSuffix(dir, "/")
+	itemFolderPath := folderPath
+	if dir != "" {
+		itemFolderPath = dir
+	}
+
+	if nameRe != nil {
+		if !nameRe.MatchString(itemName) {
+			return nil
+		}
+	}
+
+	// Fetch the full secret for this matched item
+	fullSecret, err := c.beyondtrustWorkloadCredentialsClient.GetSecret(ctx, itemName, &itemFolderPath)
+	if err != nil {
+		// In name-regex listing, skip missing items instead of failing the entire operation
+		var apiErr *httpclient.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == 404 {
+			return nil
+		}
+		return fmt.Errorf("failed to get secret at path %q: %w", path.Join(itemFolderPath, itemName), err)
+	}
+	if fullSecret == nil || fullSecret.Secret == nil {
+		// Skip empty/missing entries in list mode
+		return nil
+	}
+
+	// Filter by tags if specified (all tags must match)
+	if tags != nil && len(tags) > 0 {
+		if fullSecret.Metadata == nil || !matchTags(fullSecret.Metadata.Tags, tags) {
+			return nil
+		}
+	}
+
+	return addSecretProperties(result, itemPath, fullSecret.Secret)
+}
+
+func addSecretProperties(result map[string][]byte, itemPath string, secret map[string]any) error {
+	// Add each property in the secret namespaced by the secret path to avoid key collisions
+	// across secrets that share inner property names.
+	for k, v := range secret {
+		key := itemPath + "/" + k
+		switch val := v.(type) {
+		case string:
+			result[key] = []byte(val)
+		case []byte:
+			result[key] = val
+		default:
+			// non-string: marshal to JSON to preserve structure
+			b, err := json.Marshal(val)
+			if err != nil {
+				return fmt.Errorf("failed to marshal secret value for key %q: %w", key, err)
+			}
+			result[key] = b
+		}
+	}
+	return nil
 }
 
 // GetSecretMap returns multiple k/v pairs from the BeyondTrust Secrets provider as separate keys.

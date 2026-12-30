@@ -231,74 +231,79 @@ func TestBeyondtrustWorkloadCredentialsDynamicSecretGenerator(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			// Create client factory function with mock setup
-			newClientFn := func(server, token string) (btwcutil.Client, error) {
-				client := &fake.BeyondtrustWorkloadCredentialsClient{}
-				client.WithValues(context.Background(), nil, nil, nil, nil, nil, nil)
-
-				// Set up the generate mock if provided
-				if tc.args.generateMock != nil {
-					client.WithGenerateDynamicSecret(tc.args.generateMock)
-				}
-
-				return client, nil
-			}
-
-			if tc.args.btsClientFn != nil {
-				// If a custom client function is provided, wrap it to add the generate mock
-				customFn := tc.args.btsClientFn
-				newClientFn = func(server, token string) (btwcutil.Client, error) {
-					client, err := customFn(server, token)
-					if err != nil {
-						return nil, err
-					}
-
-					// If it's a fake client, set up the generate mock
-					if fakeClient, ok := client.(*fake.BeyondtrustWorkloadCredentialsClient); ok && tc.args.generateMock != nil {
-						fakeClient.WithGenerateDynamicSecret(tc.args.generateMock)
-					}
-
-					return client, nil
-				}
-			}
-
 			// Create generator with injected client factory
 			gen := &Generator{
-				NewBeyondtrustWorkloadCredentialsClient: newClientFn,
+				NewBeyondtrustWorkloadCredentialsClient: clientFactory(tc.args),
 			}
 
 			// Call gen.Generate() for all test cases
 			val, _, err := gen.Generate(context.Background(), tc.args.jsonSpec, tc.args.kube, namespace)
 
 			// Assertions
-			if tc.want.err != nil {
-				if err != nil {
-					if diff := cmp.Diff(tc.want.err.Error(), err.Error()); diff != "" {
-						t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): -want error, +got error:\n%s", tc.reason, diff)
-					}
-				} else {
-					t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): -want error, +got val:\n%v", tc.reason, val)
-				}
-			} else if tc.want.partialVal != nil {
-				// Success case: expect no error
-				if err != nil {
-					t.Fatalf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): unexpected error: expected nil, got %v", tc.reason, err)
-				}
-				for k, v := range tc.want.partialVal {
-					if diff := cmp.Diff(v, val[k]); diff != "" {
-						t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...) -> %s: -want partial, +got partial:\n%s", tc.reason, k, diff)
-					}
-				}
-			} else {
-				// Success case: expect no error
-				if err != nil {
-					t.Fatalf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): unexpected error: expected nil, got %v", tc.reason, err)
-				}
-				if diff := cmp.Diff(tc.want.val, val); diff != "" {
-					t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): -want val, +got val:\n%s", tc.reason, diff)
-				}
-			}
+			assertGenerated(t, tc, val, err)
 		})
+	}
+}
+
+func clientFactory(a args) func(server, token string) (btwcutil.Client, error) {
+	// Create client factory function with mock setup
+	newClientFn := func(server, token string) (btwcutil.Client, error) {
+		client := &fake.BeyondtrustWorkloadCredentialsClient{}
+		client.WithValues(context.Background(), nil, nil, nil, nil, nil, nil)
+
+		// Set up the generate mock if provided
+		if a.generateMock != nil {
+			client.WithGenerateDynamicSecret(a.generateMock)
+		}
+
+		return client, nil
+	}
+
+	if a.btsClientFn != nil {
+		// If a custom client function is provided, wrap it to add the generate mock
+		customFn := a.btsClientFn
+		newClientFn = func(server, token string) (btwcutil.Client, error) {
+			client, err := customFn(server, token)
+			if err != nil {
+				return nil, err
+			}
+
+			// If it's a fake client, set up the generate mock
+			if fakeClient, ok := client.(*fake.BeyondtrustWorkloadCredentialsClient); ok && a.generateMock != nil {
+				fakeClient.WithGenerateDynamicSecret(a.generateMock)
+			}
+
+			return client, nil
+		}
+	}
+
+	return newClientFn
+}
+
+func assertGenerated(t *testing.T, tc testCase, val map[string][]byte, err error) {
+	t.Helper()
+	switch {
+	case tc.want.err != nil:
+		if err != nil {
+			if diff := cmp.Diff(tc.want.err.Error(), err.Error()); diff != "" {
+				t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): -want error, +got error:\n%s", tc.reason, diff)
+			}
+		} else {
+			t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): -want error, +got val:\n%v", tc.reason, val)
+		}
+	case err != nil:
+		// Success case: expect no error
+		t.Fatalf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): unexpected error: expected nil, got %v", tc.reason, err)
+	case tc.want.partialVal != nil:
+		for k, v := range tc.want.partialVal {
+			if diff := cmp.Diff(v, val[k]); diff != "" {
+				t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...) -> %s: -want partial, +got partial:\n%s", tc.reason, k, diff)
+			}
+		}
+	default:
+		if diff := cmp.Diff(tc.want.val, val); diff != "" {
+			t.Errorf("\n%s\nbeyondtrustworkloadcredentials.Generate(...): -want val, +got val:\n%s", tc.reason, diff)
+		}
 	}
 }
 

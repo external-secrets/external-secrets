@@ -74,20 +74,25 @@ func TestTryLock(t *testing.T) {
 			}
 
 			_, got := TryLock(providerName, secretName)
-			if got != nil {
-				if tc.expected == "" {
-					t.Fatalf("received an unexpected error: %v", got)
-				}
-
-				if !strings.Contains(got.Error(), tc.expected) {
-					t.Fatalf("error %q is supposed to contain %q", got, tc.expected)
-				}
-				return
-			}
-
-			if tc.expected != "" {
-				t.Fatal("expected to receive an error but got nil")
-			}
+			assertLockError(t, got, tc.expected)
 		})
+	}
+}
+
+func assertLockError(t *testing.T, got error, expected string) {
+	t.Helper()
+	if got != nil {
+		if expected == "" {
+			t.Fatalf("received an unexpected error: %v", got)
+		}
+
+		if !strings.Contains(got.Error(), expected) {
+			t.Fatalf("error %q is supposed to contain %q", got, expected)
+		}
+		return
+	}
+
+	if expected != "" {
+		t.Fatal("expected to receive an error but got nil")
 	}
 }

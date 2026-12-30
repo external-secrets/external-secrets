@@ -60,9 +60,7 @@ func TestExecuteRequestLimitsResponseBody(t *testing.T) {
 			webhook := &Webhook{HTTP: server.Client()}
 			body, err := webhook.executeRequest(context.Background(), &Spec{}, nil, server.URL, http.MethodGet, nil)
 			if tt.wantErr {
-				if err == nil || !strings.Contains(err.Error(), "response body exceeds") {
-					t.Fatalf("executeRequest() error = %v, want response size error", err)
-				}
+				requireResponseSizeError(t, err)
 				return
 			}
 			if err != nil {
@@ -72,6 +70,13 @@ func TestExecuteRequestLimitsResponseBody(t *testing.T) {
 				t.Fatalf("executeRequest() returned %d bytes, want %d", len(body), tt.size)
 			}
 		})
+	}
+}
+
+func requireResponseSizeError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "response body exceeds") {
+		t.Fatalf("executeRequest() error = %v, want response size error", err)
 	}
 }
 

@@ -1013,13 +1013,18 @@ func TestReadSecretMetadataLegacyFallback(t *testing.T) {
 				store:   tc.args.store,
 			}
 			got, err := client.readSecretMetadata(context.Background(), key, tc.args.fallback)
-			if diff := cmp.Diff(err, tc.want.err, EquateErrors()); diff != "" {
-				t.Errorf("\n%s\nvault.readSecretMetadata(...): -want error, +got error:\n%s", tc.reason, diff)
-			}
-			if diff := cmp.Diff(got, tc.want.metadata); diff != "" {
-				t.Errorf("\n%s\nvault.readSecretMetadata(...): -want metadata, +got metadata:\n%s", tc.reason, diff)
-			}
+			checkSecretMetadata(t, tc.reason, got, tc.want.metadata, err, tc.want.err)
 		})
+	}
+}
+
+func checkSecretMetadata(t *testing.T, reason string, got, want map[string]string, err, wantErr error) {
+	t.Helper()
+	if diff := cmp.Diff(err, wantErr, EquateErrors()); diff != "" {
+		t.Errorf("\n%s\nvault.readSecretMetadata(...): -want error, +got error:\n%s", reason, diff)
+	}
+	if diff := cmp.Diff(got, want); diff != "" {
+		t.Errorf("\n%s\nvault.readSecretMetadata(...): -want metadata, +got metadata:\n%s", reason, diff)
 	}
 }
 

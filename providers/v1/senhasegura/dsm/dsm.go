@@ -116,24 +116,23 @@ func (dsm *DSM) GetSecret(_ context.Context, ref esv1.ExternalSecretDataRemoteRe
 	}
 
 	for _, v := range appSecrets.Application.Secrets {
-		if ref.Key == v.Identity {
-			// Return whole data content in json-encoded when ref.Property is empty
-			if ref.Property == "" {
-				jsonStr, err := json.Marshal(v.Data)
-				if err != nil {
-					return nil, err
-				}
-				return jsonStr, nil
+		if ref.Key != v.Identity {
+			continue
+		}
+		// Return whole data content in json-encoded when ref.Property is empty
+		if ref.Property == "" {
+			jsonStr, err := json.Marshal(v.Data)
+			if err != nil {
+				return nil, err
 			}
+			return jsonStr, nil
+		}
 
-			// Return raw data content when ref.Property is provided
-			for _, v2 := range v.Data {
-				for k, v3 := range v2 {
-					if k == ref.Property {
-						resp = []byte(v3)
-						return resp, nil
-					}
-				}
+		// Return raw data content when ref.Property is provided
+		for _, v2 := range v.Data {
+			if v3, ok := v2[ref.Property]; ok {
+				resp = []byte(v3)
+				return resp, nil
 			}
 		}
 	}

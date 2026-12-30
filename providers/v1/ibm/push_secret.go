@@ -139,9 +139,6 @@ func (ibm *providerIBM) PushSecret(ctx context.Context, secret *corev1.Secret, p
 
 	existing, err := ibm.getRemoteSecret(secretGroupName, secretType, secretName)
 	if errors.Is(err, esv1.NoSecretErr) {
-		if _, uuidErr := uuid.Parse(secretName); uuidErr == nil {
-			return fmt.Errorf("secret %s does not exist and cannot be created by ID, use <secret_group_name>/%s/<secret_name>", secretName, secretType)
-		}
 		return ibm.createSecret(ctx, secretGroupName, secretType, secretName, value, psd.GetProperty())
 	}
 	if err != nil {
@@ -173,6 +170,9 @@ func (ibm *providerIBM) PushSecret(ctx context.Context, secret *corev1.Secret, p
 }
 
 func (ibm *providerIBM) createSecret(ctx context.Context, secretGroupName, secretType, secretName string, value []byte, property string) error {
+	if _, uuidErr := uuid.Parse(secretName); uuidErr == nil {
+		return fmt.Errorf("secret %s does not exist and cannot be created by ID, use <secret_group_name>/%s/<secret_name>", secretName, secretType)
+	}
 	groupID, err := ibm.secretGroupID(ctx, secretGroupName)
 	if err != nil {
 		return err

@@ -1080,74 +1080,78 @@ func TestReconcileCleanupFailureUsesErrorBackoff(t *testing.T) {
 	} {
 		for _, refreshTime := range []time.Duration{0, time.Hour} {
 			t.Run(fmt.Sprintf("%s/refreshTime=%s", tc.name, refreshTime), func(t *testing.T) {
-				g := NewWithT(t)
-				ctx := context.Background()
-				g.Expect(esv1.AddToScheme(scheme.Scheme)).To(Succeed())
-
-				ns := &v1.Namespace{Name: "ns", Labels: map[string]string{metadataLabelName: "ns"}}
-				ces := unselectingClusterExternalSecret()
-				ces.UID = "ces-uid"
-				ces.Spec.ExternalSecretName = "desired"
-				ces.Spec.RefreshInterval = &metav1.Duration{Duration: refreshTime}
-				if tc.selected {
-					ces.Spec.Namespaces = []string{ns.Name}
-				}
-
-				denied := apierrors.NewForbidden(schema.GroupResource{Group: esv1.Group, Resource: "externalsecrets"},
-					"es", errors.New("operation denied"))
-				fail := true
-				builder := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns, ces).
-					WithStatusSubresource(&esv1.ClusterExternalSecret{}).
-					WithIndex(&esv1.ExternalSecret{}, indexESOwnerField, func(obj crclient.Object) []string {
-						return []string{ownerClusterExternalSecret(obj)}
-					}).WithInterceptorFuncs(interceptor.Funcs{
-					Delete: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.DeleteOption) error {
-						if fail {
-							return denied
-						}
-						return c.Delete(ctx, obj, opts...)
-					},
-					Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
-						if fail && tc.provisioningFailure {
-							return denied
-						}
-						return c.Create(ctx, obj, opts...)
-					},
-				})
-				if !tc.provisioningFailure {
-					owned := &esv1.ExternalSecret{Name: ces.Spec.ExternalSecretName, Namespace: ns.Name, Spec: ces.Spec.ExternalSecretSpec}
-					if tc.selected {
-						owned.Name = "old"
-					}
-					g.Expect(controllerutil.SetControllerReference(ces, owned, scheme.Scheme)).To(Succeed())
-					builder = builder.WithObjects(owned)
-				}
-				r := &Reconciler{Client: builder.Build(), Scheme: scheme.Scheme, Log: logr.Discard(), RequeueInterval: time.Hour}
-				key := types.NamespacedName{Name: ces.Name}
-				req := ctrl.Request{NamespacedName: key}
-
-				result, err := r.Reconcile(ctx, req)
-				if tc.provisioningFailure {
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(result).To(Equal(ctrl.Result{RequeueAfter: refreshTime}))
-				} else {
-					g.Expect(errors.Is(err, denied)).To(BeTrue(), "cleanup must request error backoff independently of refreshTime")
-					g.Expect(result).To(Equal(ctrl.Result{}))
-				}
-				var got esv1.ClusterExternalSecret
-				g.Expect(r.Get(ctx, key, &got)).To(Succeed())
-				g.Expect(got.Status.FailedNamespaces).To(HaveLen(1))
-				g.Expect(got.Status.FailedNamespaces[0].Namespace).To(Equal(ns.Name))
-
-				fail = false
-				result, err = r.Reconcile(ctx, req)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(result).To(Equal(ctrl.Result{RequeueAfter: refreshTime}))
-				g.Expect(r.Get(ctx, key, &got)).To(Succeed())
-				g.Expect(got.Status.FailedNamespaces).To(BeEmpty())
+				testCleanupFailureUsesErrorBackoff(t, tc.selected, tc.provisioningFailure, refreshTime)
 			})
 		}
 	}
+}
+
+func testCleanupFailureUsesErrorBackoff(t *testing.T, selected, provisioningFailure bool, refreshTime time.Duration) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	g.Expect(esv1.AddToScheme(scheme.Scheme)).To(Succeed())
+
+	ns := &v1.Namespace{Name: "ns", Labels: map[string]string{metadataLabelName: "ns"}}
+	ces := unselectingClusterExternalSecret()
+	ces.UID = "ces-uid"
+	ces.Spec.ExternalSecretName = "desired"
+	ces.Spec.RefreshInterval = &metav1.Duration{Duration: refreshTime}
+	if selected {
+		ces.Spec.Namespaces = []string{ns.Name}
+	}
+
+	denied := apierrors.NewForbidden(schema.GroupResource{Group: esv1.Group, Resource: "externalsecrets"},
+		"es", errors.New("operation denied"))
+	fail := true
+	builder := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns, ces).
+		WithStatusSubresource(&esv1.ClusterExternalSecret{}).
+		WithIndex(&esv1.ExternalSecret{}, indexESOwnerField, func(obj crclient.Object) []string {
+			return []string{ownerClusterExternalSecret(obj)}
+		}).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.DeleteOption) error {
+			if fail {
+				return denied
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+		Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
+			if fail && provisioningFailure {
+				return denied
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	if !provisioningFailure {
+		owned := &esv1.ExternalSecret{Name: ces.Spec.ExternalSecretName, Namespace: ns.Name, Spec: ces.Spec.ExternalSecretSpec}
+		if selected {
+			owned.Name = "old"
+		}
+		g.Expect(controllerutil.SetControllerReference(ces, owned, scheme.Scheme)).To(Succeed())
+		builder = builder.WithObjects(owned)
+	}
+	r := &Reconciler{Client: builder.Build(), Scheme: scheme.Scheme, Log: logr.Discard(), RequeueInterval: time.Hour}
+	key := types.NamespacedName{Name: ces.Name}
+	req := ctrl.Request{NamespacedName: key}
+
+	result, err := r.Reconcile(ctx, req)
+	if provisioningFailure {
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(result).To(Equal(ctrl.Result{RequeueAfter: refreshTime}))
+	} else {
+		g.Expect(errors.Is(err, denied)).To(BeTrue(), "cleanup must request error backoff independently of refreshTime")
+		g.Expect(result).To(Equal(ctrl.Result{}))
+	}
+	var got esv1.ClusterExternalSecret
+	g.Expect(r.Get(ctx, key, &got)).To(Succeed())
+	g.Expect(got.Status.FailedNamespaces).To(HaveLen(1))
+	g.Expect(got.Status.FailedNamespaces[0].Namespace).To(Equal(ns.Name))
+
+	fail = false
+	result, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(result).To(Equal(ctrl.Result{RequeueAfter: refreshTime}))
+	g.Expect(r.Get(ctx, key, &got)).To(Succeed())
+	g.Expect(got.Status.FailedNamespaces).To(BeEmpty())
 }
 
 // The cleanup must not undo a finalizer that someone else adds between its read and its write.

@@ -255,7 +255,8 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	storeSpec := store.GetSpec()
 	dopplerStoreSpec := storeSpec.Provider.Doppler
 
-	if dopplerStoreSpec.Auth.SecretRef != nil {
+	switch {
+	case dopplerStoreSpec.Auth.SecretRef != nil:
 		dopplerTokenSecretRef := dopplerStoreSpec.Auth.SecretRef.DopplerToken
 		if err := esutils.ValidateSecretSelector(store, dopplerTokenSecretRef); err != nil {
 			return nil, fmt.Errorf(errInvalidStore, err)
@@ -264,7 +265,7 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		if dopplerTokenSecretRef.Name == "" {
 			return nil, fmt.Errorf(errInvalidStore, "dopplerToken.name cannot be empty")
 		}
-	} else if dopplerStoreSpec.Auth.OIDCConfig != nil {
+	case dopplerStoreSpec.Auth.OIDCConfig != nil:
 		oidcAuth := dopplerStoreSpec.Auth.OIDCConfig
 
 		if oidcAuth.Identity == "" {
@@ -278,7 +279,7 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		if err := esutils.ValidateServiceAccountSelector(store, oidcAuth.ServiceAccountRef); err != nil {
 			return nil, fmt.Errorf(errInvalidStore, err)
 		}
-	} else {
+	default:
 		return nil, fmt.Errorf(errInvalidStore, "either auth.secretRef or auth.oidcConfig must be specified")
 	}
 

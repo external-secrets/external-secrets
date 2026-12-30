@@ -102,10 +102,8 @@ func (c *client) setup(ctx context.Context, kube k8sClient.Client, namespace str
 		client.SetNamespace(*c.store.Namespace)
 	}
 
-	if c.store.Headers != nil {
-		for k, v := range c.store.Headers {
-			client.AddHeader(k, v)
-		}
+	for k, v := range c.store.Headers {
+		client.AddHeader(k, v)
 	}
 
 	c.client = client
@@ -128,56 +126,9 @@ func (c *client) setupAuth(ctx context.Context, kube k8sClient.Client, namespace
 		return nil
 	}
 
-	var auth api.AuthMethod
-
-	switch {
-	case c.store.Auth.UserPass != nil:
-		userPass := c.store.Auth.UserPass
-		password, err := resolvers.SecretKeyRef(ctx, kube, c.storeKind, namespace, &userPass.SecretRef)
-		if err != nil {
-			return err
-		}
-
-		auth, err = provider.AuthMethodFactory.UserPass(userPass.Username, password, userPass.Path)
-		if err != nil {
-			return err
-		}
-
-	case c.store.Auth.AppRole != nil:
-		appRole := c.store.Auth.AppRole
-		secret, err := resolvers.SecretKeyRef(ctx, kube, c.storeKind, namespace, &appRole.SecretRef)
-		if err != nil {
-			return err
-		}
-
-		roleID := appRole.RoleID
-		if appRole.RoleRef != nil { // RoleID and RoleRef are mutually exclusive (enforced by CRD validation)
-			roleID, err = resolvers.SecretKeyRef(ctx, kube, c.storeKind, namespace, appRole.RoleRef)
-			if err != nil {
-				return err
-			}
-		}
-
-		auth, err = provider.AuthMethodFactory.AppRole(roleID, secret, appRole.Path)
-		if err != nil {
-			return err
-		}
-
-	case c.store.Auth.Kubernetes != nil:
-		kubernetes := c.store.Auth.Kubernetes
-
-		jwt, err := c.getJwt(ctx, kube, namespace)
-		if err != nil {
-			return err
-		}
-
-		auth, err = provider.AuthMethodFactory.Kubernetes(kubernetes.Role, jwt, kubernetes.Path)
-		if err != nil {
-			return err
-		}
-
-	default:
-		return fmt.Errorf("unsupported auth method") // this should not happen, because of CRD validation (unless a case is missing above)
+	auth, err := c.authMethod(ctx, kube, namespace, provider)
+	if err != nil {
+		return err
 	}
 
 	authClient := c.client
@@ -185,7 +136,7 @@ func (c *client) setupAuth(ctx context.Context, kube k8sClient.Client, namespace
 		authClient = authClient.WithNamespace(*c.store.Auth.Namespace)
 	}
 
-	_, err := authClient.Auth().Login(ctx, auth)
+	_, err = authClient.Auth().Login(ctx, auth)
 	if err != nil {
 		return err
 	}
@@ -193,6 +144,49 @@ func (c *client) setupAuth(ctx context.Context, kube k8sClient.Client, namespace
 	c.client.SetToken(authClient.Token())
 
 	return nil
+}
+
+func (c *client) authMethod(ctx context.Context, kube k8sClient.Client, namespace string, provider *Provider) (api.AuthMethod, error) {
+	switch {
+	case c.store.Auth.UserPass != nil:
+		userPass := c.store.Auth.UserPass
+		password, err := resolvers.SecretKeyRef(ctx, kube, c.storeKind, namespace, &userPass.SecretRef)
+		if err != nil {
+			return nil, err
+		}
+
+		return provider.AuthMethodFactory.UserPass(userPass.Username, password, userPass.Path)
+
+	case c.store.Auth.AppRole != nil:
+		appRole := c.store.Auth.AppRole
+		secret, err := resolvers.SecretKeyRef(ctx, kube, c.storeKind, namespace, &appRole.SecretRef)
+		if err != nil {
+			return nil, err
+		}
+
+		roleID := appRole.RoleID
+		if appRole.RoleRef != nil { // RoleID and RoleRef are mutually exclusive (enforced by CRD validation)
+			roleID, err = resolvers.SecretKeyRef(ctx, kube, c.storeKind, namespace, appRole.RoleRef)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		return provider.AuthMethodFactory.AppRole(roleID, secret, appRole.Path)
+
+	case c.store.Auth.Kubernetes != nil:
+		kubernetes := c.store.Auth.Kubernetes
+
+		jwt, err := c.getJwt(ctx, kube, namespace)
+		if err != nil {
+			return nil, err
+		}
+
+		return provider.AuthMethodFactory.Kubernetes(kubernetes.Role, jwt, kubernetes.Path)
+
+	default:
+		return nil, fmt.Errorf("unsupported auth method") // this should not happen, because of CRD validation (unless a case is missing above)
+	}
 }
 
 func (c *client) Close(_ context.Context) error {
@@ -274,37 +268,9 @@ func (c *client) path() string {
 }
 
 func (c *client) GetSecret(ctx context.Context, ref esv1.ExternalSecretDataRemoteRef) ([]byte, error) {
-	var data *api.KVSecret
-	var err error
-
-	if c.useV1() {
-		if ref.Version != "" {
-			return nil, errors.New(errKVv1VersionUnsupported)
-		}
-
-		kv := c.client.KVv1(c.path())
-		data, err = kv.Get(ctx, ref.Key)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		kv := c.client.KVv2(c.path())
-		if ref.Version != "" {
-			version, err := strconv.Atoi(ref.Version)
-			if err != nil {
-				return nil, fmt.Errorf(errInvalidRevVersion, err)
-			}
-
-			data, err = kv.GetVersion(ctx, ref.Key, version)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			data, err = kv.Get(ctx, ref.Key)
-			if err != nil {
-				return nil, err
-			}
-		}
+	data, err := c.getKVSecret(ctx, ref)
+	if err != nil {
+		return nil, err
 	}
 
 	if ref.Property == "" {
@@ -317,6 +283,28 @@ func (c *client) GetSecret(ctx context.Context, ref esv1.ExternalSecretDataRemot
 	}
 
 	return esutils.GetByteValue(property)
+}
+
+func (c *client) getKVSecret(ctx context.Context, ref esv1.ExternalSecretDataRemoteRef) (*api.KVSecret, error) {
+	if c.useV1() {
+		if ref.Version != "" {
+			return nil, errors.New(errKVv1VersionUnsupported)
+		}
+
+		return c.client.KVv1(c.path()).Get(ctx, ref.Key)
+	}
+
+	kv := c.client.KVv2(c.path())
+	if ref.Version == "" {
+		return kv.Get(ctx, ref.Key)
+	}
+
+	version, err := strconv.Atoi(ref.Version)
+	if err != nil {
+		return nil, fmt.Errorf(errInvalidRevVersion, err)
+	}
+
+	return kv.GetVersion(ctx, ref.Key, version)
 }
 
 func (c *client) GetSecretMap(ctx context.Context, ref esv1.ExternalSecretDataRemoteRef) (map[string][]byte, error) {

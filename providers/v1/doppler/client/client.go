@@ -317,43 +317,10 @@ func (c *DopplerClient) performRequest(path, method string, headers headers, par
 		return &APIError{Err: err, Message: message, StatusCode: statusCode}
 	}
 
-	urlStr := c.BaseURL().String() + path
-	reqURL, err := url.Parse(urlStr)
+	req, err := c.newRequest(path, method, headers, params, body)
 	if err != nil {
-		return nil, newErr(0, err, fmt.Sprintf("invalid API URL: %s", urlStr))
+		return nil, err
 	}
-
-	var bodyReader io.Reader
-	if body != nil {
-		bodyReader = bytes.NewReader(body)
-	} else {
-		bodyReader = http.NoBody
-	}
-
-	req, err := http.NewRequest(method, reqURL.String(), bodyReader)
-	if err != nil {
-		return nil, newErr(0, err, "unable to form HTTP request")
-	}
-
-	if method == "POST" && req.Header.Get(contentTypeHeader) == "" {
-		req.Header.Set(contentTypeHeader, applicationJSONContentType)
-	}
-
-	if req.Header.Get("accept") == "" {
-		req.Header.Set("accept", applicationJSONContentType)
-	}
-	req.Header.Set("user-agent", c.UserAgent)
-	req.SetBasicAuth(c.DopplerToken, "")
-
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-
-	query := req.URL.Query()
-	for key, value := range params {
-		query.Add(key, value)
-	}
-	req.URL.RawQuery = query.Encode()
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -402,6 +369,48 @@ func (c *DopplerClient) performRequest(path, method string, headers headers, par
 		return nil, newErr(r.StatusCode, err, "unable to load data from successful response")
 	}
 	return response, nil
+}
+
+func (c *DopplerClient) newRequest(path, method string, headers headers, params queryParams, body httpRequestBody) (*http.Request, error) {
+	urlStr := c.BaseURL().String() + path
+	reqURL, err := url.Parse(urlStr)
+	if err != nil {
+		return nil, &APIError{Err: err, Message: fmt.Sprintf("invalid API URL: %s", urlStr)}
+	}
+
+	var bodyReader io.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	} else {
+		bodyReader = http.NoBody
+	}
+
+	req, err := http.NewRequest(method, reqURL.String(), bodyReader)
+	if err != nil {
+		return nil, &APIError{Err: err, Message: "unable to form HTTP request"}
+	}
+
+	if method == "POST" && req.Header.Get(contentTypeHeader) == "" {
+		req.Header.Set(contentTypeHeader, applicationJSONContentType)
+	}
+
+	if req.Header.Get("accept") == "" {
+		req.Header.Set("accept", applicationJSONContentType)
+	}
+	req.Header.Set("user-agent", c.UserAgent)
+	req.SetBasicAuth(c.DopplerToken, "")
+
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+
+	query := req.URL.Query()
+	for key, value := range params {
+		query.Add(key, value)
+	}
+	req.URL.RawQuery = query.Encode()
+
+	return req, nil
 }
 
 func isSuccess(statusCode int) bool {

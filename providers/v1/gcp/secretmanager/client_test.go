@@ -404,13 +404,7 @@ func TestGetSecretMetadataPolicyFetch(t *testing.T) {
 			}
 			got, err := client.GetSecret(t.Context(), tc.ref)
 			if tc.expectedErr != "" {
-				if err == nil {
-					t.Fatalf("expected to receive an error but got nit")
-				}
-
-				if !ErrorContains(err, tc.expectedErr) {
-					t.Fatalf("unexpected error: %s, expected: '%s'", err.Error(), tc.expectedErr)
-				}
+				expectError(t, err, tc.expectedErr)
 
 				return
 			}
@@ -423,6 +417,17 @@ func TestGetSecretMetadataPolicyFetch(t *testing.T) {
 				t.Fatalf("unexpected secret: expected %s, got %s", tc.expectedSecret, gotStr)
 			}
 		})
+	}
+}
+
+func expectError(t *testing.T, err error, expectedErr string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected to receive an error but got nit")
+	}
+
+	if !ErrorContains(err, expectedErr) {
+		t.Fatalf("unexpected error: %s, expected: '%s'", err.Error(), expectedErr)
 	}
 }
 
@@ -732,30 +737,7 @@ func TestPushSecret(t *testing.T) {
 			},
 			want: want{
 				err: nil,
-				req: func(m *fakesm.MockSMClient) error {
-					req, ok := m.CreateSecretCalledWithN[0]
-					if !ok {
-						return errors.New(errCallNotFoundAtIndex0)
-					}
-					if req.Secret.Replication == nil {
-						return errors.New("expected replication - found nil")
-					}
-
-					user, ok := req.Secret.Replication.Replication.(*secretmanagerpb.Replication_UserManaged_)
-					if !ok {
-						return fmt.Errorf(errInvalidReplicationType, req.Secret.Replication.Replication)
-					}
-
-					if len(user.UserManaged.Replicas) < 1 {
-						return errors.New("req.Secret.Replication.Replication.Replicas was not empty")
-					}
-
-					if user.UserManaged.Replicas[0].Location != usEast1 {
-						return fmt.Errorf("req.Secret.Replication.Replicas[0].Location was not equal to us-east-1 but was %s", user.UserManaged.Replicas[0].Location)
-					}
-
-					return nil
-				},
+				req: checkUserManagedReplication,
 			},
 		},
 		{
@@ -822,34 +804,7 @@ func TestPushSecret(t *testing.T) {
 			},
 			want: want{
 				err: nil,
-				req: func(m *fakesm.MockSMClient) error {
-					scrt, ok := m.CreateSecretCalledWithN[0]
-					if !ok {
-						return errors.New(errCallNotFoundAtIndex0)
-					}
-
-					if scrt.Secret == nil {
-						return errors.New("index 0 for call was nil")
-					}
-
-					if len(scrt.Secret.Topics) != 2 {
-						return fmt.Errorf("secret topics count was not 2 but: %d", len(scrt.Secret.Topics))
-					}
-
-					if scrt.Secret.Topics[0].Name != "topic1" {
-						return fmt.Errorf("secret topic name for 1 was not topic1 but: %s", scrt.Secret.Topics[0].Name)
-					}
-
-					if scrt.Secret.Topics[1].Name != "topic2" {
-						return fmt.Errorf("secret topic name for 2 was not topic2 but: %s", scrt.Secret.Topics[1].Name)
-					}
-
-					if m.UpdateSecretCallN != 0 {
-						return fmt.Errorf("updateSecret called with %d", m.UpdateSecretCallN)
-					}
-
-					return nil
-				},
+				req: checkCreatedTopics,
 			},
 		},
 		{
@@ -988,27 +943,86 @@ func TestPushSecret(t *testing.T) {
 			}
 
 			err := c.PushSecret(t.Context(), s, data)
-			if err != nil {
-				if tc.want.err == nil {
-					t.Errorf("received an unexpected error: %v", err)
-				}
-
-				if got, expected := err.Error(), tc.want.err.Error(); !strings.Contains(got, expected) {
-					t.Errorf("received an unexpected error: %q should have contained %s", got, expected)
-				}
-				return
-			}
-
-			if tc.want.err != nil {
-				t.Errorf("expected to receive an error but got nil")
-			}
-
-			if tc.want.req != nil {
-				if err := tc.want.req(tc.args.mock); err != nil {
-					t.Errorf("received an unexpected error while checking request: %v", err)
-				}
-			}
+			checkPushSecretResult(t, err, tc.want.err, tc.want.req, tc.args.mock)
 		})
+	}
+}
+
+func checkUserManagedReplication(m *fakesm.MockSMClient) error {
+	req, ok := m.CreateSecretCalledWithN[0]
+	if !ok {
+		return errors.New(errCallNotFoundAtIndex0)
+	}
+	if req.Secret.Replication == nil {
+		return errors.New("expected replication - found nil")
+	}
+
+	user, ok := req.Secret.Replication.Replication.(*secretmanagerpb.Replication_UserManaged_)
+	if !ok {
+		return fmt.Errorf(errInvalidReplicationType, req.Secret.Replication.Replication)
+	}
+
+	if len(user.UserManaged.Replicas) < 1 {
+		return errors.New("req.Secret.Replication.Replication.Replicas was not empty")
+	}
+
+	if user.UserManaged.Replicas[0].Location != usEast1 {
+		return fmt.Errorf("req.Secret.Replication.Replicas[0].Location was not equal to us-east-1 but was %s", user.UserManaged.Replicas[0].Location)
+	}
+
+	return nil
+}
+
+func checkCreatedTopics(m *fakesm.MockSMClient) error {
+	scrt, ok := m.CreateSecretCalledWithN[0]
+	if !ok {
+		return errors.New(errCallNotFoundAtIndex0)
+	}
+
+	if scrt.Secret == nil {
+		return errors.New("index 0 for call was nil")
+	}
+
+	if len(scrt.Secret.Topics) != 2 {
+		return fmt.Errorf("secret topics count was not 2 but: %d", len(scrt.Secret.Topics))
+	}
+
+	if scrt.Secret.Topics[0].Name != "topic1" {
+		return fmt.Errorf("secret topic name for 1 was not topic1 but: %s", scrt.Secret.Topics[0].Name)
+	}
+
+	if scrt.Secret.Topics[1].Name != "topic2" {
+		return fmt.Errorf("secret topic name for 2 was not topic2 but: %s", scrt.Secret.Topics[1].Name)
+	}
+
+	if m.UpdateSecretCallN != 0 {
+		return fmt.Errorf("updateSecret called with %d", m.UpdateSecretCallN)
+	}
+
+	return nil
+}
+
+func checkPushSecretResult(t *testing.T, err, wantErr error, wantReq func(*fakesm.MockSMClient) error, mock *fakesm.MockSMClient) {
+	t.Helper()
+	if err != nil {
+		if wantErr == nil {
+			t.Errorf("received an unexpected error: %v", err)
+		}
+
+		if got, expected := err.Error(), wantErr.Error(); !strings.Contains(got, expected) {
+			t.Errorf("received an unexpected error: %q should have contained %s", got, expected)
+		}
+		return
+	}
+
+	if wantErr != nil {
+		t.Errorf("expected to receive an error but got nil")
+	}
+
+	if wantReq != nil {
+		if err := wantReq(mock); err != nil {
+			t.Errorf("received an unexpected error while checking request: %v", err)
+		}
 	}
 }
 
@@ -1497,22 +1511,27 @@ func TestPushSecretProperty(t *testing.T) {
 			}
 			s := &corev1.Secret{Data: map[string][]byte{secretKey: []byte(tc.payload)}}
 			err := client.PushSecret(t.Context(), s, tc.data)
-			if err != nil {
-				if tc.expectedErr == "" {
-					t.Fatalf("PushSecret returns unexpected error: %v", err)
-				}
-
-				if !strings.Contains(err.Error(), tc.expectedErr) {
-					t.Fatalf("PushSecret returns unexpected error: %q should have contained %s", err, tc.expectedErr)
-				}
-
-				return
-			}
-
-			if tc.expectedErr != "" {
-				t.Fatal("PushSecret is expected to return error but got nil")
-			}
+			checkPushSecretPropertyError(t, err, tc.expectedErr)
 		})
+	}
+}
+
+func checkPushSecretPropertyError(t *testing.T, err error, expectedErr string) {
+	t.Helper()
+	if err != nil {
+		if expectedErr == "" {
+			t.Fatalf("PushSecret returns unexpected error: %v", err)
+		}
+
+		if !strings.Contains(err.Error(), expectedErr) {
+			t.Fatalf("PushSecret returns unexpected error: %q should have contained %s", err, expectedErr)
+		}
+
+		return
+	}
+
+	if expectedErr != "" {
+		t.Fatal("PushSecret is expected to return error but got nil")
 	}
 }
 

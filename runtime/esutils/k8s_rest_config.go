@@ -62,23 +62,7 @@ func BuildRESTConfigFromKubernetesConnection(
 		if auth != nil {
 			return nil, ErrAuthRefWithInlineAuth
 		}
-		cfg, err := fetchKubernetesSecretKey(ctx, ctrlClient, storeKind, esNamespace, *authRef)
-		if err != nil {
-			return nil, err
-		}
-		kubeconfig, err := clientcmd.Load(cfg)
-		if err != nil {
-			return nil, err
-		}
-		// Local files (Token/Certs), auth-provider, and exec credentials
-		// are only safe for ClusterSecretStore with authRef.namespace explicitly set.
-		// It's the duty of the ClusterSecretStore owner to manage the safety of the referred Secret.
-		if storeKind != esv1.ClusterSecretStoreKind || authRef.Namespace == nil {
-			if err := rejectKubeconfigLocalCredentials(kubeconfig); err != nil {
-				return nil, err
-			}
-		}
-		return clientcmd.NewNonInteractiveClientConfig(*kubeconfig, "", &clientcmd.ConfigOverrides{}, nil).ClientConfig()
+		return restConfigFromAuthRef(ctx, ctrlClient, storeKind, esNamespace, authRef)
 	}
 
 	if auth == nil {
@@ -113,6 +97,26 @@ func BuildRESTConfigFromKubernetesConnection(
 		return nil, err
 	}
 	return cfg, nil
+}
+
+func restConfigFromAuthRef(ctx context.Context, ctrlClient kclient.Client, storeKind, esNamespace string, authRef *esmeta.SecretKeySelector) (*rest.Config, error) {
+	cfg, err := fetchKubernetesSecretKey(ctx, ctrlClient, storeKind, esNamespace, *authRef)
+	if err != nil {
+		return nil, err
+	}
+	kubeconfig, err := clientcmd.Load(cfg)
+	if err != nil {
+		return nil, err
+	}
+	// Local files (Token/Certs), auth-provider, and exec credentials
+	// are only safe for ClusterSecretStore with authRef.namespace explicitly set.
+	// It's the duty of the ClusterSecretStore owner to manage the safety of the referred Secret.
+	if storeKind != esv1.ClusterSecretStoreKind || authRef.Namespace == nil {
+		if err := rejectKubeconfigLocalCredentials(kubeconfig); err != nil {
+			return nil, err
+		}
+	}
+	return clientcmd.NewNonInteractiveClientConfig(*kubeconfig, "", &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 }
 
 // applyInlineAuth validates that exactly one auth method is set and populates cfg accordingly.

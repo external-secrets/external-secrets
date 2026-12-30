@@ -729,12 +729,7 @@ func TestExecute(t *testing.T) {
 			}
 			oldLeftDelim := leftDelim
 			oldRightDelim := rightDelim
-			if tt.leftDelimiter != "" {
-				leftDelim = tt.leftDelimiter
-			}
-			if tt.rightDelimiter != "" {
-				rightDelim = tt.rightDelimiter
-			}
+			overrideDelims(tt.leftDelimiter, tt.rightDelimiter)
 			defer func() {
 				leftDelim = oldLeftDelim
 				rightDelim = oldRightDelim
@@ -751,16 +746,38 @@ func TestExecute(t *testing.T) {
 			if !ErrorContains(err, tt.expAnnoErr) {
 				t.Errorf("unexpected error: %s, expected: %s", err, tt.expErr)
 			}
-			if tt.expectedData != nil {
-				assert.EqualValues(t, tt.expectedData, sec.Data)
-			}
-			if tt.expectedLabels != nil {
-				assert.EqualValues(t, tt.expectedLabels, sec.ObjectMeta.Labels)
-			}
-			if tt.expectedAnnotations != nil {
-				assert.EqualValues(t, tt.expectedAnnotations, sec.ObjectMeta.Annotations)
-			}
+			assertTargetContent(t, esapi.TemplateTargetData, sec, tt.expectedData, nil)
+			assertTargetContent(t, esapi.TemplateTargetLabels, sec, nil, tt.expectedLabels)
+			assertTargetContent(t, esapi.TemplateTargetAnnotations, sec, nil, tt.expectedAnnotations)
 		})
+	}
+}
+
+func overrideDelims(left, right string) {
+	if left != "" {
+		leftDelim = left
+	}
+	if right != "" {
+		rightDelim = right
+	}
+}
+
+// assertTargetContent compares the secret field that target writes to with its expectation, unless that expectation is nil.
+func assertTargetContent(t *testing.T, target string, sec *corev1.Secret, expectedData map[string][]byte, expectedStringData map[string]string) {
+	t.Helper()
+	switch target {
+	case esapi.TemplateTargetData:
+		if expectedData != nil {
+			assert.EqualValues(t, expectedData, sec.Data)
+		}
+	case esapi.TemplateTargetLabels:
+		if expectedStringData != nil {
+			assert.EqualValues(t, expectedStringData, sec.Labels)
+		}
+	case esapi.TemplateTargetAnnotations:
+		if expectedStringData != nil {
+			assert.EqualValues(t, expectedStringData, sec.Annotations)
+		}
 	}
 }
 
@@ -825,20 +842,7 @@ func TestScopeValuesWithSecretFieldsNil(t *testing.T) {
 			if !ErrorContains(err, row.expErr) {
 				t.Errorf("unexpected error: %s, expected: %s", err, row.expErr)
 			}
-			switch row.target {
-			case esapi.TemplateTargetData:
-				if row.expectedData != nil {
-					assert.EqualValues(t, row.expectedData, sec.Data)
-				}
-			case esapi.TemplateTargetLabels:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Labels)
-				}
-			case esapi.TemplateTargetAnnotations:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Annotations)
-				}
-			}
+			assertTargetContent(t, row.target, sec, row.expectedData, row.expectedStringData)
 		})
 	}
 }
@@ -957,20 +961,7 @@ func TestScopeKeysAndValues(t *testing.T) {
 			if !ErrorContains(err, row.expErr) {
 				t.Errorf("unexpected error: %s, expected: %s", err, row.expErr)
 			}
-			switch row.target {
-			case esapi.TemplateTargetData:
-				if row.expectedData != nil {
-					assert.EqualValues(t, row.expectedData, sec.Data)
-				}
-			case esapi.TemplateTargetLabels:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Labels)
-				}
-			case esapi.TemplateTargetAnnotations:
-				if row.expectedStringData != nil {
-					assert.EqualValues(t, row.expectedStringData, sec.Annotations)
-				}
-			}
+			assertTargetContent(t, row.target, sec, row.expectedData, row.expectedStringData)
 		})
 	}
 }
@@ -1616,44 +1607,7 @@ channel: {{ .new_channel }}
 				},
 			}
 
-			// For merge behavior tests, pre-populate the object with existing content
-			if strings.Contains(tt.name, "merge behavior") {
-				obj.Object["spec"] = map[string]any{
-					"slack": map[string]any{
-						"channel":     "general",
-						"other_field": "test-value",
-					},
-				}
-			}
-
-			// For overwrite field test, pre-populate with different initial values
-			if strings.Contains(tt.name, "overwrite field") {
-				obj.Object["spec"] = map[string]any{
-					"slack": map[string]any{
-						"channel":     "general",
-						"api_url":     "https://hooks.slack.com/existing",
-						"other_field": "test-value",
-					},
-				}
-			}
-
-			// For the slice-merge test, pre-populate an existing array element.
-			if strings.Contains(tt.name, "merges into existing array element") {
-				obj.Object["spec"] = map[string]any{
-					"rules": []any{
-						map[string]any{"from": "existing"},
-					},
-				}
-			}
-
-			// For the slice-grow test, pre-populate a non-empty array.
-			if strings.Contains(tt.name, "grows existing non-empty array") {
-				obj.Object["spec"] = map[string]any{
-					"containers": []any{
-						map[string]any{"image": "sidecar:v1"},
-					},
-				}
-			}
+			prepopulateNestedPathSpec(obj, tt.name)
 
 			err := Execute(tt.tpl, tt.data, tt.scope, tt.target, obj, esapi.ExternalSecretDecodeNone)
 
@@ -1669,6 +1623,47 @@ channel: {{ .new_channel }}
 				}
 			}
 		})
+	}
+}
+
+func prepopulateNestedPathSpec(obj *unstructured.Unstructured, name string) {
+	// For merge behavior tests, pre-populate the object with existing content
+	if strings.Contains(name, "merge behavior") {
+		obj.Object["spec"] = map[string]any{
+			"slack": map[string]any{
+				"channel":     "general",
+				"other_field": "test-value",
+			},
+		}
+	}
+
+	// For overwrite field test, pre-populate with different initial values
+	if strings.Contains(name, "overwrite field") {
+		obj.Object["spec"] = map[string]any{
+			"slack": map[string]any{
+				"channel":     "general",
+				"api_url":     "https://hooks.slack.com/existing",
+				"other_field": "test-value",
+			},
+		}
+	}
+
+	// For the slice-merge test, pre-populate an existing array element.
+	if strings.Contains(name, "merges into existing array element") {
+		obj.Object["spec"] = map[string]any{
+			"rules": []any{
+				map[string]any{"from": "existing"},
+			},
+		}
+	}
+
+	// For the slice-grow test, pre-populate a non-empty array.
+	if strings.Contains(name, "grows existing non-empty array") {
+		obj.Object["spec"] = map[string]any{
+			"containers": []any{
+				map[string]any{"image": "sidecar:v1"},
+			},
+		}
 	}
 }
 

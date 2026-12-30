@@ -91,16 +91,20 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		selectors = append(selectors, &provider.CAProvider.Certificate)
 	}
 
+	return nil, validateSecretSelectors(store, selectors)
+}
+
+func validateSecretSelectors(store esv1.GenericStore, selectors []*esmeta.SecretKeySelector) error {
 	for _, selector := range selectors {
 		if err := esutils.ValidateSecretSelector(store, *selector); err != nil {
-			return nil, err
+			return err
 		}
 		if err := esutils.ValidateReferentSecretSelector(store, *selector); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	return nil, nil
+	return nil
 }
 
 func getNebiusMysteryboxProvider(store esv1.GenericStore) (*esv1.NebiusMysteryboxProvider, error) {

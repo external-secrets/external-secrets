@@ -203,27 +203,8 @@ func getSingleDatabagItemWithContext(ctx context.Context, providerchef *Provider
 		resultChan := make(chan result, 1)
 		go func() {
 			defer close(resultChan)
-			ditem, err := providerchef.databagService.GetItem(dataBagName, databagItemName)
-			metrics.ObserveAPICall(ProviderChef, CallChefGetDataBagItem, err)
-			if err != nil {
-				resultChan <- result{err: fmt.Errorf(errNoDatabagItemFound, databagItemName, dataBagName)}
-				return
-			}
-			jsonByte, err := json.Marshal(ditem)
-			if err != nil {
-				resultChan <- result{err: errors.New(errUnableToConvertToJSON)}
-				return
-			}
-			if propertyName != "" {
-				propertyValue, err := getPropertyFromDatabagItem(jsonByte, propertyName)
-				if err != nil {
-					resultChan <- result{err: err}
-					return
-				}
-				resultChan <- result{values: propertyValue}
-			} else {
-				resultChan <- result{values: jsonByte}
-			}
+			values, err := getSingleDatabagItem(providerchef, dataBagName, databagItemName, propertyName)
+			resultChan <- result{values: values, err: err}
 		}()
 		return resultChan
 	}
@@ -236,6 +217,22 @@ func getSingleDatabagItemWithContext(ctx context.Context, providerchef *Provider
 		}
 		return r.values, nil
 	}
+}
+
+func getSingleDatabagItem(providerchef *Providerchef, dataBagName, databagItemName, propertyName string) ([]byte, error) {
+	ditem, err := providerchef.databagService.GetItem(dataBagName, databagItemName)
+	metrics.ObserveAPICall(ProviderChef, CallChefGetDataBagItem, err)
+	if err != nil {
+		return nil, fmt.Errorf(errNoDatabagItemFound, databagItemName, dataBagName)
+	}
+	jsonByte, err := json.Marshal(ditem)
+	if err != nil {
+		return nil, errors.New(errUnableToConvertToJSON)
+	}
+	if propertyName != "" {
+		return getPropertyFromDatabagItem(jsonByte, propertyName)
+	}
+	return jsonByte, nil
 }
 
 /*

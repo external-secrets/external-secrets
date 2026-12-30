@@ -180,14 +180,8 @@ func (sm *SecretsManager) DeleteSecret(ctx context.Context, remoteRef esv1.PushS
 	}
 	awsSecret, err := sm.client.GetSecretValue(ctx, &secretValue)
 	metrics.ObserveAPICall(ProviderAWSSM, CallAWSSMGetSecretValue, err)
-	var aerr smithy.APIError
 	if err != nil {
-		if ok := errors.As(err, &aerr); !ok {
-			return err
-		}
-		if aerr.ErrorCode() == ResourceNotFoundException {
-			return nil
-		}
+		_, err = sm.handleSecretError(err)
 		return err
 	}
 	data, err := sm.client.DescribeSecret(ctx, &secretInput)

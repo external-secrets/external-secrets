@@ -445,33 +445,8 @@ func TestPushSecret(t *testing.T) {
 
 	tests := []testCase{
 		{
-			name: "successfully pushes credential secret",
-			serverHandler: func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
-				case folderSecretsPath:
-					_, err := w.Write([]byte(`{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				default:
-					http.Error(w, "not found", http.StatusNotFound)
-				}
-			},
+			name:          "successfully pushes credential secret",
+			serverHandler: pushSecretHandler(t, folderSecretsPath),
 			expectedError: false,
 			metadata: apiextensionsv1.JSON{
 				Raw: []byte(`{
@@ -484,33 +459,8 @@ func TestPushSecret(t *testing.T) {
 			},
 		},
 		{
-			name: "successfully pushes file secret",
-			serverHandler: func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
-				case "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/file":
-					_, err := w.Write([]byte(`{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				default:
-					http.Error(w, "not found", http.StatusNotFound)
-				}
-			},
+			name:          "successfully pushes file secret",
+			serverHandler: pushSecretHandler(t, "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/file"),
 			expectedError: false,
 			metadata: apiextensionsv1.JSON{
 				Raw: []byte(`{
@@ -524,33 +474,8 @@ func TestPushSecret(t *testing.T) {
 			},
 		},
 		{
-			name: "successfully pushes text secret",
-			serverHandler: func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
-				case "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/text":
-					_, err := w.Write([]byte(`{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				default:
-					http.Error(w, "not found", http.StatusNotFound)
-				}
-			},
+			name:          "successfully pushes text secret",
+			serverHandler: pushSecretHandler(t, "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/text"),
 			expectedError: false,
 			metadata: apiextensionsv1.JSON{
 				Raw: []byte(`{
@@ -563,33 +488,8 @@ func TestPushSecret(t *testing.T) {
 			},
 		},
 		{
-			name: "successfully pushes credential secret v3.2",
-			serverHandler: func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
-				case folderSecretsPath:
-					_, err := w.Write([]byte(`{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				default:
-					http.Error(w, "not found", http.StatusNotFound)
-				}
-			},
+			name:          "successfully pushes credential secret v3.2",
+			serverHandler: pushSecretHandler(t, folderSecretsPath),
 			expectedError: false,
 			apiVersion:    apiVersion32,
 			metadata: apiextensionsv1.JSON{
@@ -603,33 +503,8 @@ func TestPushSecret(t *testing.T) {
 			},
 		},
 		{
-			name: "successfully pushes file secret v3.2",
-			serverHandler: func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
-				case "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/file":
-					_, err := w.Write([]byte(`{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				default:
-					http.Error(w, "not found", http.StatusNotFound)
-				}
-			},
+			name:          "successfully pushes file secret v3.2",
+			serverHandler: pushSecretHandler(t, "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/file"),
 			expectedError: false,
 			apiVersion:    apiVersion32,
 			metadata: apiextensionsv1.JSON{
@@ -644,33 +519,8 @@ func TestPushSecret(t *testing.T) {
 			},
 		},
 		{
-			name: "successfully pushes text secret v3.2",
-			serverHandler: func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
-				case "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/text":
-					_, err := w.Write([]byte(`{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`))
-					if err != nil {
-						t.Error(err)
-					}
-				default:
-					http.Error(w, "not found", http.StatusNotFound)
-				}
-			},
+			name:          "successfully pushes text secret v3.2",
+			serverHandler: pushSecretHandler(t, "/secrets-safe/folders/cb871861-8b40-4556-820c-1ca6d522adfa/secrets/text"),
 			expectedError: false,
 			apiVersion:    apiVersion32,
 			metadata: apiextensionsv1.JSON{
@@ -688,20 +538,11 @@ func TestPushSecret(t *testing.T) {
 			serverHandler: func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`)
 				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`)
 				case secretsSafeFoldersPath:
-					_, err := w.Write([]byte(`[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`)
 				default:
 					http.Error(w, "not found", http.StatusNotFound)
 				}
@@ -731,49 +572,12 @@ func TestPushSecret(t *testing.T) {
 			fakeServer := httptest.NewServer(tt.serverHandler)
 			defer fakeServer.Close()
 
-			logger, err := zap.NewDevelopment()
-
-			if err != nil {
-				t.Error(err)
-			}
-
-			zapLogger := logging.NewZapLogger(logger)
-
-			clientTimeout := 30
-			verifyCa := true
-			retryMaxElapsedTimeMinutes := 2
-
-			backoffDefinition := backoff.NewExponentialBackOff()
-			backoffDefinition.InitialInterval = 1 * time.Second
-			backoffDefinition.MaxElapsedTime = time.Duration(retryMaxElapsedTimeMinutes) * time.Second
-			backoffDefinition.RandomizationFactor = 0.5
-
-			httpClientObj, err := utils.GetHttpClient(clientTimeout, verifyCa, "", "", zapLogger)
-
-			if err != nil {
-				t.Error(err)
-			}
-
 			apiVersion := tt.apiVersion
 			if apiVersion == "" {
 				apiVersion = "3.1"
 			}
 
-			params := authentication.AuthenticationParametersObj{
-				HTTPClient:                 *httpClientObj,
-				BackoffDefinition:          backoffDefinition,
-				EndpointURL:                fakeServer.URL,
-				APIVersion:                 apiVersion,
-				ClientID:                   "fake_clinet_id",
-				ClientSecret:               fakeClientSecret,
-				Logger:                     zapLogger,
-				RetryMaxElapsedTimeSeconds: 30,
-			}
-
-			authObj, err := authentication.Authenticate(params)
-			require.NoError(t, err)
-
-			p := &Provider{authenticate: *authObj}
+			p := newAuthenticatedProvider(t, fakeServer.URL, apiVersion)
 
 			secret := &v1.Secret{
 				Data: map[string][]byte{passwordKey: []byte("supersecret")},
@@ -791,7 +595,7 @@ func TestPushSecret(t *testing.T) {
 				Metadata: metadataJSON,
 			}
 
-			err = p.PushSecret(context.Background(), secret, psd)
+			err := p.PushSecret(context.Background(), secret, psd)
 
 			if tt.expectedError {
 				require.Error(t, err)
@@ -799,6 +603,25 @@ func TestPushSecret(t *testing.T) {
 				require.NoError(t, err)
 			}
 		})
+	}
+}
+
+// pushSecretHandler serves the auth and folder lookup requests, and the create-secret request on secretsPath.
+func pushSecretHandler(t *testing.T, secretsPath string) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case authConnectTokenPath:
+			writeBody(t, w, `{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`)
+		case authSignAppInPath:
+			writeBody(t, w, `{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`)
+		case secretsSafeFoldersPath:
+			writeBody(t, w, `[{"Id": "cb871861-8b40-4556-820c-1ca6d522adfa","Name": "folder1"}]`)
+		case secretsPath:
+			writeBody(t, w, `{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}`)
+		default:
+			http.Error(w, "not found", http.StatusNotFound)
+		}
 	}
 }
 
@@ -815,20 +638,11 @@ func TestSecretExists(t *testing.T) {
 			serverHandler: func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`)
 				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`)
 				case secretsSafeSecretsPath:
-					_, err := w.Write([]byte(`[{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}]`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `[{"Id": "01ca9cf3-0751-4a90-4856-08dcf22d7472","Title": "Secret Title"}]`)
 				default:
 					http.Error(w, "not found", http.StatusNotFound)
 				}
@@ -840,15 +654,9 @@ func TestSecretExists(t *testing.T) {
 			serverHandler: func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case authConnectTokenPath:
-					_, err := w.Write([]byte(`{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `{"access_token": "fake_token", "expires_in": 600, "token_type": "Bearer"}`)
 				case authSignAppInPath:
-					_, err := w.Write([]byte(`{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`))
-					if err != nil {
-						t.Error(err)
-					}
+					writeBody(t, w, `{"UserId":1, "EmailAddress":"test@beyondtrust.com"}`)
 				case secretsSafeSecretsPath:
 					http.Error(w, "secret was not found", http.StatusNotFound)
 				default:
@@ -864,44 +672,7 @@ func TestSecretExists(t *testing.T) {
 			fakeServer := httptest.NewServer(tt.serverHandler)
 			defer fakeServer.Close()
 
-			logger, err := zap.NewDevelopment()
-
-			if err != nil {
-				t.Error(err)
-			}
-
-			zapLogger := logging.NewZapLogger(logger)
-
-			clientTimeout := 30
-			verifyCa := true
-			retryMaxElapsedTimeMinutes := 2
-
-			backoffDefinition := backoff.NewExponentialBackOff()
-			backoffDefinition.InitialInterval = 1 * time.Second
-			backoffDefinition.MaxElapsedTime = time.Duration(retryMaxElapsedTimeMinutes) * time.Second
-			backoffDefinition.RandomizationFactor = 0.5
-
-			httpClientObj, err := utils.GetHttpClient(clientTimeout, verifyCa, "", "", zapLogger)
-
-			if err != nil {
-				t.Error(err)
-			}
-
-			params := authentication.AuthenticationParametersObj{
-				HTTPClient:                 *httpClientObj,
-				BackoffDefinition:          backoffDefinition,
-				EndpointURL:                fakeServer.URL,
-				APIVersion:                 "3.1",
-				ClientID:                   "fake_clinet_id",
-				ClientSecret:               fakeClientSecret,
-				Logger:                     zapLogger,
-				RetryMaxElapsedTimeSeconds: 30,
-			}
-
-			authObj, err := authentication.Authenticate(params)
-			require.NoError(t, err)
-
-			p := &Provider{authenticate: *authObj}
+			p := newAuthenticatedProvider(t, fakeServer.URL, "3.1")
 
 			remoteRef := v1alpha1.PushSecretRemoteRef{
 				RemoteKey: testCredentialKey,

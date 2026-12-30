@@ -336,18 +336,7 @@ func TestGetSecret(t *testing.T) {
 			}
 			got, err := p.GetSecret(context.Background(), tt.ref)
 			if err != nil {
-				if tt.wantErr == "" {
-					t.Fatalf("failed to call GetSecret: %v", err)
-				}
-
-				if !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("received an unexpected error: %q should have contained %q", err.Error(), tt.wantErr)
-				}
-
-				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
-					t.Fatalf("received an unexpected error: %v should be %T", err, tt.wantErrIs)
-				}
-
+				assertGetSecretError(t, err, tt.wantErr, tt.wantErrIs)
 				return
 			}
 
@@ -359,6 +348,22 @@ func TestGetSecret(t *testing.T) {
 				t.Fatalf("received an unexpected secret: got: %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// assertGetSecretError fails unless err was wanted, contains wantErr, and is wantErrIs when given.
+func assertGetSecretError(t *testing.T, err error, wantErr string, wantErrIs error) {
+	t.Helper()
+	if wantErr == "" {
+		t.Fatalf("failed to call GetSecret: %v", err)
+	}
+
+	if !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("received an unexpected error: %q should have contained %q", err.Error(), wantErr)
+	}
+
+	if wantErrIs != nil && !errors.Is(err, wantErrIs) {
+		t.Fatalf("received an unexpected error: %v should be %T", err, wantErrIs)
 	}
 }
 
@@ -483,19 +488,25 @@ func TestGetSecretMap(t *testing.T) {
 				return
 			}
 			if tt.wantErrMsg != "" && err != nil {
-				if !strings.Contains(err.Error(), tt.wantErrMsg) {
-					t.Errorf("ProviderKubernetes.GetSecretMap() error = %v, wantErrMsg %v", err, tt.wantErrMsg)
-				}
-				// Security regression: ensure error doesn't contain sensitive data
-				sensitiveData := "secret-api-key-8019210420527506405"
-				if strings.Contains(err.Error(), sensitiveData) {
-					t.Errorf("SECURITY REGRESSION: Error message contains secret data! error = %v", err)
-				}
+				assertErrMsgWithoutSecretData(t, err, tt.wantErrMsg)
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ProviderKubernetes.GetSecretMap() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// assertErrMsgWithoutSecretData reports an error that lacks wantErrMsg or that carries the secret data.
+func assertErrMsgWithoutSecretData(t *testing.T, err error, wantErrMsg string) {
+	t.Helper()
+	if !strings.Contains(err.Error(), wantErrMsg) {
+		t.Errorf("ProviderKubernetes.GetSecretMap() error = %v, wantErrMsg %v", err, wantErrMsg)
+	}
+	// Security regression: ensure error doesn't contain sensitive data
+	sensitiveData := "secret-api-key-8019210420527506405"
+	if strings.Contains(err.Error(), sensitiveData) {
+		t.Errorf("SECURITY REGRESSION: Error message contains secret data! error = %v", err)
 	}
 }
 

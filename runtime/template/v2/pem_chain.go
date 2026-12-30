@@ -66,25 +66,7 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 		return nil, err
 	}
 
-	// at the end of this computation, the output will be a single linked list
-	// the tail of the list will be the root node (which has no parents)
-	// the head of the list will be the leaf node (whose parent will be intermediate certs)
-	// (head) leaf -> intermediates -> root (tail)
-	for i := range nodes {
-		for j := range nodes {
-			// ignore same node to prevent generating a cycle
-			if i == j {
-				continue
-			}
-			// if ith node AuthorityKeyId is same as jth node SubjectKeyId, jth node was used
-			// to sign the ith certificate
-			if bytes.Equal(nodes[i].cert.AuthorityKeyId, nodes[j].cert.SubjectKeyId) {
-				nodes[j].isParent = true
-				nodes[i].parent = nodes[j]
-				break
-			}
-		}
-	}
+	linkParents(nodes)
 
 	var foundLeaf bool
 	var leaf *node
@@ -115,6 +97,28 @@ func fetchX509CertChains(data []byte) ([]*x509.Certificate, error) {
 		leaf = leaf.parent
 	}
 	return newCertChain, nil
+}
+
+func linkParents(nodes []*node) {
+	// at the end of this computation, the output will be a single linked list
+	// the tail of the list will be the root node (which has no parents)
+	// the head of the list will be the leaf node (whose parent will be intermediate certs)
+	// (head) leaf -> intermediates -> root (tail)
+	for i := range nodes {
+		for j := range nodes {
+			// ignore same node to prevent generating a cycle
+			if i == j {
+				continue
+			}
+			// if ith node AuthorityKeyId is same as jth node SubjectKeyId, jth node was used
+			// to sign the ith certificate
+			if bytes.Equal(nodes[i].cert.AuthorityKeyId, nodes[j].cert.SubjectKeyId) {
+				nodes[j].isParent = true
+				nodes[i].parent = nodes[j]
+				break
+			}
+		}
+	}
 }
 
 // fetchCertChains returns PEM-encoded certificates ordered by

@@ -424,6 +424,17 @@ func getSecretData(ibm *providerIBM, secretName *string, secretType, secretGroup
 	return response, nil
 }
 
+// requiredProperties lists the properties that GetSecretMap needs in a secret of each type.
+var requiredProperties = map[string][]string{
+	sm.Secret_SecretType_Arbitrary:          {payloadConst},
+	sm.Secret_SecretType_UsernamePassword:   {usernameConst, passwordConst},
+	sm.Secret_SecretType_IamCredentials:     {smAPIKeyConst},
+	sm.Secret_SecretType_ServiceCredentials: {credentialsConst},
+	sm.Secret_SecretType_ImportedCert:       {certificateConst},
+	sm.Secret_SecretType_PublicCert:         {certificateConst, intermediateConst, privateKeyConst},
+	sm.Secret_SecretType_PrivateCert:        {certificateConst, privateKeyConst},
+}
+
 func (ibm *providerIBM) GetSecretMap(_ context.Context, ref esv1.ExternalSecretDataRemoteRef) (map[string][]byte, error) {
 	if esutils.IsNil(ibm.IBMClient) {
 		return nil, errors.New(errUninitializedIBMProvider)
@@ -458,77 +469,43 @@ func (ibm *providerIBM) GetSecretMap(_ context.Context, ref esv1.ExternalSecretD
 	}
 	secMapBytes = populateSecretMap(secMapBytes, secMap)
 
-	checkNilFn := func(propertyList []string) error {
-		for _, prop := range propertyList {
-			if _, ok := secMap[prop]; !ok {
-				return fmt.Errorf(errKeyDoesNotExist, prop, secretName)
-			}
+	for _, prop := range requiredProperties[secretType] {
+		if _, ok := secMap[prop]; !ok {
+			return nil, fmt.Errorf(errKeyDoesNotExist, prop, secretName)
 		}
-		return nil
 	}
 
 	switch secretType {
 	case sm.Secret_SecretType_Arbitrary:
-		if err := checkNilFn([]string{payloadConst}); err != nil {
-			return nil, err
-		}
 		secretMap[arbitraryConst] = secMapBytes[payloadConst]
 		return secretMap, nil
 
 	case sm.Secret_SecretType_UsernamePassword:
-		if err := checkNilFn([]string{usernameConst, passwordConst}); err != nil {
-			return nil, err
-		}
 		secretMap[usernameConst] = secMapBytes[usernameConst]
 		secretMap[passwordConst] = secMapBytes[passwordConst]
 		return secretMap, nil
 
 	case sm.Secret_SecretType_IamCredentials:
-		if err := checkNilFn([]string{smAPIKeyConst}); err != nil {
-			return nil, err
-		}
 		secretMap[apikeyConst] = secMapBytes[smAPIKeyConst]
 		return secretMap, nil
 
 	case sm.Secret_SecretType_ServiceCredentials:
-		if err := checkNilFn([]string{credentialsConst}); err != nil {
-			return nil, err
-		}
 		secretMap[credentialsConst] = secMapBytes[credentialsConst]
 		return secretMap, nil
 
 	case sm.Secret_SecretType_ImportedCert:
-		if err := checkNilFn([]string{certificateConst}); err != nil {
-			return nil, err
-		}
 		secretMap[certificateConst] = secMapBytes[certificateConst]
-		if v1, ok := secMapBytes[intermediateConst]; ok {
-			secretMap[intermediateConst] = v1
-		} else {
-			fmt.Printf(errFieldIsEmpty, intermediateConst, secretName)
-			secretMap[intermediateConst] = []byte("")
-		}
-		if v2, ok := secMapBytes[privateKeyConst]; ok {
-			secretMap[privateKeyConst] = v2
-		} else {
-			fmt.Printf(errFieldIsEmpty, privateKeyConst, secretName)
-			secretMap[privateKeyConst] = []byte("")
-		}
+		secretMap[intermediateConst] = fieldOrEmpty(secMapBytes, intermediateConst, secretName)
+		secretMap[privateKeyConst] = fieldOrEmpty(secMapBytes, privateKeyConst, secretName)
 		return secretMap, nil
 
 	case sm.Secret_SecretType_PublicCert:
-		if err := checkNilFn([]string{certificateConst, intermediateConst, privateKeyConst}); err != nil {
-			return nil, err
-		}
 		secretMap[certificateConst] = secMapBytes[certificateConst]
 		secretMap[intermediateConst] = secMapBytes[intermediateConst]
 		secretMap[privateKeyConst] = secMapBytes[privateKeyConst]
 		return secretMap, nil
 
 	case sm.Secret_SecretType_PrivateCert:
-		if err := checkNilFn([]string{certificateConst, privateKeyConst}); err != nil {
-			return nil, err
-		}
 		secretMap[certificateConst] = secMapBytes[certificateConst]
 		secretMap[privateKeyConst] = secMapBytes[privateKeyConst]
 		return secretMap, nil
@@ -538,38 +515,39 @@ func (ibm *providerIBM) GetSecretMap(_ context.Context, ref esv1.ExternalSecretD
 		if !ok {
 			return nil, fmt.Errorf(errExtractingSecret, secretName, sm.Secret_SecretType_Kv, "GetSecretMap")
 		}
-		secret, err := getKVOrCustomCredentialsSecret(ref, secretData.Data)
-		if err != nil {
-			return nil, err
-		}
-		m := make(map[string]any)
-		err = json.Unmarshal(secret, &m)
-		if err != nil {
-			return nil, fmt.Errorf(errJSONSecretUnmarshal, err)
-		}
-		secretMap = byteArrayMap(m, secretMap)
-		return secretMap, nil
+		return kvOrCustomCredentialsSecretMap(ref, secretData.Data, secretMap)
 
 	case sm.Secret_SecretType_CustomCredentials:
 		secretData, ok := response.(*sm.CustomCredentialsSecret)
 		if !ok {
 			return nil, fmt.Errorf(errExtractingSecret, secretName, sm.Secret_SecretType_CustomCredentials, "GetSecretMap")
 		}
-		secret, err := getKVOrCustomCredentialsSecret(ref, secretData.CredentialsContent)
-		if err != nil {
-			return nil, err
-		}
-		m := make(map[string]any)
-		err = json.Unmarshal(secret, &m)
-		if err != nil {
-			return nil, fmt.Errorf(errJSONSecretUnmarshal, err)
-		}
-		secretMap = byteArrayMap(m, secretMap)
-		return secretMap, nil
+		return kvOrCustomCredentialsSecretMap(ref, secretData.CredentialsContent, secretMap)
 
 	default:
 		return nil, fmt.Errorf("unknown secret type %s", secretType)
 	}
+}
+
+func fieldOrEmpty(secMapBytes map[string][]byte, field, secretName string) []byte {
+	if v, ok := secMapBytes[field]; ok {
+		return v
+	}
+	fmt.Printf(errFieldIsEmpty, field, secretName)
+	return []byte("")
+}
+
+func kvOrCustomCredentialsSecretMap(ref esv1.ExternalSecretDataRemoteRef, credentialsData map[string]any, secretMap map[string][]byte) (map[string][]byte, error) {
+	secret, err := getKVOrCustomCredentialsSecret(ref, credentialsData)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]any)
+	err = json.Unmarshal(secret, &m)
+	if err != nil {
+		return nil, fmt.Errorf(errJSONSecretUnmarshal, err)
+	}
+	return byteArrayMap(m, secretMap), nil
 }
 
 func byteArrayMap(secretData map[string]any, secretMap map[string][]byte) map[string][]byte {
@@ -671,37 +649,7 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 	containerAuth := iStore.store.Auth.ContainerAuth
 	if !esutils.IsNil(containerAuth) && (containerAuth.Profile != "" || containerAuth.ProfileID != "") {
 		// container-based auth
-		containerAuthToken := iStore.store.Auth.ContainerAuth.TokenLocation
-		containerAuthEndpoint := iStore.store.Auth.ContainerAuth.IAMEndpoint
-
-		if containerAuthToken == "" {
-			// API default path
-			containerAuthToken = "/var/run/secrets/tokens/vault-token"
-		}
-		if containerAuthEndpoint == "" {
-			// API default path
-			containerAuthEndpoint = iamDefaultEndpoint
-		}
-
-		builder := core.NewContainerAuthenticatorBuilder().
-			SetCRTokenFilename(containerAuthToken).
-			SetURL(containerAuthEndpoint)
-
-		// a profile name is only resolved in the cluster's account, an ID works across accounts
-		if containerAuth.ProfileID != "" {
-			builder = builder.SetIAMProfileID(containerAuth.ProfileID)
-		} else {
-			builder = builder.SetIAMProfileName(containerAuth.Profile)
-		}
-
-		authenticator, err := builder.Build()
-		if err != nil {
-			return nil, fmt.Errorf(errIBMClient, err)
-		}
-		secretsManager, err = sm.NewSecretsManagerV2(&sm.SecretsManagerV2Options{
-			URL:           *storeSpec.Provider.IBM.ServiceURL,
-			Authenticator: authenticator,
-		})
+		secretsManager, err = newContainerAuthSecretsManager(containerAuth, storeSpec.Provider.IBM.ServiceURL)
 		if err != nil {
 			return nil, fmt.Errorf(errIBMClient, err)
 		}
@@ -727,24 +675,7 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 
 	// Setup retry options, but only if present
 	if storeSpec.RetrySettings != nil {
-		var retryAmount int
-		var retryDuration time.Duration
-
-		if storeSpec.RetrySettings.MaxRetries != nil {
-			retryAmount = int(*storeSpec.RetrySettings.MaxRetries)
-		} else {
-			retryAmount = 3
-		}
-
-		if storeSpec.RetrySettings.RetryInterval != nil {
-			retryDuration, err = time.ParseDuration(*storeSpec.RetrySettings.RetryInterval)
-		} else {
-			retryDuration = 5 * time.Second
-		}
-
-		if err == nil {
-			secretsManager.Service.EnableRetries(retryAmount, retryDuration)
-		}
+		err = enableRetries(secretsManager, storeSpec.RetrySettings, err)
 	}
 
 	if err != nil {
@@ -752,6 +683,63 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 	}
 
 	return &providerIBM{IBMClient: secretsManager}, nil
+}
+
+func newContainerAuthSecretsManager(containerAuth *esv1.IBMAuthContainerAuth, serviceURL *string) (*sm.SecretsManagerV2, error) {
+	containerAuthToken := containerAuth.TokenLocation
+	containerAuthEndpoint := containerAuth.IAMEndpoint
+
+	if containerAuthToken == "" {
+		// API default path
+		containerAuthToken = "/var/run/secrets/tokens/vault-token"
+	}
+	if containerAuthEndpoint == "" {
+		// API default path
+		containerAuthEndpoint = iamDefaultEndpoint
+	}
+
+	builder := core.NewContainerAuthenticatorBuilder().
+		SetCRTokenFilename(containerAuthToken).
+		SetURL(containerAuthEndpoint)
+
+	// a profile name is only resolved in the cluster's account, an ID works across accounts
+	if containerAuth.ProfileID != "" {
+		builder = builder.SetIAMProfileID(containerAuth.ProfileID)
+	} else {
+		builder = builder.SetIAMProfileName(containerAuth.Profile)
+	}
+
+	authenticator, err := builder.Build()
+	if err != nil {
+		return nil, err
+	}
+	return sm.NewSecretsManagerV2(&sm.SecretsManagerV2Options{
+		URL:           *serviceURL,
+		Authenticator: authenticator,
+	})
+}
+
+// enableRetries keeps the given client creation error, unless a retry interval is set: the result of parsing it replaces that error.
+func enableRetries(secretsManager *sm.SecretsManagerV2, retrySettings *esv1.SecretStoreRetrySettings, err error) error {
+	var retryAmount int
+	var retryDuration time.Duration
+
+	if retrySettings.MaxRetries != nil {
+		retryAmount = int(*retrySettings.MaxRetries)
+	} else {
+		retryAmount = 3
+	}
+
+	if retrySettings.RetryInterval != nil {
+		retryDuration, err = time.ParseDuration(*retrySettings.RetryInterval)
+	} else {
+		retryDuration = 5 * time.Second
+	}
+
+	if err == nil {
+		secretsManager.Service.EnableRetries(retryAmount, retryDuration)
+	}
+	return err
 }
 
 // populateSecretMap populates the secretMap with metadata information that is pulled from IBM provider.

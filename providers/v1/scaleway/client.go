@@ -140,9 +140,6 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 		return errors.New("secrets can only be pushed by name or path")
 	}
 
-	var secretID string
-	existingSecretVersion := int64(-1)
-
 	// list secret by ref
 	listSecrets, err := c.api.ListSecrets(listSecretReq, scw.WithContext(ctx))
 	if err != nil {
@@ -151,45 +148,54 @@ func (c *client) PushSecret(ctx context.Context, secret *corev1.Secret, data esv
 
 	// secret exists
 	if len(listSecrets.Secrets) > 0 {
-		secretID = listSecrets.Secrets[0].ID
+		return c.pushToExistingSecret(ctx, listSecrets.Secrets[0].ID, value)
+	}
 
-		// get the latest version
-		secretVersion, err := c.api.GetSecretVersion(&smapi.GetSecretVersionRequest{
-			SecretID: secretID,
-			Revision: "latest",
-		}, scw.WithContext(ctx))
-		if err != nil {
-			if _, ok := errors.AsType[*scw.ResourceNotFoundError](err); !ok {
-				return err
-			}
-		} else {
-			existingSecretVersion = int64(secretVersion.Revision)
-		}
+	created, err := c.api.CreateSecret(&smapi.CreateSecretRequest{
+		ProjectID: c.projectID,
+		Name:      secretName,
+		Path:      &secretPath,
+	}, scw.WithContext(ctx))
+	if err != nil {
+		return err
+	}
 
-		if existingSecretVersion != -1 {
-			data, err := c.accessSpecificSecretVersion(ctx, secretID, secretVersion.Revision)
-			if err != nil {
-				return err
-			}
+	return c.pushSecretVersion(ctx, created.ID, value, -1)
+}
 
-			if bytes.Equal(data, value) {
-				// No change to push.
-				return nil
-			}
+func (c *client) pushToExistingSecret(ctx context.Context, secretID string, value []byte) error {
+	existingSecretVersion := int64(-1)
+
+	// get the latest version
+	secretVersion, err := c.api.GetSecretVersion(&smapi.GetSecretVersionRequest{
+		SecretID: secretID,
+		Revision: "latest",
+	}, scw.WithContext(ctx))
+	if err != nil {
+		if _, ok := errors.AsType[*scw.ResourceNotFoundError](err); !ok {
+			return err
 		}
 	} else {
-		secret, err := c.api.CreateSecret(&smapi.CreateSecretRequest{
-			ProjectID: c.projectID,
-			Name:      secretName,
-			Path:      &secretPath,
-		}, scw.WithContext(ctx))
+		existingSecretVersion = int64(secretVersion.Revision)
+	}
+
+	if existingSecretVersion != -1 {
+		data, err := c.accessSpecificSecretVersion(ctx, secretID, secretVersion.Revision)
 		if err != nil {
 			return err
 		}
 
-		secretID = secret.ID
+		if bytes.Equal(data, value) {
+			// No change to push.
+			return nil
+		}
 	}
 
+	return c.pushSecretVersion(ctx, secretID, value, existingSecretVersion)
+}
+
+// pushSecretVersion creates a version holding value, then disables existingSecretVersion unless it is -1.
+func (c *client) pushSecretVersion(ctx context.Context, secretID string, value []byte, existingSecretVersion int64) error {
 	// Finally, we push the new secret version.
 
 	createSecretVersionRequest := smapi.CreateSecretVersionRequest{
@@ -347,28 +353,32 @@ func (c *client) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecretFind)
 
 		*request.Page++
 
-		for _, secret := range response.Secrets {
-			if nameMatcher != nil && !nameMatcher.MatchName(secret.Name) {
-				continue
-			}
-
-			accessReq := smapi.AccessSecretVersionRequest{
-				Region:   secret.Region,
-				SecretID: secret.ID,
-				Revision: "latest_enabled",
-			}
-
-			accessResp, err := c.api.AccessSecretVersion(&accessReq, scw.WithContext(ctx))
-			if err != nil {
-				log.Error(err, "failed to access secret")
-				continue
-			}
-
-			results[secret.Name] = accessResp.Data
-		}
+		c.accessMatchingSecrets(ctx, response.Secrets, nameMatcher, results)
 	}
 
 	return results, nil
+}
+
+func (c *client) accessMatchingSecrets(ctx context.Context, secrets []*smapi.Secret, nameMatcher *find.Matcher, results map[string][]byte) {
+	for _, secret := range secrets {
+		if nameMatcher != nil && !nameMatcher.MatchName(secret.Name) {
+			continue
+		}
+
+		accessReq := smapi.AccessSecretVersionRequest{
+			Region:   secret.Region,
+			SecretID: secret.ID,
+			Revision: "latest_enabled",
+		}
+
+		accessResp, err := c.api.AccessSecretVersion(&accessReq, scw.WithContext(ctx))
+		if err != nil {
+			log.Error(err, "failed to access secret")
+			continue
+		}
+
+		results[secret.Name] = accessResp.Data
+	}
 }
 
 func (c *client) safeConvertInt32(page *int32) uint64 {

@@ -383,6 +383,16 @@ func (cm *CertificateManager) GetSecret(ctx context.Context, ref esv1.ExternalSe
 		return nil, fmt.Errorf("failed to export certificate %s: %w", certARN, awsutil.SanitizeErr(err))
 	}
 
+	result, err := exportedPEMBundle(exportOut, passphrase, certARN)
+	if err != nil {
+		return nil, err
+	}
+
+	cm.exportCache.Add(certARN, exportCacheEntry{fingerprint: fingerprint, pem: []byte(result)})
+	return []byte(result), nil
+}
+
+func exportedPEMBundle(exportOut *acm.ExportCertificateOutput, passphrase []byte, certARN string) (string, error) {
 	var parts []string
 	if exportOut.Certificate != nil {
 		parts = append(parts, strings.TrimRight(*exportOut.Certificate, "\r\n"))
@@ -393,17 +403,14 @@ func (cm *CertificateManager) GetSecret(ctx context.Context, ref esv1.ExternalSe
 	if exportOut.PrivateKey != nil {
 		dk, dkErr := decryptPKCS8PEM([]byte(*exportOut.PrivateKey), passphrase)
 		if dkErr != nil {
-			return nil, fmt.Errorf("failed to decrypt exported private key: %w", dkErr)
+			return "", fmt.Errorf("failed to decrypt exported private key: %w", dkErr)
 		}
 		parts = append(parts, strings.TrimRight(string(dk), "\r\n"))
 	}
 	if len(parts) == 0 {
-		return nil, fmt.Errorf("no data returned from ExportCertificate for %s", certARN)
+		return "", fmt.Errorf("no data returned from ExportCertificate for %s", certARN)
 	}
-	result := strings.Join(parts, "\n") + "\n"
-
-	cm.exportCache.Add(certARN, exportCacheEntry{fingerprint: fingerprint, pem: []byte(result)})
-	return []byte(result), nil
+	return strings.Join(parts, "\n") + "\n", nil
 }
 
 // GetSecretMap is not supported by the ACM provider.

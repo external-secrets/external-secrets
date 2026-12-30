@@ -152,7 +152,16 @@ func (c *BeyondtrustWorkloadCredentialsClient) WithMultiValues(
 		return nil, errors.New(*getErrMsg)
 	}
 
-	c.getSecrets = func(ctxIn context.Context, folderPathIn *string, recursive bool) ([]btwcutil.KVListItem, error) {
+	c.getSecrets = multiValuesGetSecrets(ctx, folderPath, getAllResponse, listErrMsg)
+}
+
+func multiValuesGetSecrets(
+	ctx context.Context,
+	folderPath *string,
+	getAllResponse []btwcutil.KVListItem,
+	listErrMsg *string,
+) func(context.Context, *string, bool) ([]btwcutil.KVListItem, error) {
+	return func(ctxIn context.Context, folderPathIn *string, recursive bool) ([]btwcutil.KVListItem, error) {
 		// Check for nil/non-nil mismatches and value mismatches
 		if ctxIn != ctx ||
 			(folderPathIn == nil) != (folderPath == nil) ||

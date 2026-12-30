@@ -27,6 +27,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -76,16 +77,8 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 
 	// Manage finalizer if PushSecret feature is enabled.
 	if isPushSecretEnabled {
-		finalizersUpdated, err := handleFinalizer(ctx, cl, ss)
-		if err != nil {
+		if err := updateFinalizer(ctx, cl, ss, log); err != nil {
 			return ctrl.Result{}, err
-		}
-
-		if finalizersUpdated {
-			log.V(1).Info("updating resource with finalizer changes")
-			if err := cl.Update(ctx, ss); err != nil {
-				return ctrl.Result{}, err
-			}
 		}
 	}
 
@@ -102,25 +95,7 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 	// patch status when done processing
 	p := client.MergeFrom(ss.Copy())
 	storeUID := ss.GetObjectMeta().UID
-	defer func() {
-		current := ss.Copy()
-		if getErr := cl.Get(ctx, req.NamespacedName, current); getErr != nil {
-			if apierrors.IsNotFound(getErr) {
-				log.V(1).Info("store was deleted, skipping status patch")
-				return
-			}
-			log.Error(getErr, "unable to get store for status patch")
-			return
-		}
-		if current.GetObjectMeta().UID != storeUID {
-			log.V(1).Info("store was replaced, skipping status patch")
-			return
-		}
-		err := cl.Status().Patch(ctx, ss, p)
-		if err != nil {
-			log.Error(err, errPatchStatus)
-		}
-	}()
+	defer patchStatus(ctx, cl, req, ss, p, storeUID, log)
 
 	// validateStore modifies the store conditions
 	// we have to patch the status
@@ -173,6 +148,42 @@ func reconcile(ctx context.Context, req ctrl.Request, ss esapi.GenericStore, cl 
 	return ctrl.Result{
 		RequeueAfter: requeueInterval,
 	}, err
+}
+
+func updateFinalizer(ctx context.Context, cl client.Client, ss esapi.GenericStore, log logr.Logger) error {
+	finalizersUpdated, err := handleFinalizer(ctx, cl, ss)
+	if err != nil {
+		return err
+	}
+
+	if finalizersUpdated {
+		log.V(1).Info("updating resource with finalizer changes")
+		if err := cl.Update(ctx, ss); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// patchStatus patches the status of the store, unless the store was deleted or replaced since storeUID was read.
+func patchStatus(ctx context.Context, cl client.Client, req ctrl.Request, ss esapi.GenericStore, p client.Patch, storeUID types.UID, log logr.Logger) {
+	current := ss.Copy()
+	if getErr := cl.Get(ctx, req.NamespacedName, current); getErr != nil {
+		if apierrors.IsNotFound(getErr) {
+			log.V(1).Info("store was deleted, skipping status patch")
+			return
+		}
+		log.Error(getErr, "unable to get store for status patch")
+		return
+	}
+	if current.GetObjectMeta().UID != storeUID {
+		log.V(1).Info("store was replaced, skipping status patch")
+		return
+	}
+	err := cl.Status().Patch(ctx, ss, p)
+	if err != nil {
+		log.Error(err, errPatchStatus)
+	}
 }
 
 // coarseCapabilities derives ReadOnly, WriteOnly or ReadWrite from the methods a provider implements.

@@ -218,38 +218,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			log.Error(err, errPatchStatus)
 		}
 	}()
-	switch ps.Spec.DeletionPolicy {
-	case esapi.PushSecretDeletionPolicyDelete:
-		// finalizer logic. Only added if we should delete the secrets
-		if ps.ObjectMeta.DeletionTimestamp.IsZero() {
-			if controllerutil.AddFinalizer(&ps, pushSecretFinalizer) {
-				if err := r.Client.Update(ctx, &ps, &client.UpdateOptions{}); err != nil {
-					return ctrl.Result{}, fmt.Errorf(errCloudNotUpdateFinalizer, err)
-				}
-				return ctrl.Result{Requeue: true}, nil
-			}
-		} else if controllerutil.ContainsFinalizer(&ps, pushSecretFinalizer) {
-			// trigger a cleanup with no Synced Map
-			badState, err := r.DeleteSecretFromProviders(ctx, &ps, esapi.SyncedPushSecretsMap{}, mgr)
-			if err != nil {
-				r.markAsFailed("failed to delete secrets from provider", err, &ps, badState)
-				return ctrl.Result{}, err
-			}
-			controllerutil.RemoveFinalizer(&ps, pushSecretFinalizer)
-			if err := r.Client.Update(ctx, &ps, &client.UpdateOptions{}); err != nil {
-				return ctrl.Result{}, fmt.Errorf("could not update finalizers: %w", err)
-			}
-
-			return ctrl.Result{}, nil
-		}
-	case esapi.PushSecretDeletionPolicyNone:
-		if controllerutil.ContainsFinalizer(&ps, pushSecretFinalizer) {
-			controllerutil.RemoveFinalizer(&ps, pushSecretFinalizer)
-			if err := r.Client.Update(ctx, &ps, &client.UpdateOptions{}); err != nil {
-				return ctrl.Result{}, fmt.Errorf(errCloudNotUpdateFinalizer, err)
-			}
-		}
-	default:
+	if result, done, err := r.reconcileFinalizer(ctx, &ps, mgr); done {
+		return result, err
 	}
 
 	// do not push secrets for a PushSecret that is being deleted
@@ -272,33 +242,130 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	secrets, err := r.resolveSecrets(ctx, &ps)
-	if err != nil {
-		isSecretSelector := ps.Spec.Selector.Secret != nil && ps.Spec.Selector.Secret.Name != ""
-		if apierrors.IsNotFound(err) && isSecretSelector &&
-			ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
-			// Nothing watches the source Secret, so keep polling at the refresh
-			// interval to push it again once it is recreated.
-			if len(ps.Status.SyncedPushSecrets) > 0 {
-				if err := r.handleSourceSecretDeleted(ctx, &ps, mgr); err != nil {
-					return ctrl.Result{}, err
-				}
-				return ctrl.Result{RequeueAfter: refreshInt}, nil
-			}
-			if cond := GetPushSecretCondition(ps.Status.Conditions, esapi.PushSecretReady); cond != nil && cond.Reason == esapi.ReasonSourceDeleted {
-				return ctrl.Result{RequeueAfter: refreshInt}, nil
+	return r.syncPushSecret(ctx, log, &ps, mgr, refreshInt, start)
+}
+
+// reconcileFinalizer applies the deletion policy to the finalizer, and returns true when the reconciliation ends with the returned result and error.
+func (r *Reconciler) reconcileFinalizer(ctx context.Context, ps *esapi.PushSecret, mgr *secretstore.Manager) (ctrl.Result, bool, error) {
+	switch ps.Spec.DeletionPolicy {
+	case esapi.PushSecretDeletionPolicyDelete:
+		return r.reconcileDeleteFinalizer(ctx, ps, mgr)
+	case esapi.PushSecretDeletionPolicyNone:
+		if controllerutil.ContainsFinalizer(ps, pushSecretFinalizer) {
+			controllerutil.RemoveFinalizer(ps, pushSecretFinalizer)
+			if err := r.Client.Update(ctx, ps, &client.UpdateOptions{}); err != nil {
+				return ctrl.Result{}, true, fmt.Errorf(errCloudNotUpdateFinalizer, err)
 			}
 		}
-		r.markAsFailed(errFailedGetSecret, err, &ps, nil)
-		return ctrl.Result{}, err
+	default:
 	}
-	secretStores, err := r.GetSecretStores(ctx, ps)
+
+	return ctrl.Result{}, false, nil
+}
+
+// reconcileDeleteFinalizer is reconcileFinalizer for the Delete deletion policy.
+func (r *Reconciler) reconcileDeleteFinalizer(ctx context.Context, ps *esapi.PushSecret, mgr *secretstore.Manager) (ctrl.Result, bool, error) {
+	// finalizer logic. Only added if we should delete the secrets
+	if ps.ObjectMeta.DeletionTimestamp.IsZero() {
+		if controllerutil.AddFinalizer(ps, pushSecretFinalizer) {
+			if err := r.Client.Update(ctx, ps, &client.UpdateOptions{}); err != nil {
+				return ctrl.Result{}, true, fmt.Errorf(errCloudNotUpdateFinalizer, err)
+			}
+			return ctrl.Result{Requeue: true}, true, nil
+		}
+	} else if controllerutil.ContainsFinalizer(ps, pushSecretFinalizer) {
+		// trigger a cleanup with no Synced Map
+		badState, err := r.DeleteSecretFromProviders(ctx, ps, esapi.SyncedPushSecretsMap{}, mgr)
+		if err != nil {
+			r.markAsFailed("failed to delete secrets from provider", err, ps, badState)
+			return ctrl.Result{}, true, err
+		}
+		controllerutil.RemoveFinalizer(ps, pushSecretFinalizer)
+		if err := r.Client.Update(ctx, ps, &client.UpdateOptions{}); err != nil {
+			return ctrl.Result{}, true, fmt.Errorf("could not update finalizers: %w", err)
+		}
+
+		return ctrl.Result{}, true, nil
+	}
+
+	return ctrl.Result{}, false, nil
+}
+
+// syncPushSecret pushes the source secrets to the stores that this controller manages.
+func (r *Reconciler) syncPushSecret(ctx context.Context, log logr.Logger, ps *esapi.PushSecret, mgr *secretstore.Manager, refreshInt time.Duration, start time.Time) (ctrl.Result, error) {
+	secrets, err := r.resolveSecrets(ctx, ps)
 	if err != nil {
-		r.markAsFailed("", ctrlutil.Safe(err), &ps, nil)
+		return r.handleResolveSecretsError(ctx, ps, mgr, refreshInt, err)
+	}
+	secretStores, err := r.GetSecretStores(ctx, *ps)
+	if err != nil {
+		r.markAsFailed("", ctrlutil.Safe(err), ps, nil)
 
 		return ctrl.Result{}, err
 	}
 
+	secretStores = removeUnmanagedStores(r, removeDeletingStores(log, secretStores))
+	// if no stores are managed by this controller
+	if len(secretStores) == 0 {
+		return ctrl.Result{}, nil
+	}
+
+	if err := validateDataToMatchesResolvedStores(ps.Spec.DataTo, secretStores); err != nil {
+		r.markAsFailed("", ctrlutil.Safe(err), ps, nil)
+		return ctrl.Result{}, err
+	}
+
+	allSyncedSecrets := make(esapi.SyncedPushSecretsMap)
+	for _, secret := range secrets {
+		if err := r.applyTemplate(ctx, ps, &secret); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		syncedSecrets, err := r.PushSecretToProviders(ctx, secretStores, *ps, &secret, mgr)
+		if err != nil {
+			return r.handlePushError(log, ps, syncedSecrets, err)
+		}
+		switch ps.Spec.DeletionPolicy {
+		case esapi.PushSecretDeletionPolicyDelete:
+			badSyncState, err := r.DeleteSecretFromProviders(ctx, ps, syncedSecrets, mgr)
+			if err != nil {
+				r.markAsFailed("failed to delete secrets from provider", err, ps, badSyncState)
+				return ctrl.Result{}, err
+			}
+		case esapi.PushSecretDeletionPolicyNone:
+		default:
+		}
+
+		allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
+	}
+
+	r.markAsDone(ps, allSyncedSecrets, start)
+
+	return ctrl.Result{RequeueAfter: refreshInt}, nil
+}
+
+// handleResolveSecretsError cleans up the provider secrets of a deleted source Secret, and marks the PushSecret as failed otherwise.
+func (r *Reconciler) handleResolveSecretsError(ctx context.Context, ps *esapi.PushSecret, mgr *secretstore.Manager, refreshInt time.Duration, err error) (ctrl.Result, error) {
+	isSecretSelector := ps.Spec.Selector.Secret != nil && ps.Spec.Selector.Secret.Name != ""
+	if apierrors.IsNotFound(err) && isSecretSelector &&
+		ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
+		// Nothing watches the source Secret, so keep polling at the refresh
+		// interval to push it again once it is recreated.
+		if len(ps.Status.SyncedPushSecrets) > 0 {
+			if err := r.handleSourceSecretDeleted(ctx, ps, mgr); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{RequeueAfter: refreshInt}, nil
+		}
+		if cond := GetPushSecretCondition(ps.Status.Conditions, esapi.PushSecretReady); cond != nil && cond.Reason == esapi.ReasonSourceDeleted {
+			return ctrl.Result{RequeueAfter: refreshInt}, nil
+		}
+	}
+	r.markAsFailed(errFailedGetSecret, err, ps, nil)
+	return ctrl.Result{}, err
+}
+
+func removeDeletingStores(log logr.Logger, secretStores map[esapi.PushSecretStoreRef]esv1.GenericStore) map[esapi.PushSecretStoreRef]esv1.GenericStore {
 	// Filter out SecretStores that are being deleted to avoid finalizer conflicts
 	activeSecretStores := make(map[esapi.PushSecretStoreRef]esv1.GenericStore, len(secretStores))
 	for ref, store := range secretStores {
@@ -309,53 +376,20 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		activeSecretStores[ref] = store
 	}
+	return activeSecretStores
+}
 
-	secretStores = removeUnmanagedStores(r, activeSecretStores)
-	// if no stores are managed by this controller
-	if len(secretStores) == 0 {
-		return ctrl.Result{}, nil
+// handlePushError requeues on a lock conflict, and marks the PushSecret as failed otherwise.
+func (r *Reconciler) handlePushError(log logr.Logger, ps *esapi.PushSecret, syncedSecrets esapi.SyncedPushSecretsMap, err error) (ctrl.Result, error) {
+	if errors.Is(err, locks.ErrConflict) {
+		log.Info("retry to acquire lock to update the secret later", "error", err)
+		return ctrl.Result{Requeue: true}, nil
 	}
 
-	if err := validateDataToMatchesResolvedStores(ps.Spec.DataTo, secretStores); err != nil {
-		r.markAsFailed("", ctrlutil.Safe(err), &ps, nil)
-		return ctrl.Result{}, err
-	}
+	totalSecrets := mergeSecretState(syncedSecrets, ps.Status.SyncedPushSecrets)
+	r.markAsFailed(errFailedSetSecret, err, ps, totalSecrets)
 
-	allSyncedSecrets := make(esapi.SyncedPushSecretsMap)
-	for _, secret := range secrets {
-		if err := r.applyTemplate(ctx, &ps, &secret); err != nil {
-			return ctrl.Result{}, err
-		}
-
-		syncedSecrets, err := r.PushSecretToProviders(ctx, secretStores, ps, &secret, mgr)
-		if err != nil {
-			if errors.Is(err, locks.ErrConflict) {
-				log.Info("retry to acquire lock to update the secret later", "error", err)
-				return ctrl.Result{Requeue: true}, nil
-			}
-
-			totalSecrets := mergeSecretState(syncedSecrets, ps.Status.SyncedPushSecrets)
-			r.markAsFailed(errFailedSetSecret, err, &ps, totalSecrets)
-
-			return ctrl.Result{}, err
-		}
-		switch ps.Spec.DeletionPolicy {
-		case esapi.PushSecretDeletionPolicyDelete:
-			badSyncState, err := r.DeleteSecretFromProviders(ctx, &ps, syncedSecrets, mgr)
-			if err != nil {
-				r.markAsFailed("failed to delete secrets from provider", err, &ps, badSyncState)
-				return ctrl.Result{}, err
-			}
-		case esapi.PushSecretDeletionPolicyNone:
-		default:
-		}
-
-		allSyncedSecrets = mergeSecretState(allSyncedSecrets, syncedSecrets)
-	}
-
-	r.markAsDone(&ps, allSyncedSecrets, start)
-
-	return ctrl.Result{RequeueAfter: refreshInt}, nil
+	return ctrl.Result{}, err
 }
 
 func (r *Reconciler) shouldSkipClusterSecretStore(ps *esapi.PushSecret) bool {
@@ -491,20 +525,28 @@ func (r *Reconciler) DeleteSecretFromProviders(ctx context.Context, ps *esapi.Pu
 			delete(out, storeName)
 			continue
 		}
-		for oldEntry, oldRef := range oldData {
-			_, ok := newData[oldEntry]
-			if !ok {
-				if !isRemoteKeyStillPushed(oldRef, newData) {
-					err = r.DeleteSecretFromStore(ctx, client, oldRef)
-					if err != nil {
-						return out, err
-					}
-				}
-				delete(out[storeName], oldEntry)
-			}
+		if err := r.deleteRemovedEntries(ctx, client, oldData, newData, out[storeName]); err != nil {
+			return out, err
 		}
 	}
 	return out, nil
+}
+
+// deleteRemovedEntries deletes the entries of oldData that newData no longer has, and removes them from synced.
+func (r *Reconciler) deleteRemovedEntries(ctx context.Context, client esv1.SecretsClient, oldData, newData, synced map[string]esapi.PushSecretData) error {
+	for oldEntry, oldRef := range oldData {
+		_, ok := newData[oldEntry]
+		if !ok {
+			if !isRemoteKeyStillPushed(oldRef, newData) {
+				err := r.DeleteSecretFromStore(ctx, client, oldRef)
+				if err != nil {
+					return err
+				}
+			}
+			delete(synced, oldEntry)
+		}
+	}
+	return nil
 }
 
 // DeleteAllSecretsFromStore removes all secrets from a given secret store.
@@ -693,21 +735,25 @@ func (r *Reconciler) resolveSecrets(ctx context.Context, ps *esapi.PushSecret) (
 
 		return []v1.Secret{*secret}, nil
 	case ps.Spec.Selector.Secret != nil && ps.Spec.Selector.Secret.Selector != nil:
-		labelSelector, err := metav1.LabelSelectorAsSelector(ps.Spec.Selector.Secret.Selector)
-		if err != nil {
-			return nil, err
-		}
-
-		var secretList v1.SecretList
-		err = r.List(ctx, &secretList, &client.ListOptions{LabelSelector: labelSelector, Namespace: ps.Namespace})
-		if err != nil {
-			return nil, err
-		}
-
-		return secretList.Items, err
+		return r.listSecrets(ctx, ps)
 	}
 
 	return nil, errors.New("no secret selector provided")
+}
+
+func (r *Reconciler) listSecrets(ctx context.Context, ps *esapi.PushSecret) ([]v1.Secret, error) {
+	labelSelector, err := metav1.LabelSelectorAsSelector(ps.Spec.Selector.Secret.Selector)
+	if err != nil {
+		return nil, err
+	}
+
+	var secretList v1.SecretList
+	err = r.List(ctx, &secretList, &client.ListOptions{LabelSelector: labelSelector, Namespace: ps.Namespace})
+	if err != nil {
+		return nil, err
+	}
+
+	return secretList.Items, err
 }
 
 func (r *Reconciler) resolveSecretFromGenerator(ctx context.Context, namespace string, generatorRef *esv1.GeneratorRef, generatorState *statemanager.Manager) (*v1.Secret, error) {
@@ -746,36 +792,8 @@ func (r *Reconciler) GetSecretStores(ctx context.Context, ps esapi.PushSecret) (
 	stores := make(map[esapi.PushSecretStoreRef]esv1.GenericStore)
 	for _, refStore := range ps.Spec.SecretStoreRefs {
 		if refStore.LabelSelector != nil {
-			labelSelector, err := metav1.LabelSelectorAsSelector(refStore.LabelSelector)
-			if err != nil {
-				return nil, fmt.Errorf("could not convert labels: %w", err)
-			}
-			if refStore.Kind == esv1.ClusterSecretStoreKind {
-				clusterSecretStoreList := esv1.ClusterSecretStoreList{}
-				err = r.List(ctx, &clusterSecretStoreList, &client.ListOptions{LabelSelector: labelSelector})
-				if err != nil {
-					return nil, fmt.Errorf("could not list cluster Secret Stores: %w", err)
-				}
-				for k, v := range clusterSecretStoreList.Items {
-					key := esapi.PushSecretStoreRef{
-						Name: v.Name,
-						Kind: esv1.ClusterSecretStoreKind,
-					}
-					stores[key] = &clusterSecretStoreList.Items[k]
-				}
-			} else {
-				secretStoreList := esv1.SecretStoreList{}
-				err = r.List(ctx, &secretStoreList, &client.ListOptions{LabelSelector: labelSelector, Namespace: ps.Namespace})
-				if err != nil {
-					return nil, fmt.Errorf("could not list Secret Stores: %w", err)
-				}
-				for k, v := range secretStoreList.Items {
-					key := esapi.PushSecretStoreRef{
-						Name: v.Name,
-						Kind: esv1.SecretStoreKind,
-					}
-					stores[key] = &secretStoreList.Items[k]
-				}
+			if err := r.addSecretStoresFromSelector(ctx, stores, refStore, ps.Namespace); err != nil {
+				return nil, err
 			}
 		} else {
 			store, err := r.getSecretStoreFromName(ctx, refStore, ps.Namespace)
@@ -786,6 +804,41 @@ func (r *Reconciler) GetSecretStores(ctx context.Context, ps esapi.PushSecret) (
 		}
 	}
 	return stores, nil
+}
+
+func (r *Reconciler) addSecretStoresFromSelector(ctx context.Context, stores map[esapi.PushSecretStoreRef]esv1.GenericStore, refStore esapi.PushSecretStoreRef, ns string) error {
+	labelSelector, err := metav1.LabelSelectorAsSelector(refStore.LabelSelector)
+	if err != nil {
+		return fmt.Errorf("could not convert labels: %w", err)
+	}
+	if refStore.Kind == esv1.ClusterSecretStoreKind {
+		clusterSecretStoreList := esv1.ClusterSecretStoreList{}
+		err = r.List(ctx, &clusterSecretStoreList, &client.ListOptions{LabelSelector: labelSelector})
+		if err != nil {
+			return fmt.Errorf("could not list cluster Secret Stores: %w", err)
+		}
+		for k, v := range clusterSecretStoreList.Items {
+			key := esapi.PushSecretStoreRef{
+				Name: v.Name,
+				Kind: esv1.ClusterSecretStoreKind,
+			}
+			stores[key] = &clusterSecretStoreList.Items[k]
+		}
+	} else {
+		secretStoreList := esv1.SecretStoreList{}
+		err = r.List(ctx, &secretStoreList, &client.ListOptions{LabelSelector: labelSelector, Namespace: ns})
+		if err != nil {
+			return fmt.Errorf("could not list Secret Stores: %w", err)
+		}
+		for k, v := range secretStoreList.Items {
+			key := esapi.PushSecretStoreRef{
+				Name: v.Name,
+				Kind: esv1.SecretStoreKind,
+			}
+			stores[key] = &secretStoreList.Items[k]
+		}
+	}
+	return nil
 }
 
 func (r *Reconciler) getSecretStoreFromName(ctx context.Context, refStore esapi.PushSecretStoreRef, ns string) (esv1.GenericStore, error) {

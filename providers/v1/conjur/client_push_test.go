@@ -183,17 +183,7 @@ func TestPushSecret(t *testing.T) {
 				t.Fatalf("PushSecret failed: %v", err)
 			}
 
-			if len(mockClient.AddSecretCalls) != 1 {
-				t.Errorf("expected 1 AddSecret call, got %d", len(mockClient.AddSecretCalls))
-			} else {
-				call := mockClient.AddSecretCalls[0]
-				if call.Variable != tt.expectedVar {
-					t.Errorf("expected var %s, got %s", tt.expectedVar, call.Variable)
-				}
-				if call.Value != tt.expectedVal {
-					t.Errorf("expected value %s, got %s", tt.expectedVal, call.Value)
-				}
-			}
+			assertSingleAddSecretCall(t, mockClient, tt.expectedVar, tt.expectedVal)
 
 			if tt.expectedPolicy != "" {
 				if len(mockClient.LoadPolicyCalls) == 0 {
@@ -204,6 +194,21 @@ func TestPushSecret(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func assertSingleAddSecretCall(t *testing.T, mockClient *fake.ConjurMockClient, expectedVar, expectedVal string) {
+	t.Helper()
+	if len(mockClient.AddSecretCalls) != 1 {
+		t.Errorf("expected 1 AddSecret call, got %d", len(mockClient.AddSecretCalls))
+	} else {
+		call := mockClient.AddSecretCalls[0]
+		if call.Variable != expectedVar {
+			t.Errorf("expected var %s, got %s", expectedVar, call.Variable)
+		}
+		if call.Value != expectedVal {
+			t.Errorf("expected value %s, got %s", expectedVal, call.Value)
+		}
 	}
 }
 
