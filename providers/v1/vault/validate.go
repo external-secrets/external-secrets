@@ -67,105 +67,11 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	if vaultProvider == nil {
 		return nil, errors.New(errInvalidVaultProv)
 	}
-	if vaultProvider.Auth != nil {
-		if vaultProvider.Auth.AppRole != nil {
-			// check SecretRef for valid configuration
-			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.AppRole.SecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidAppRoleSec, err)
-			}
-
-			// prefer .auth.appRole.roleId, fallback to .auth.appRole.roleRef, give up after that.
-			if vaultProvider.Auth.AppRole.RoleID == "" { // prevents further RoleID tests if .auth.appRole.roleId is given
-				if vaultProvider.Auth.AppRole.RoleRef != nil { // check RoleRef for valid configuration
-					if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.AppRole.RoleRef); err != nil {
-						return nil, fmt.Errorf(errInvalidAppRoleRef, err)
-					}
-				} else { // we ran out of ways to get RoleID. return an appropriate error
-					return nil, errors.New(errInvalidAppRoleID)
-				}
-			}
-		}
-		if vaultProvider.Auth.Cert != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Cert.ClientCert); err != nil {
-				return nil, fmt.Errorf(errInvalidClientCert, err)
-			}
-			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Cert.SecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidCertSec, err)
-			}
-		}
-		if vaultProvider.Auth.Jwt != nil {
-			if vaultProvider.Auth.Jwt.SecretRef != nil {
-				if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.Jwt.SecretRef); err != nil {
-					return nil, fmt.Errorf(errInvalidJwtSec, err)
-				}
-			} else if vaultProvider.Auth.Jwt.KubernetesServiceAccountToken != nil {
-				if err := esutils.ValidateReferentServiceAccountSelector(store, vaultProvider.Auth.Jwt.KubernetesServiceAccountToken.ServiceAccountRef); err != nil {
-					return nil, fmt.Errorf(errInvalidJwtK8sSA, err)
-				}
-			} else {
-				return nil, errors.New(errJwtNoTokenSource)
-			}
-		}
-		if vaultProvider.Auth.Kubernetes != nil {
-			if vaultProvider.Auth.Kubernetes.ServiceAccountRef != nil {
-				if err := esutils.ValidateReferentServiceAccountSelector(store, *vaultProvider.Auth.Kubernetes.ServiceAccountRef); err != nil {
-					return nil, fmt.Errorf(errInvalidKubeSA, err)
-				}
-			}
-			if vaultProvider.Auth.Kubernetes.SecretRef != nil {
-				if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.Kubernetes.SecretRef); err != nil {
-					return nil, fmt.Errorf(errInvalidKubeSec, err)
-				}
-			}
-		}
-		if vaultProvider.Auth.Ldap != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Ldap.SecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidLdapSec, err)
-			}
-		}
-		if vaultProvider.Auth.UserPass != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.UserPass.SecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidUserPassSec, err)
-			}
-		}
-		if vaultProvider.Auth.TokenSecretRef != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.TokenSecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidTokenRef, err)
-			}
-		}
-		if vaultProvider.Auth.Iam != nil {
-			if vaultProvider.Auth.Iam.JWTAuth != nil {
-				if vaultProvider.Auth.Iam.JWTAuth.ServiceAccountRef != nil {
-					if err := esutils.ValidateReferentServiceAccountSelector(store, *vaultProvider.Auth.Iam.JWTAuth.ServiceAccountRef); err != nil {
-						return nil, fmt.Errorf(errInvalidTokenRef, err)
-					}
-				}
-			}
-
-			if vaultProvider.Auth.Iam.SecretRef != nil {
-				if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Iam.SecretRef.AccessKeyID); err != nil {
-					return nil, fmt.Errorf(errInvalidTokenRef, err)
-				}
-				if err := esutils.ValidateReferentSecretSelector(store, vaultProvider.Auth.Iam.SecretRef.SecretAccessKey); err != nil {
-					return nil, fmt.Errorf(errInvalidTokenRef, err)
-				}
-				if vaultProvider.Auth.Iam.SecretRef.SessionToken != nil {
-					if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.Auth.Iam.SecretRef.SessionToken); err != nil {
-						return nil, fmt.Errorf(errInvalidTokenRef, err)
-					}
-				}
-			}
-		}
+	if err := validateAuth(store, vaultProvider.Auth); err != nil {
+		return nil, err
 	}
-	if vaultProvider.ClientTLS.CertSecretRef != nil && vaultProvider.ClientTLS.KeySecretRef != nil {
-		if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.ClientTLS.CertSecretRef); err != nil {
-			return nil, fmt.Errorf(errInvalidClientTLSCert, err)
-		}
-		if err := esutils.ValidateReferentSecretSelector(store, *vaultProvider.ClientTLS.KeySecretRef); err != nil {
-			return nil, fmt.Errorf(errInvalidClientTLSSecret, err)
-		}
-	} else if vaultProvider.ClientTLS.CertSecretRef != nil || vaultProvider.ClientTLS.KeySecretRef != nil {
-		return nil, errors.New(errInvalidClientTLS)
+	if err := validateClientTLS(store, vaultProvider.ClientTLS); err != nil {
+		return nil, err
 	}
 
 	// Validate CAS configuration
@@ -176,6 +82,151 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	}
 
 	return nil, nil
+}
+
+func validateAuth(store esv1.GenericStore, auth *esv1.VaultAuth) error {
+	if auth == nil {
+		return nil
+	}
+	if err := validateAppRoleAuth(store, auth.AppRole); err != nil {
+		return err
+	}
+	if err := validateCertAuth(store, auth.Cert); err != nil {
+		return err
+	}
+	if err := validateJwtAuth(store, auth.Jwt); err != nil {
+		return err
+	}
+	if err := validateKubernetesAuth(store, auth.Kubernetes); err != nil {
+		return err
+	}
+	if auth.Ldap != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, auth.Ldap.SecretRef); err != nil {
+			return fmt.Errorf(errInvalidLdapSec, err)
+		}
+	}
+	if auth.UserPass != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, auth.UserPass.SecretRef); err != nil {
+			return fmt.Errorf(errInvalidUserPassSec, err)
+		}
+	}
+	if auth.TokenSecretRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *auth.TokenSecretRef); err != nil {
+			return fmt.Errorf(errInvalidTokenRef, err)
+		}
+	}
+	return validateIamAuth(store, auth.Iam)
+}
+
+func validateAppRoleAuth(store esv1.GenericStore, auth *esv1.VaultAppRole) error {
+	if auth == nil {
+		return nil
+	}
+	// check SecretRef for valid configuration
+	if err := esutils.ValidateReferentSecretSelector(store, auth.SecretRef); err != nil {
+		return fmt.Errorf(errInvalidAppRoleSec, err)
+	}
+
+	// prefer .auth.appRole.roleId, fallback to .auth.appRole.roleRef, give up after that.
+	if auth.RoleID == "" { // prevents further RoleID tests if .auth.appRole.roleId is given
+		if auth.RoleRef != nil { // check RoleRef for valid configuration
+			if err := esutils.ValidateReferentSecretSelector(store, *auth.RoleRef); err != nil {
+				return fmt.Errorf(errInvalidAppRoleRef, err)
+			}
+		} else { // we ran out of ways to get RoleID. return an appropriate error
+			return errors.New(errInvalidAppRoleID)
+		}
+	}
+	return nil
+}
+
+func validateCertAuth(store esv1.GenericStore, auth *esv1.VaultCertAuth) error {
+	if auth == nil {
+		return nil
+	}
+	if err := esutils.ValidateReferentSecretSelector(store, auth.ClientCert); err != nil {
+		return fmt.Errorf(errInvalidClientCert, err)
+	}
+	if err := esutils.ValidateReferentSecretSelector(store, auth.SecretRef); err != nil {
+		return fmt.Errorf(errInvalidCertSec, err)
+	}
+	return nil
+}
+
+func validateJwtAuth(store esv1.GenericStore, auth *esv1.VaultJwtAuth) error {
+	if auth == nil {
+		return nil
+	}
+	if auth.SecretRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *auth.SecretRef); err != nil {
+			return fmt.Errorf(errInvalidJwtSec, err)
+		}
+	} else if auth.KubernetesServiceAccountToken != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, auth.KubernetesServiceAccountToken.ServiceAccountRef); err != nil {
+			return fmt.Errorf(errInvalidJwtK8sSA, err)
+		}
+	} else {
+		return errors.New(errJwtNoTokenSource)
+	}
+	return nil
+}
+
+func validateKubernetesAuth(store esv1.GenericStore, auth *esv1.VaultKubernetesAuth) error {
+	if auth == nil {
+		return nil
+	}
+	if auth.ServiceAccountRef != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *auth.ServiceAccountRef); err != nil {
+			return fmt.Errorf(errInvalidKubeSA, err)
+		}
+	}
+	if auth.SecretRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *auth.SecretRef); err != nil {
+			return fmt.Errorf(errInvalidKubeSec, err)
+		}
+	}
+	return nil
+}
+
+func validateIamAuth(store esv1.GenericStore, auth *esv1.VaultIamAuth) error {
+	if auth == nil {
+		return nil
+	}
+	if auth.JWTAuth != nil && auth.JWTAuth.ServiceAccountRef != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *auth.JWTAuth.ServiceAccountRef); err != nil {
+			return fmt.Errorf(errInvalidTokenRef, err)
+		}
+	}
+
+	if auth.SecretRef == nil {
+		return nil
+	}
+	if err := esutils.ValidateReferentSecretSelector(store, auth.SecretRef.AccessKeyID); err != nil {
+		return fmt.Errorf(errInvalidTokenRef, err)
+	}
+	if err := esutils.ValidateReferentSecretSelector(store, auth.SecretRef.SecretAccessKey); err != nil {
+		return fmt.Errorf(errInvalidTokenRef, err)
+	}
+	if auth.SecretRef.SessionToken != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *auth.SecretRef.SessionToken); err != nil {
+			return fmt.Errorf(errInvalidTokenRef, err)
+		}
+	}
+	return nil
+}
+
+func validateClientTLS(store esv1.GenericStore, clientTLS esv1.VaultClientTLS) error {
+	if clientTLS.CertSecretRef != nil && clientTLS.KeySecretRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *clientTLS.CertSecretRef); err != nil {
+			return fmt.Errorf(errInvalidClientTLSCert, err)
+		}
+		if err := esutils.ValidateReferentSecretSelector(store, *clientTLS.KeySecretRef); err != nil {
+			return fmt.Errorf(errInvalidClientTLSSecret, err)
+		}
+	} else if clientTLS.CertSecretRef != nil || clientTLS.KeySecretRef != nil {
+		return errors.New(errInvalidClientTLS)
+	}
+	return nil
 }
 
 func (c *client) Validate() (esv1.ValidationResult, error) {

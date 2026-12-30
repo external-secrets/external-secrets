@@ -69,12 +69,23 @@ func newKVSecret(id, name string, data map[string]any, managed bool) *sm.KVSecre
 func TestPushSecret(t *testing.T) {
 	source := newSourceSecret(map[string]string{"token": "s3cr3t", "user": "admin"})
 
+	testPushSecretCreate(t, source)
+	testPushSecretUpdate(t, source)
+	testPushSecretErrors(t, source)
+}
+
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func testPushSecretCreate(t *testing.T, source *corev1.Secret) {
 	t.Run("creates an arbitrary secret in the default group", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		err := ibm.PushSecret(t.Context(), source, testingfake.PushSecretData{SecretKey: "token", RemoteKey: "default/arbitrary/app-token"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, err)
 		got, ok := backend.Find("app-token", sm.Secret_SecretType_Arbitrary, "default").(*sm.ArbitrarySecret)
 		if !ok {
 			t.Fatal("secret was not created")
@@ -87,9 +98,7 @@ func TestPushSecret(t *testing.T) {
 	t.Run("creates a kv secret in a custom group from one property", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		err := ibm.PushSecret(t.Context(), source, testingfake.PushSecretData{SecretKey: "token", RemoteKey: "team/kv/app", Property: "api.token"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, err)
 		got, ok := backend.Find("app", sm.Secret_SecretType_Kv, pushGroupID).(*sm.KVSecret)
 		if !ok {
 			t.Fatal("secret was not created")
@@ -102,22 +111,20 @@ func TestPushSecret(t *testing.T) {
 	t.Run("pushes the whole Kubernetes secret to a kv secret when no secret key is set", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		err := ibm.PushSecret(t.Context(), source, testingfake.PushSecretData{RemoteKey: "team/kv/app"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, err)
 		got := backend.Find("app", sm.Secret_SecretType_Kv, pushGroupID).(*sm.KVSecret)
 		if want := map[string]any{"token": "s3cr3t", "user": "admin"}; !reflect.DeepEqual(got.Data, want) {
 			t.Errorf("unexpected data: got %v, want %v", got.Data, want)
 		}
 	})
+}
 
+func testPushSecretUpdate(t *testing.T, source *corev1.Secret) {
 	t.Run("merges a property into an existing kv secret", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newKVSecret(secretUUID, "app", map[string]any{"other": "kept", "token": "old"}, true))
 		err := ibm.PushSecret(t.Context(), source, testingfake.PushSecretData{SecretKey: "token", RemoteKey: "team/kv/app", Property: "token"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, err)
 		got := backend.Find("app", sm.Secret_SecretType_Kv, pushGroupID).(*sm.KVSecret)
 		if want := map[string]any{"other": "kept", "token": "s3cr3t"}; !reflect.DeepEqual(got.Data, want) {
 			t.Errorf("unexpected data: got %v, want %v", got.Data, want)
@@ -131,9 +138,7 @@ func TestPushSecret(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newArbitrarySecret(secretUUID, "app-token", "s3cr3t", true))
 		err := ibm.PushSecret(t.Context(), source, testingfake.PushSecretData{SecretKey: "token", RemoteKey: "default/arbitrary/app-token"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, err)
 		got := backend.Find("app-token", sm.Secret_SecretType_Arbitrary, "default").(*sm.ArbitrarySecret)
 		if *got.VersionsTotal != 1 {
 			t.Errorf("expected no new version, got %d versions", *got.VersionsTotal)
@@ -144,9 +149,7 @@ func TestPushSecret(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newArbitrarySecret(secretUUID, "app-token", "old", true))
 		err := ibm.PushSecret(t.Context(), source, testingfake.PushSecretData{SecretKey: "token", RemoteKey: secretUUID})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, err)
 		got := backend.Find("app-token", sm.Secret_SecretType_Arbitrary, "default").(*sm.ArbitrarySecret)
 		if *got.Payload != "s3cr3t" {
 			t.Errorf("unexpected payload %q", *got.Payload)
@@ -165,7 +168,9 @@ func TestPushSecret(t *testing.T) {
 			t.Errorf("secret was overwritten with %q", *got.Payload)
 		}
 	})
+}
 
+func testPushSecretErrors(t *testing.T, source *corev1.Secret) {
 	t.Run("retries later while another push holds the secret", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		unlock, err := locks.TryLock(ProviderIBMSM, "default/arbitrary/app-token")
@@ -228,9 +233,7 @@ func TestDeleteSecret(t *testing.T) {
 	t.Run("deletes a managed secret", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newArbitrarySecret(secretUUID, "app-token", "s3cr3t", true))
-		if err := ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "default/arbitrary/app-token"}); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "default/arbitrary/app-token"}))
 		if backend.Find("app-token", sm.Secret_SecretType_Arbitrary, "default") != nil {
 			t.Error("secret was not deleted")
 		}
@@ -239,9 +242,7 @@ func TestDeleteSecret(t *testing.T) {
 	t.Run("removes one property from a kv secret and keeps the rest", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newKVSecret(secretUUID, "app", map[string]any{"other": "kept", "token": "s3cr3t"}, true))
-		if err := ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "team/kv/app", Property: "token"}); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "team/kv/app", Property: "token"}))
 		got, ok := backend.Find("app", sm.Secret_SecretType_Kv, pushGroupID).(*sm.KVSecret)
 		if !ok {
 			t.Fatal("secret was deleted")
@@ -254,9 +255,7 @@ func TestDeleteSecret(t *testing.T) {
 	t.Run("deletes a kv secret when its last property is removed", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newKVSecret(secretUUID, "app", map[string]any{"token": "s3cr3t"}, true))
-		if err := ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "team/kv/app", Property: "token"}); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "team/kv/app", Property: "token"}))
 		if backend.Find("app", sm.Secret_SecretType_Kv, pushGroupID) != nil {
 			t.Error("secret was not deleted")
 		}
@@ -265,9 +264,7 @@ func TestDeleteSecret(t *testing.T) {
 	t.Run("leaves secrets not managed by external-secrets alone", func(t *testing.T) {
 		ibm, backend := newPushTestProvider()
 		backend.Put(newArbitrarySecret(secretUUID, "app-token", "s3cr3t", false))
-		if err := ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "default/arbitrary/app-token"}); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		requireNoError(t, ibm.DeleteSecret(t.Context(), testingfake.PushSecretData{RemoteKey: "default/arbitrary/app-token"}))
 		if backend.Find("app-token", sm.Secret_SecretType_Arbitrary, "default") == nil {
 			t.Error("unmanaged secret was deleted")
 		}

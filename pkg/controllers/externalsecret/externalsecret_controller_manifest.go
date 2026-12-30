@@ -422,46 +422,8 @@ func (r *Reconciler) renderTemplatedManifest(ctx context.Context, es *esv1.Exter
 
 	// Handle templateFrom entries
 	for _, tplFrom := range es.Spec.Target.Template.TemplateFrom {
-		targetPath := tplFrom.Target
-		if targetPath == "" {
-			targetPath = esv1.TemplateTargetData
-		}
-
-		if tplFrom.Literal != nil {
-			// Execute template directly against the unstructured object
-			out := make(map[string][]byte)
-			out[*tplFrom.Literal] = []byte(*tplFrom.Literal)
-			if err := execute(out, dataMap, esv1.TemplateScopeKeysAndValues, targetPath, obj, tplFrom.ValuesDecodingStrategy); err != nil {
-				return nil, fmt.Errorf("failed to execute literal template: %w", err)
-			}
-		}
-
-		if tplFrom.ConfigMap != nil || tplFrom.Secret != nil {
-			// Parser still uses v1.Secret, so collect data and apply via template engine to the end result.
-			tempSecret := &v1.Secret{Data: make(map[string][]byte)}
-			p := templating.Parser{
-				Client:       r.Client,
-				TargetSecret: tempSecret,
-				DataMap:      dataMap,
-				Exec:         execute,
-			}
-
-			if tplFrom.ConfigMap != nil {
-				if err := p.MergeConfigMap(ctx, es.Namespace, tplFrom); err != nil {
-					return nil, fmt.Errorf("failed to merge configmap template: %w", err)
-				}
-			}
-
-			if tplFrom.Secret != nil {
-				if err := p.MergeSecret(ctx, es.Namespace, tplFrom); err != nil {
-					return nil, fmt.Errorf("failed to merge secret template: %w", err)
-				}
-			}
-
-			// apply collected data to the target object
-			if err := execute(tempSecret.Data, dataMap, esv1.TemplateScopeValues, targetPath, obj, esv1.ExternalSecretDecodeNone); err != nil {
-				return nil, fmt.Errorf("failed to apply merged templates to path %s: %w", targetPath, err)
-			}
+		if err := r.renderTemplateFrom(ctx, es, obj, dataMap, execute, tplFrom); err != nil {
+			return nil, err
 		}
 	}
 
@@ -478,4 +440,58 @@ func (r *Reconciler) renderTemplatedManifest(ctx context.Context, es *esv1.Exter
 	}
 
 	return obj, nil
+}
+
+func (r *Reconciler) renderTemplateFrom(
+	ctx context.Context,
+	es *esv1.ExternalSecret,
+	obj *unstructured.Unstructured,
+	dataMap map[string][]byte,
+	execute template.ExecFunc,
+	tplFrom esv1.TemplateFrom,
+) error {
+	targetPath := tplFrom.Target
+	if targetPath == "" {
+		targetPath = esv1.TemplateTargetData
+	}
+
+	if tplFrom.Literal != nil {
+		// Execute template directly against the unstructured object
+		out := make(map[string][]byte)
+		out[*tplFrom.Literal] = []byte(*tplFrom.Literal)
+		if err := execute(out, dataMap, esv1.TemplateScopeKeysAndValues, targetPath, obj, tplFrom.ValuesDecodingStrategy); err != nil {
+			return fmt.Errorf("failed to execute literal template: %w", err)
+		}
+	}
+
+	if tplFrom.ConfigMap == nil && tplFrom.Secret == nil {
+		return nil
+	}
+
+	// Parser still uses v1.Secret, so collect data and apply via template engine to the end result.
+	tempSecret := &v1.Secret{Data: make(map[string][]byte)}
+	p := templating.Parser{
+		Client:       r.Client,
+		TargetSecret: tempSecret,
+		DataMap:      dataMap,
+		Exec:         execute,
+	}
+
+	if tplFrom.ConfigMap != nil {
+		if err := p.MergeConfigMap(ctx, es.Namespace, tplFrom); err != nil {
+			return fmt.Errorf("failed to merge configmap template: %w", err)
+		}
+	}
+
+	if tplFrom.Secret != nil {
+		if err := p.MergeSecret(ctx, es.Namespace, tplFrom); err != nil {
+			return fmt.Errorf("failed to merge secret template: %w", err)
+		}
+	}
+
+	// apply collected data to the target object
+	if err := execute(tempSecret.Data, dataMap, esv1.TemplateScopeValues, targetPath, obj, esv1.ExternalSecretDecodeNone); err != nil {
+		return fmt.Errorf("failed to apply merged templates to path %s: %w", targetPath, err)
+	}
+	return nil
 }

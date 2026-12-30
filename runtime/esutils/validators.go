@@ -60,10 +60,10 @@ type ValueOrRefPolicy[T any] struct {
 func ValidateValueOrRef[T any](value string, ref *T, policy ValueOrRefPolicy[T]) error {
 	switch policy.Presence {
 	case RequireValueOrRef:
-		if value != "" && ref != nil {
+		switch {
+		case value != "" && ref != nil:
 			return ErrValueAndRefConflict
-		}
-		if value == "" && ref == nil {
+		case value == "" && ref == nil:
 			return ErrValueOrRefMissing
 		}
 	case AllowValueOrRef:
@@ -71,17 +71,17 @@ func ValidateValueOrRef[T any](value string, ref *T, policy ValueOrRefPolicy[T])
 			return ErrValueAndRefConflict
 		}
 	case RequireRefOnly:
-		if ref == nil {
+		switch {
+		case ref == nil:
 			return ErrRefRequired
-		}
-		if value != "" {
+		case value != "":
 			return ErrValueNotAllowed
 		}
 	case RequireValueOnly:
-		if value == "" {
+		switch {
+		case value == "":
 			return ErrValueRequired
-		}
-		if ref != nil {
+		case ref != nil:
 			return ErrRefNotAllowed
 		}
 	default:

@@ -17,7 +17,6 @@ limitations under the License.
 package bitwarden
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +37,6 @@ func TestSdkClientCreateSecret(t *testing.T) {
 		response              any
 	}
 	type args struct {
-		ctx       context.Context
 		createReq SecretCreateRequest
 	}
 	tests := []struct {
@@ -85,7 +83,6 @@ func TestSdkClientCreateSecret(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				createReq: SecretCreateRequest{
 					Key:            "key",
 					Note:           "note",
@@ -133,7 +130,6 @@ func TestSdkClientCreateSecret(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				createReq: SecretCreateRequest{
 					Key:            "key",
 					Note:           "note",
@@ -156,7 +152,7 @@ func TestSdkClientCreateSecret(t *testing.T) {
 				token:                 tt.fields.token,
 				client:                server.Client(),
 			}
-			got, err := s.CreateSecret(tt.args.ctx, tt.args.createReq)
+			got, err := s.CreateSecret(t.Context(), tt.args.createReq)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("CreateSecret() error = %v, wantErr %v", err, tt.wantErr)
 				return

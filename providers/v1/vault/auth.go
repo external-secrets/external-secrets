@@ -75,7 +75,11 @@ func (c *client) setAuth(ctx context.Context, cfg *vault.Config) error {
 		}
 	}
 
-	tokenExists, err = setSecretKeyToken(ctx, c)
+	return c.setNewToken(ctx, cfg)
+}
+
+func (c *client) setNewToken(ctx context.Context, cfg *vault.Config) error {
+	tokenExists, err := setSecretKeyToken(ctx, c)
 	if tokenExists {
 		c.log.V(1).Info("Set token from secret")
 		return err

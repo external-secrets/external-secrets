@@ -287,13 +287,7 @@ func (p *SecretsClient) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecr
 
 	// If ref.Tags is set, filter to only items that match the given tags
 	if ref.Tags != nil {
-		var filteredItems []onepassword.ItemOverview
-		for _, item := range items {
-			if itemHasTags(ref.Tags, item.Tags) {
-				filteredItems = append(filteredItems, item)
-			}
-		}
-		items = filteredItems
+		items = filterItemsByTags(items, ref.Tags)
 	}
 
 	secretData := make(map[string][]byte)
@@ -308,6 +302,16 @@ func (p *SecretsClient) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecr
 	}
 
 	return secretData, nil
+}
+
+func filterItemsByTags(items []onepassword.ItemOverview, tags map[string]string) []onepassword.ItemOverview {
+	var filteredItems []onepassword.ItemOverview
+	for _, item := range items {
+		if itemHasTags(tags, item.Tags) {
+			filteredItems = append(filteredItems, item)
+		}
+	}
+	return filteredItems
 }
 
 func (p *SecretsClient) collectAllSecrets(ctx context.Context, itemName string, ref esv1.ExternalSecretFind, secretData map[string][]byte) error {
@@ -882,48 +886,51 @@ func (p *SecretsClient) findItem(ctx context.Context, name string) (onepassword.
 		}
 	}
 
-	var item onepassword.Item
-	var err error
+	if !isNativeID(name) {
+		return p.findItemByTitle(ctx, name, cacheKey)
+	}
 
-	if isNativeID(name) {
-		item, err = p.fetchItemByID(ctx, name)
-		if err != nil {
-			if isNotFoundError(err) {
-				return onepassword.Item{}, ErrKeyNotFound
-			}
-			return onepassword.Item{}, err
-		}
-	} else {
-		// If name is not a native item ID, we have to list items and find the matching title.
-		items, err := p.listItems(ctx)
-		if err != nil {
-			return onepassword.Item{}, fmt.Errorf("failed to list items: %w", err)
-		}
-
-		// Find the ID of the item matching the given name. Throw an error if there are multiple items with the same name, or if no items are found.
-		var itemUUID string
-		for _, v := range items {
-			if v.Title == name {
-				if itemUUID != "" {
-					return onepassword.Item{}, fmt.Errorf("found multiple items with name %s", name)
-				}
-				itemUUID = v.ID
-			}
-		}
-		if itemUUID == "" {
+	item, err := p.fetchItemByID(ctx, name)
+	if err != nil {
+		if isNotFoundError(err) {
 			return onepassword.Item{}, ErrKeyNotFound
 		}
+		return onepassword.Item{}, err
+	}
 
-		// Fetch the item by ID to get all its details.
-		item, err = p.fetchItemByID(ctx, itemUUID)
-		if err != nil {
-			return onepassword.Item{}, err
-		}
+	return item, nil
+}
 
-		// While fetchItemByID will cache the item by its ID, we also want to cache it by its name.
-		if serialized, err := json.Marshal(item); err == nil {
-			p.cacheAdd(cacheKey, serialized)
+func (p *SecretsClient) findItemByTitle(ctx context.Context, name, cacheKey string) (onepassword.Item, error) {
+	// If name is not a native item ID, we have to list items and find the matching title.
+	items, err := p.listItems(ctx)
+	if err != nil {
+		return onepassword.Item{}, fmt.Errorf("failed to list items: %w", err)
+	}
+
+	// Find the ID of the item matching the given name. Throw an error if there are multiple items with the same name, or if no items are found.
+	var itemUUID string
+	for _, v := range items {
+		if v.Title == name {
+			if itemUUID != "" {
+				return onepassword.Item{}, fmt.Errorf("found multiple items with name %s", name)
+			}
+			itemUUID = v.ID
 		}
+	}
+	if itemUUID == "" {
+		return onepassword.Item{}, ErrKeyNotFound
+	}
+
+	// Fetch the item by ID to get all its details.
+	item, err := p.fetchItemByID(ctx, itemUUID)
+	if err != nil {
+		return onepassword.Item{}, err
+	}
+
+	// While fetchItemByID will cache the item by its ID, we also want to cache it by its name.
+	if serialized, err := json.Marshal(item); err == nil {
+		p.cacheAdd(cacheKey, serialized)
 	}
 
 	return item, nil

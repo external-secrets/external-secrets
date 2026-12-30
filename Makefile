@@ -165,24 +165,25 @@ provider-replaces.check: ## Ensure cross-provider dependencies use local replace
 go-directive.check: ## Ensure go directives stay at a .0 patch so consumers are not forced to bump
 	@./hack/check-go-directive.sh
 
-lint: golangci-lint provider-replaces.check go-directive.check bare-http-transport.check ## Run golangci-lint (set LINT_TARGET to run on specific module, LINT_JOBS for parallel jobs)
+lint: golangci-lint nilaway provider-replaces.check go-directive.check bare-http-transport.check ## Run golangci-lint and nilaway (set LINT_TARGET to run on specific module, LINT_JOBS for parallel jobs)
 	@if [ -n "$(LINT_TARGET)" ]; then \
-		$(INFO) Running golangci-lint on $(LINT_TARGET); \
-		(cd $(LINT_TARGET) && $(GOLANGCI_LINT) run ./...) || exit 1; \
+		$(INFO) Running golangci-lint and nilaway on $(LINT_TARGET); \
+		(cd $(LINT_TARGET) && $(GOLANGCI_LINT) run ./... && $(NILAWAY) $(NILAWAY_FLAGS) ./...) || exit 1; \
 		$(OK) Finished linting $(LINT_TARGET); \
 	else \
-		$(INFO) Running golangci-lint on all modules in parallel; \
+		$(INFO) Running golangci-lint and nilaway on all modules in parallel; \
 		JOBS=$${LINT_JOBS:-1}; \
 		TMPDIR=$$(mktemp -d); \
 		GOLANGCI=$(GOLANGCI_LINT); \
+		NILAWAY="$(NILAWAY) $(NILAWAY_FLAGS)"; \
 		trap "rm -rf $$TMPDIR" EXIT; \
-		export TMPDIR GOLANGCI; \
+		export TMPDIR GOLANGCI NILAWAY; \
 		find . -name go.mod -not -path "*/vendor/*" -not -path "*/e2e/*" -not -path "*/hack/tools/*" -not -path "*/node_modules/*" -exec dirname {} \; | \
 		xargs -n 1 -P $$JOBS sh -c ' \
 			module="$$0"; \
 			name=$$(echo "$$module" | sed "s/[\/\.]/_/g"); \
 			echo "Linting $$module"; \
-			if (cd "$$module" && $$GOLANGCI run ./...) 2>&1; then \
+			if (cd "$$module" && $$GOLANGCI run ./... && $$NILAWAY ./...) 2>&1; then \
 				echo "✓ $$module" > "$$TMPDIR/$$name.success"; \
 			else \
 				echo "✗ $$module" > "$$TMPDIR/$$name.failed"; \
@@ -461,6 +462,7 @@ CTY ?= $(LOCALBIN)/cty
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint
+NILAWAY ?= $(LOCALBIN)/nilaway
 DLV ?= $(LOCALBIN)/dlv
 CRANE ?= $(LOCALBIN)/crane
 GEN_CRD_API_REFERENCE_DOCS ?= $(LOCALBIN)/gen-crd-api-reference-docs
@@ -470,6 +472,13 @@ KUBERNETES_VERSION := 1.33.x
 TILT_VERSION := 0.33.21
 CTY_VERSION := 1.1.3
 GOLANGCI_LINT_VERSION := 2.15.0
+# Without include-pkgs, nilaway also reports on dependencies. Excluded: the in-tree sprig copy
+# (as in golangci-lint), controller-gen files (DeepCopy returns nil for a nil receiver only) and
+# tests (nilaway does not follow Gomega assertions or globals set in BeforeSuite).
+NILAWAY_FLAGS := -include-pkgs=github.com/external-secrets/external-secrets \
+	-exclude-pkgs=github.com/external-secrets/external-secrets/runtime/template/v2/sprig \
+	-exclude-file-docstrings=controller-gen \
+	-exclude-test-files
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download envtest-setup locally if necessary.
@@ -496,6 +505,12 @@ $(GOLANGCI_LINT): Makefile | $(LOCALBIN)
 		curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_LINT_VERSION)/$$archive.tar.gz" -o "$$tmp/lint.tar.gz" && \
 		tar -xzf "$$tmp/lint.tar.gz" -C "$$tmp" "$$archive/golangci-lint" && \
 		install "$$tmp/$$archive/golangci-lint" "$@"
+
+.PHONY: nilaway
+nilaway: $(NILAWAY) ## Build nilaway locally if necessary.
+$(NILAWAY): Makefile hack/tools/go.mod hack/tools/go.sum
+	mkdir -p $(dir $@)
+	GOWORK=off go -C hack/tools build -mod=readonly -o $(abspath $@) go.uber.org/nilaway/cmd/nilaway
 
 .PHONY: dlv
 dlv: $(DLV) ## Build Delve locally for the Tilt debug image.

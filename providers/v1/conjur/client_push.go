@@ -135,22 +135,26 @@ func (c *Client) PushSecret(ctx context.Context, secret *corev1.Secret, ref esv1
 	if err != nil {
 		return fmt.Errorf("failed to load policy: %w", err)
 	}
-	// if we're not given a property, store all the secrets under the k8s secret key
-	if property == "" {
+	return storeSecrets(conjurClient, fqSecretName, property, key, updateVars, values)
+}
+
+func storeSecrets(conjurClient SecretsClient, fqSecretName, property, key string, updateVars []string, values map[string]string) error {
+	switch {
+	case property == "":
+		// if we're not given a property, store all the secrets under the k8s secret key
 		for _, k := range updateVars {
-			err = conjurClient.AddSecret(fmt.Sprintf("%s/%s", fqSecretName, k), values[k])
+			err := conjurClient.AddSecret(fmt.Sprintf("%s/%s", fqSecretName, k), values[k])
 			if err != nil {
 				return fmt.Errorf("failed to store secret: %w", err)
 			}
 		}
-	}
-	// if we have a property and a single k8s secret key, store it "as is"
-	if property != "" && key != "" {
-		err = conjurClient.AddSecret(fmt.Sprintf("%s/%s", fqSecretName, property), values[key])
+	case key != "":
+		// if we have a property and a single k8s secret key, store it "as is"
+		err := conjurClient.AddSecret(fmt.Sprintf("%s/%s", fqSecretName, property), values[key])
 		if err != nil {
 			return fmt.Errorf("failed to store secret: %w", err)
 		}
-	} else if property != "" && key == "" {
+	default:
 		// if we have a property, and all the k8s secret fields, store it as a json obj.
 		value, err := esutils.JSONMarshal(values)
 		if err != nil {
@@ -177,14 +181,7 @@ func checkSecrets(conjurClient SecretsClient, conjurSecretName string, conjurVar
 			updateVars = append(updateVars, v)
 			continue
 		}
-		found := false
-		for ak, av := range resp.Annotations {
-			if ak == AnnotationManagedByKey && av == AnnotationManagedByValue {
-				found = true
-				break
-			}
-		}
-		if found == false {
+		if resp.Annotations[AnnotationManagedByKey] != AnnotationManagedByValue {
 			continue
 		}
 		secret, err := conjurClient.RetrieveSecret(n)
@@ -192,29 +189,29 @@ func checkSecrets(conjurClient SecretsClient, conjurSecretName string, conjurVar
 		if err != nil {
 			continue
 		}
-		secretValue := string(secret)
-		if property != "" {
-			// if property and key are present, just a value check
-			if key != "" {
-				if secretValue == secretData[key] {
-					continue
-				}
-			} else {
-				value, err := esutils.JSONMarshal(secretData)
-				if err != nil {
-					return nil, err
-				}
-				if secretValue == string(value) {
-					continue
-				}
-			}
-		} else {
-			if secretValue == secretData[v] {
-				continue
-			}
+		pushedValue, err := valueToPush(secretData, property, key, v)
+		if err != nil {
+			return nil, err
+		}
+		if string(secret) == pushedValue {
+			continue
 		}
 		updateVars = append(updateVars, v)
 	}
 
 	return updateVars, nil
+}
+
+// valueToPush returns the value PushSecret stores in the conjur variable v.
+func valueToPush(secretData map[string]string, property, key, v string) (string, error) {
+	switch {
+	case property == "":
+		return secretData[v], nil
+	case key != "":
+		// if property and key are present, just a value check
+		return secretData[key], nil
+	default:
+		value, err := esutils.JSONMarshal(secretData)
+		return string(value), err
+	}
 }

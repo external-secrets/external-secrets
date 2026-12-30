@@ -104,16 +104,8 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 
 	// case: static credentials
 	if prov.Auth.SecretRef != nil {
-		if err := esutils.ValidateReferentSecretSelector(store, prov.Auth.SecretRef.AccessKeyID); err != nil {
-			return nil, fmt.Errorf("invalid Auth.SecretRef.AccessKeyID: %w", err)
-		}
-		if err := esutils.ValidateReferentSecretSelector(store, prov.Auth.SecretRef.SecretAccessKey); err != nil {
-			return nil, fmt.Errorf("invalid Auth.SecretRef.SecretAccessKey: %w", err)
-		}
-		if prov.Auth.SecretRef.SessionToken != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, *prov.Auth.SecretRef.SessionToken); err != nil {
-				return nil, fmt.Errorf("invalid Auth.SecretRef.SessionToken: %w", err)
-			}
+		if err := validateSecretRef(store, prov.Auth.SecretRef); err != nil {
+			return nil, err
 		}
 	}
 
@@ -125,6 +117,21 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	}
 
 	return nil, nil
+}
+
+func validateSecretRef(store esv1.GenericStore, ref *esv1.AWSAuthSecretRef) error {
+	if err := esutils.ValidateReferentSecretSelector(store, ref.AccessKeyID); err != nil {
+		return fmt.Errorf("invalid Auth.SecretRef.AccessKeyID: %w", err)
+	}
+	if err := esutils.ValidateReferentSecretSelector(store, ref.SecretAccessKey); err != nil {
+		return fmt.Errorf("invalid Auth.SecretRef.SecretAccessKey: %w", err)
+	}
+	if ref.SessionToken != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *ref.SessionToken); err != nil {
+			return fmt.Errorf("invalid Auth.SecretRef.SessionToken: %w", err)
+		}
+	}
+	return nil
 }
 
 func validateRegion(prov *esv1.AWSProvider) error {
@@ -223,36 +230,8 @@ func (p *Provider) newClient(ctx context.Context, store esv1.GenericStore, kube 
 
 	// Setup retry options, if present in storeSpec
 	if storeSpec.RetrySettings != nil {
-		var retryAmount int
-		var retryDuration time.Duration
-
-		if storeSpec.RetrySettings.MaxRetries != nil {
-			retryAmount = int(*storeSpec.RetrySettings.MaxRetries)
-		} else {
-			retryAmount = 3
-		}
-
-		if storeSpec.RetrySettings.RetryInterval != nil {
-			retryDuration, err = time.ParseDuration(*storeSpec.RetrySettings.RetryInterval)
-		}
-		if err != nil {
-			return nil, fmt.Errorf(errInitAWSProvider, err)
-		}
-		// awsRetryer := awsclient.DefaultRetryer{
-		// 	NumMaxRetries:    retryAmount,
-		// 	MinRetryDelay:    retryDuration,
-		// 	MaxThrottleDelay: 120 * time.Second,  Not sure how to set this in sdk go v2
-		// }
-
-		cfg.Retryer = func() aws.Retryer {
-			return retry.AddWithMaxAttempts(
-				retry.NewStandard(func(o *retry.StandardOptions) {
-					if retryDuration > 0 {
-						o.Backoff = fixedDelayer{delay: retryDuration}
-					}
-				}),
-				retryAmount,
-			)
+		if err := setRetryer(cfg, storeSpec.RetrySettings); err != nil {
+			return nil, err
 		}
 	}
 
@@ -265,6 +244,42 @@ func (p *Provider) newClient(ctx context.Context, store esv1.GenericStore, kube 
 		return p.newACMClient(ctx, store, namespace, cfg, storeSpec.Provider.AWS.Prefix, false)
 	}
 	return nil, fmt.Errorf(errUnknownProviderService, prov.Service)
+}
+
+func setRetryer(cfg *aws.Config, settings *esv1.SecretStoreRetrySettings) error {
+	var retryAmount int
+	var retryDuration time.Duration
+	var err error
+
+	if settings.MaxRetries != nil {
+		retryAmount = int(*settings.MaxRetries)
+	} else {
+		retryAmount = 3
+	}
+
+	if settings.RetryInterval != nil {
+		retryDuration, err = time.ParseDuration(*settings.RetryInterval)
+	}
+	if err != nil {
+		return fmt.Errorf(errInitAWSProvider, err)
+	}
+	// awsRetryer := awsclient.DefaultRetryer{
+	// 	NumMaxRetries:    retryAmount,
+	// 	MinRetryDelay:    retryDuration,
+	// 	MaxThrottleDelay: 120 * time.Second,  Not sure how to set this in sdk go v2
+	// }
+
+	cfg.Retryer = func() aws.Retryer {
+		return retry.AddWithMaxAttempts(
+			retry.NewStandard(func(o *retry.StandardOptions) {
+				if retryDuration > 0 {
+					o.Backoff = fixedDelayer{delay: retryDuration}
+				}
+			}),
+			retryAmount,
+		)
+	}
+	return nil
 }
 
 func (p *Provider) newACMClient(ctx context.Context, store esv1.GenericStore, namespace string, cfg *aws.Config, prefix string, referentAuth bool) (*certificatemanager.CertificateManager, error) {

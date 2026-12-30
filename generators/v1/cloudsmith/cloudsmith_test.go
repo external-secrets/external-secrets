@@ -132,34 +132,38 @@ func TestCloudsmithGenerator_Generate(t *testing.T) {
 		}
 	})
 
-	t.Run("ParseJWTClaims", func(t *testing.T) {
-		// Mock JWT token with known payload
-		mockToken := mockJWTToken
+	t.Run("ParseJWTClaims", testParseJWTClaims)
 
-		claims, err := esutils.ParseJWTClaims(mockToken)
-		if err != nil {
-			t.Fatalf("Failed to get claims: %v", err)
-		}
+	t.Run("ExtractJWTExpiration", testExtractJWTExpiration)
+}
 
-		if claims["sub"] != "1234567890" {
-			t.Errorf("Expected sub claim to be '1234567890', got %v", claims["sub"])
-		}
-		if claims["name"] != "John Doe" {
-			t.Errorf("Expected name claim to be 'John Doe', got %v", claims["name"])
-		}
-	})
+func testParseJWTClaims(t *testing.T) {
+	// Mock JWT token with known payload
+	mockToken := mockJWTToken
 
-	t.Run("ExtractJWTExpiration", func(t *testing.T) {
-		// Mock JWT token with known exp claim
-		mockToken := mockJWTToken
+	claims, err := esutils.ParseJWTClaims(mockToken)
+	if err != nil {
+		t.Fatalf("Failed to get claims: %v", err)
+	}
 
-		exp, err := esutils.ExtractJWTExpiration(mockToken)
-		if err != nil {
-			t.Fatalf("Failed to get token expiration: %v", err)
-		}
+	if claims["sub"] != "1234567890" {
+		t.Errorf("Expected sub claim to be '1234567890', got %v", claims["sub"])
+	}
+	if claims["name"] != "John Doe" {
+		t.Errorf("Expected name claim to be 'John Doe', got %v", claims["name"])
+	}
+}
 
-		if exp != "1700000000" {
-			t.Errorf("Expected expiration to be '1700000000', got %s", exp)
-		}
-	})
+func testExtractJWTExpiration(t *testing.T) {
+	// Mock JWT token with known exp claim
+	mockToken := mockJWTToken
+
+	exp, err := esutils.ExtractJWTExpiration(mockToken)
+	if err != nil {
+		t.Fatalf("Failed to get token expiration: %v", err)
+	}
+
+	if exp != "1700000000" {
+		t.Errorf("Expected expiration to be '1700000000', got %s", exp)
+	}
 }

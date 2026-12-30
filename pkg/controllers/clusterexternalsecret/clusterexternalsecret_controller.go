@@ -220,25 +220,29 @@ func (r *Reconciler) gatherProvisionedNamespaces(
 		}
 
 		if err := r.createOrUpdateExternalSecret(ctx, clusterExternalSecret, namespace, esName, clusterExternalSecret.Spec.ExternalSecretMetadata); err != nil {
-			// The namespace was deleted after it was listed: this is not a failure.
-			if apierrors.HasStatusCause(err, v1.NamespaceTerminatingCause) {
-				log.V(1).Info("namespace is being deleted, skipping", "namespace", namespace.Name)
-				continue
-			}
-			// If conflict, don't log as error - just add to failed namespaces for retry
-			if apierrors.IsConflict(err) {
-				log.V(1).Info("conflict while updating namespace, will retry", "namespace", namespace.Name)
-				failedNamespaces[namespace.Name] = err
-				continue
-			}
-			log.Error(err, "failed to create or update external secret")
-			failedNamespaces[namespace.Name] = err
+			recordProvisioningFailure(log, failedNamespaces, namespace.Name, err)
 			continue
 		}
 
 		provisionedNamespaces = append(provisionedNamespaces, namespace.Name)
 	}
 	return provisionedNamespaces
+}
+
+func recordProvisioningFailure(log logr.Logger, failedNamespaces map[string]error, namespace string, err error) {
+	// The namespace was deleted after it was listed: this is not a failure.
+	if apierrors.HasStatusCause(err, v1.NamespaceTerminatingCause) {
+		log.V(1).Info("namespace is being deleted, skipping", "namespace", namespace)
+		return
+	}
+	// If conflict, don't log as error - just add to failed namespaces for retry
+	if apierrors.IsConflict(err) {
+		log.V(1).Info("conflict while updating namespace, will retry", "namespace", namespace)
+		failedNamespaces[namespace] = err
+		return
+	}
+	log.Error(err, "failed to create or update external secret")
+	failedNamespaces[namespace] = err
 }
 
 func (r *Reconciler) createOrUpdateExternalSecret(

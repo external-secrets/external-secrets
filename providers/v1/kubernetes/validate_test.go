@@ -24,6 +24,7 @@ import (
 
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	v1 "github.com/external-secrets/external-secrets/apis/meta/v1"
@@ -361,16 +362,22 @@ func TestValidateStore(t *testing.T) {
 				t.Errorf("ProviderKubernetes.ValidateStore() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if tt.wantWarning {
-				if len(warnings) != 1 {
-					t.Fatalf("ProviderKubernetes.ValidateStore() expected exactly 1 warning, got %d: %v", len(warnings), warnings)
-				}
-				if warnings[0] != esutils.WarnNoCAConfigured {
-					t.Errorf("ProviderKubernetes.ValidateStore() warning = %q, want %q", warnings[0], esutils.WarnNoCAConfigured)
-				}
+				assertOnlyNoCAWarning(t, warnings)
 			} else if len(warnings) > 0 {
 				t.Errorf("ProviderKubernetes.ValidateStore() unexpected warnings: %v", warnings)
 			}
 		})
+	}
+}
+
+// assertOnlyNoCAWarning fails unless warnings holds the no-CA warning and nothing else.
+func assertOnlyNoCAWarning(t *testing.T, warnings admission.Warnings) {
+	t.Helper()
+	if len(warnings) != 1 {
+		t.Fatalf("ProviderKubernetes.ValidateStore() expected exactly 1 warning, got %d: %v", len(warnings), warnings)
+	}
+	if warnings[0] != esutils.WarnNoCAConfigured {
+		t.Errorf("ProviderKubernetes.ValidateStore() warning = %q, want %q", warnings[0], esutils.WarnNoCAConfigured)
 	}
 }
 

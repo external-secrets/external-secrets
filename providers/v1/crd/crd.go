@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/tidwall/gjson"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -149,9 +150,18 @@ func (c *Client) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecretFind)
 		re = compiled
 	}
 
-	result := make(map[string][]byte, len(list.Items))
-	for i := range list.Items {
-		item := &list.Items[i]
+	result, err := c.extractAllowed(list.Items, re)
+	if err != nil {
+		return nil, err
+	}
+	return esutils.ConvertKeys(ref.ConversionStrategy, result)
+}
+
+// extractAllowed returns the serialized value of each item that matches re and the whitelist, by logical key.
+func (c *Client) extractAllowed(items []unstructured.Unstructured, re *regexp.Regexp) (map[string][]byte, error) {
+	result := make(map[string][]byte, len(items))
+	for i := range items {
+		item := &items[i]
 		objName := item.GetName()
 		objNS := item.GetNamespace()
 		logicalKey := objName
@@ -171,7 +181,7 @@ func (c *Client) GetAllSecrets(ctx context.Context, ref esv1.ExternalSecretFind)
 		}
 		result[logicalKey] = b
 	}
-	return esutils.ConvertKeys(ref.ConversionStrategy, result)
+	return result, nil
 }
 
 // SecretExists returns true when the named CRD object exists and is permitted
@@ -341,37 +351,46 @@ func compileWhitelistRules(wl *esv1.CRDProviderWhitelist) ([]compiledWhitelistRu
 	}
 	rules := make([]compiledWhitelistRule, 0, len(wl.Rules))
 	for i, r := range wl.Rules {
-		if r.Name == "" && r.Namespace == "" && len(r.Properties) == 0 {
-			return nil, fmt.Errorf("crd: whitelist.rules[%d]: %w", i, errEmptyWhitelistRule)
-		}
-		var cr compiledWhitelistRule
-		if r.Name != "" {
-			re, err := regexp.Compile(r.Name)
-			if err != nil {
-				return nil, fmt.Errorf("crd: invalid whitelist.rules[%d].name regex %q: %w", i, r.Name, err)
-			}
-			cr.name = re
-		}
-		if r.Namespace != "" {
-			re, err := regexp.Compile(r.Namespace)
-			if err != nil {
-				return nil, fmt.Errorf("crd: invalid whitelist.rules[%d].namespace regex %q: %w", i, r.Namespace, err)
-			}
-			cr.namespace = re
-		}
-		if len(r.Properties) > 0 {
-			cr.properties = make([]*regexp.Regexp, 0, len(r.Properties))
-			for j, p := range r.Properties {
-				re, err := regexp.Compile(p)
-				if err != nil {
-					return nil, fmt.Errorf("crd: invalid whitelist.rules[%d].properties[%d] regex %q: %w", i, j, p, err)
-				}
-				cr.properties = append(cr.properties, re)
-			}
+		cr, err := compileWhitelistRule(i, r)
+		if err != nil {
+			return nil, err
 		}
 		rules = append(rules, cr)
 	}
 	return rules, nil
+}
+
+// compileWhitelistRule validates and compiles the rule at index i of the whitelist.
+func compileWhitelistRule(i int, r esv1.CRDProviderWhitelistRule) (compiledWhitelistRule, error) {
+	if r.Name == "" && r.Namespace == "" && len(r.Properties) == 0 {
+		return compiledWhitelistRule{}, fmt.Errorf("crd: whitelist.rules[%d]: %w", i, errEmptyWhitelistRule)
+	}
+	var cr compiledWhitelistRule
+	if r.Name != "" {
+		re, err := regexp.Compile(r.Name)
+		if err != nil {
+			return compiledWhitelistRule{}, fmt.Errorf("crd: invalid whitelist.rules[%d].name regex %q: %w", i, r.Name, err)
+		}
+		cr.name = re
+	}
+	if r.Namespace != "" {
+		re, err := regexp.Compile(r.Namespace)
+		if err != nil {
+			return compiledWhitelistRule{}, fmt.Errorf("crd: invalid whitelist.rules[%d].namespace regex %q: %w", i, r.Namespace, err)
+		}
+		cr.namespace = re
+	}
+	if len(r.Properties) > 0 {
+		cr.properties = make([]*regexp.Regexp, 0, len(r.Properties))
+		for j, p := range r.Properties {
+			re, err := regexp.Compile(p)
+			if err != nil {
+				return compiledWhitelistRule{}, fmt.Errorf("crd: invalid whitelist.rules[%d].properties[%d] regex %q: %w", i, j, p, err)
+			}
+			cr.properties = append(cr.properties, re)
+		}
+	}
+	return cr, nil
 }
 
 // matchesWhitelistRule checks whether the given object (identified by its bare
@@ -385,40 +404,36 @@ func (c *Client) matchesWhitelistRule(objectName, namespace string, requestedKey
 		return true
 	}
 	for _, rule := range c.whitelistRules {
-		if rule.name != nil && !rule.name.MatchString(objectName) {
-			continue
-		}
-		// Namespace check: only evaluated for ClusterSecretStore. Cluster-scoped
-		// objects (namespace=="") never match a namespace rule — the rule
-		// explicitly targets namespaced objects.
-		if rule.namespace != nil && c.storeKind == esv1.ClusterSecretStoreKind {
-			if namespace == "" || !rule.namespace.MatchString(namespace) {
-				continue
-			}
-		}
-		if len(rule.properties) == 0 {
-			return true
-		}
-		if len(requestedKeys) == 0 {
-			continue
-		}
-		allMatched := true
-		for _, key := range requestedKeys {
-			matched := false
-			for _, re := range rule.properties {
-				if re.MatchString(key) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				allMatched = false
-				break
-			}
-		}
-		if allMatched {
+		if c.ruleAllows(rule, objectName, namespace, requestedKeys) {
 			return true
 		}
 	}
 	return false
+}
+
+// ruleAllows checks whether a single whitelist rule permits the object and every requested key.
+func (c *Client) ruleAllows(rule compiledWhitelistRule, objectName, namespace string, requestedKeys []string) bool {
+	if rule.name != nil && !rule.name.MatchString(objectName) {
+		return false
+	}
+	// Namespace check: only evaluated for ClusterSecretStore. Cluster-scoped
+	// objects (namespace=="") never match a namespace rule — the rule
+	// explicitly targets namespaced objects.
+	if rule.namespace != nil && c.storeKind == esv1.ClusterSecretStoreKind {
+		if namespace == "" || !rule.namespace.MatchString(namespace) {
+			return false
+		}
+	}
+	if len(rule.properties) == 0 {
+		return true
+	}
+	if len(requestedKeys) == 0 {
+		return false
+	}
+	for _, key := range requestedKeys {
+		if !slices.ContainsFunc(rule.properties, func(re *regexp.Regexp) bool { return re.MatchString(key) }) {
+			return false
+		}
+	}
+	return true
 }

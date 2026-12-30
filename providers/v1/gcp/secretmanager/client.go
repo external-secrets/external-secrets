@@ -188,56 +188,7 @@ func (c *Client) PushSecret(ctx context.Context, secret *corev1.Secret, pushSecr
 			return err
 		}
 
-		replication := &secretmanagerpb.Replication{
-			Replication: &secretmanagerpb.Replication_Automatic_{
-				Automatic: &secretmanagerpb.Replication_Automatic{},
-			},
-		}
-
-		if pushSecretData.GetMetadata() != nil {
-			meta, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](pushSecretData.GetMetadata())
-			if err != nil {
-				return fmt.Errorf("failed to parse PushSecret metadata: %w", err)
-			}
-			if meta != nil {
-				if r := buildReplication(meta.Spec); r != nil {
-					replication = r
-				}
-			}
-		}
-		parent := getParentName(c.store.ProjectID, c.store.Location)
-		scrt := &secretmanagerpb.Secret{
-			Labels: map[string]string{
-				managedByKey: managedByValue,
-			},
-		}
-		// fix: cannot set Replication at all when using regional Secrets.
-		if c.store.Location == "" {
-			scrt.Replication = replication
-		}
-
-		topics, err := esutils.FetchValueFromMetadata(topicsKey, pushSecretData.GetMetadata(), []any{})
-		if err != nil {
-			return fmt.Errorf("failed to fetch topics from metadata: %w", err)
-		}
-
-		for _, t := range topics {
-			name, ok := t.(string)
-			if !ok {
-				return fmt.Errorf("invalid topic type")
-			}
-
-			scrt.Topics = append(scrt.Topics, &secretmanagerpb.Topic{
-				Name: name,
-			})
-		}
-
-		gcpSecret, err = c.smClient.CreateSecret(ctx, &secretmanagerpb.CreateSecretRequest{
-			Parent:   parent,
-			SecretId: pushSecretData.GetRemoteKey(),
-			Secret:   scrt,
-		})
-		metrics.ObserveAPICall(ProviderGCPSM, CallGCPSMCreateSecret, err)
+		gcpSecret, err = c.createSecret(ctx, pushSecretData)
 		if err != nil {
 			return err
 		}
@@ -248,6 +199,74 @@ func (c *Client) PushSecret(ctx context.Context, secret *corev1.Secret, pushSecr
 		return err
 	}
 
+	if err := c.updateSecretMetadata(ctx, builder, gcpSecret); err != nil {
+		return err
+	}
+
+	unlock, err := locks.TryLock(providerName, secretName)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return c.pushSecretVersion(ctx, builder, secretName, pushSecretData)
+}
+
+func (c *Client) createSecret(ctx context.Context, pushSecretData esv1.PushSecretData) (*secretmanagerpb.Secret, error) {
+	replication := &secretmanagerpb.Replication{
+		Replication: &secretmanagerpb.Replication_Automatic_{
+			Automatic: &secretmanagerpb.Replication_Automatic{},
+		},
+	}
+
+	if pushSecretData.GetMetadata() != nil {
+		meta, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](pushSecretData.GetMetadata())
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse PushSecret metadata: %w", err)
+		}
+		if meta != nil {
+			if r := buildReplication(meta.Spec); r != nil {
+				replication = r
+			}
+		}
+	}
+	parent := getParentName(c.store.ProjectID, c.store.Location)
+	scrt := &secretmanagerpb.Secret{
+		Labels: map[string]string{
+			managedByKey: managedByValue,
+		},
+	}
+	// fix: cannot set Replication at all when using regional Secrets.
+	if c.store.Location == "" {
+		scrt.Replication = replication
+	}
+
+	topics, err := esutils.FetchValueFromMetadata(topicsKey, pushSecretData.GetMetadata(), []any{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch topics from metadata: %w", err)
+	}
+
+	for _, t := range topics {
+		name, ok := t.(string)
+		if !ok {
+			return nil, fmt.Errorf("invalid topic type")
+		}
+
+		scrt.Topics = append(scrt.Topics, &secretmanagerpb.Topic{
+			Name: name,
+		})
+	}
+
+	gcpSecret, err := c.smClient.CreateSecret(ctx, &secretmanagerpb.CreateSecretRequest{
+		Parent:   parent,
+		SecretId: pushSecretData.GetRemoteKey(),
+		Secret:   scrt,
+	})
+	metrics.ObserveAPICall(ProviderGCPSM, CallGCPSMCreateSecret, err)
+	return gcpSecret, err
+}
+
+func (c *Client) updateSecretMetadata(ctx context.Context, builder pushSecretBuilder, gcpSecret *secretmanagerpb.Secret) error {
 	annotations, labels, topics, err := builder.buildMetadata(gcpSecret.Annotations, gcpSecret.Labels, gcpSecret.Topics)
 	if err != nil {
 		return err
@@ -294,13 +313,10 @@ func (c *Client) PushSecret(ctx context.Context, secret *corev1.Secret, pushSecr
 			return err
 		}
 	}
+	return nil
+}
 
-	unlock, err := locks.TryLock(providerName, secretName)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
+func (c *Client) pushSecretVersion(ctx context.Context, builder pushSecretBuilder, secretName string, pushSecretData esv1.PushSecretData) error {
 	gcpVersion, err := c.smClient.AccessSecretVersion(ctx, &secretmanagerpb.AccessSecretVersionRequest{
 		Name: fmt.Sprintf("%s/versions/latest", secretName),
 	})

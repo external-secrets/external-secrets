@@ -121,7 +121,10 @@ func (s *SenhaseguraIsoSession) GetIsoToken(clientID, clientSecret, systemURL st
 	data.Set("client_id", clientID)
 	data.Set("client_secret", clientSecret)
 
-	u, _ := url.ParseRequestURI(systemURL)
+	u, err := url.ParseRequestURI(systemURL)
+	if err != nil {
+		return "", err
+	}
 	u.Path = "/iso/oauth2/token"
 
 	tr, err := esutils.CloneDefaultHTTPTransport()

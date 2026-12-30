@@ -116,24 +116,23 @@ func (dsm *DSM) GetSecret(_ context.Context, ref esv1.ExternalSecretDataRemoteRe
 	}
 
 	for _, v := range appSecrets.Application.Secrets {
-		if ref.Key == v.Identity {
-			// Return whole data content in json-encoded when ref.Property is empty
-			if ref.Property == "" {
-				jsonStr, err := json.Marshal(v.Data)
-				if err != nil {
-					return nil, err
-				}
-				return jsonStr, nil
+		if ref.Key != v.Identity {
+			continue
+		}
+		// Return whole data content in json-encoded when ref.Property is empty
+		if ref.Property == "" {
+			jsonStr, err := json.Marshal(v.Data)
+			if err != nil {
+				return nil, err
 			}
+			return jsonStr, nil
+		}
 
-			// Return raw data content when ref.Property is provided
-			for _, v2 := range v.Data {
-				for k, v3 := range v2 {
-					if k == ref.Property {
-						resp = []byte(v3)
-						return resp, nil
-					}
-				}
+		// Return raw data content when ref.Property is provided
+		for _, v2 := range v.Data {
+			if v3, ok := v2[ref.Property]; ok {
+				resp = []byte(v3)
+				return resp, nil
 			}
 		}
 	}
@@ -171,7 +170,10 @@ func (dsm *DSM) GetAllSecrets(_ context.Context, _ esv1.ExternalSecretFind) (sec
 // FetchSecrets calls senhasegura DSM /iso/dapp/application API endpoint
 // Return an IsoDappResponse with all related information from senhasegura provider with DSM service and error.
 func (dsm *DSM) FetchSecrets() (respObj IsoDappResponse, err error) {
-	u, _ := url.ParseRequestURI(dsm.isoSession.URL)
+	u, err := url.ParseRequestURI(dsm.isoSession.URL)
+	if err != nil {
+		return respObj, err
+	}
 	u.Path = "/iso/dapp/application"
 
 	tr, err := esutils.CloneDefaultHTTPTransport()

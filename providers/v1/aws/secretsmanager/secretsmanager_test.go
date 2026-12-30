@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1455,18 +1456,24 @@ func TestSetSecret(t *testing.T) {
 
 			err := sm.PushSecret(context.Background(), fakeSecret, tc.args.pushSecretData)
 
-			// Error nil XOR tc.want.err nil
-			if ((err == nil) || (tc.want.err == nil)) && !((err == nil) && (tc.want.err == nil)) {
-				t.Errorf("\nTesting SetSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error: %v", name, tc.reason, tc.want.err, err)
-			}
-
-			// if errors are the same type but their contents do not match
-			if err != nil && tc.want.err != nil {
-				if !strings.Contains(err.Error(), tc.want.err.Error()) {
-					t.Errorf("\nTesting SetSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error got nil", name, tc.reason, tc.want.err)
-				}
-			}
+			checkError(t, "SetSecret", name, tc.reason, tc.want.err, err)
 		})
+	}
+}
+
+func checkError(t *testing.T, op, name, reason string, want, err error) {
+	t.Helper()
+
+	// Error nil XOR tc.want.err nil
+	if ((err == nil) || (want == nil)) && !((err == nil) && (want == nil)) {
+		t.Errorf("\nTesting %s:\nName: %v\nReason: %v\nWant error: %v\nGot error: %v", op, name, reason, want, err)
+	}
+
+	// if errors are the same type but their contents do not match
+	if err != nil && want != nil {
+		if !strings.Contains(err.Error(), want.Error()) {
+			t.Errorf("\nTesting %s:\nName: %v\nReason: %v\nWant error: %v\nGot error got nil", op, name, reason, want)
+		}
 	}
 }
 
@@ -2004,6 +2011,15 @@ func TestDeleteSecret(t *testing.T) {
 		},
 	}
 	for name, tc := range tests {
+		if tc.args.client.GetSecretValueFn == nil {
+			tc.args.client.GetSecretValueFn = fakesm.NewGetSecretValueFn(tc.args.getSecretOutput, tc.args.getSecretErr)
+		}
+		if tc.args.client.DescribeSecretFn == nil {
+			tc.args.client.DescribeSecretFn = fakesm.NewDescribeSecretFn(tc.args.describeSecretOutput, tc.args.describeSecretErr)
+		}
+		if tc.args.client.DeleteSecretFn == nil {
+			tc.args.client.DeleteSecretFn = fakesm.NewDeleteSecretFn(tc.args.deleteSecretOutput, tc.args.deleteSecretErr)
+		}
 		t.Run(name, func(t *testing.T) {
 			ref := fake.PushSecretData{RemoteKey: fakeKey}
 			sm := SecretsManager{
@@ -2012,30 +2028,10 @@ func TestDeleteSecret(t *testing.T) {
 				prefix: tc.args.prefix,
 			}
 
-			if tc.args.client.GetSecretValueFn == nil {
-				tc.args.client.GetSecretValueFn = fakesm.NewGetSecretValueFn(tc.args.getSecretOutput, tc.args.getSecretErr)
-			}
-			if tc.args.client.DescribeSecretFn == nil {
-				tc.args.client.DescribeSecretFn = fakesm.NewDescribeSecretFn(tc.args.describeSecretOutput, tc.args.describeSecretErr)
-			}
-			if tc.args.client.DeleteSecretFn == nil {
-				tc.args.client.DeleteSecretFn = fakesm.NewDeleteSecretFn(tc.args.deleteSecretOutput, tc.args.deleteSecretErr)
-			}
-
 			err := sm.DeleteSecret(context.TODO(), ref)
 			t.Logf("DeleteSecret error: %v", err)
 
-			// Error nil XOR tc.want.err nil
-			if ((err == nil) || (tc.want.err == nil)) && !((err == nil) && (tc.want.err == nil)) {
-				t.Errorf("\nTesting DeleteSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error: %v", name, tc.reason, tc.want.err, err)
-			}
-
-			// if errors are the same type but their contents do not match
-			if err != nil && tc.want.err != nil {
-				if !strings.Contains(err.Error(), tc.want.err.Error()) {
-					t.Errorf("\nTesting DeleteSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error got nil", name, tc.reason, tc.want.err)
-				}
-			}
+			checkError(t, "DeleteSecret", name, tc.reason, tc.want.err, err)
 		})
 	}
 }
@@ -2256,49 +2252,7 @@ func TestSecretsManagerGetAllSecrets(t *testing.T) {
 					},
 				}
 
-				filtered := make([]types.SecretListEntry, 0, len(allSecrets))
-				for _, secret := range allSecrets {
-					exclude := false
-
-					tagMap := map[string]string{}
-					for _, t := range secret.Tags {
-						if t.Key != nil && t.Value != nil {
-							tagMap[*t.Key] = *t.Value
-						}
-					}
-
-					for _, f := range input.Filters {
-						switch f.Key {
-						case types.FilterNameStringTypeName:
-							if secret.Name != nil {
-								for _, v := range f.Values {
-									if strings.Contains(*secret.Name, v) {
-										exclude = true
-										break
-									}
-								}
-							}
-						case types.FilterNameStringTypeTagKey:
-							for _, v := range f.Values {
-								if tagMap[v] == "" {
-									exclude = true
-									break
-								}
-							}
-						case types.FilterNameStringTypeDescription,
-							types.FilterNameStringTypeTagValue,
-							types.FilterNameStringTypePrimaryRegion,
-							types.FilterNameStringTypeOwningService,
-							types.FilterNameStringTypeAll:
-							continue
-						}
-					}
-
-					if !exclude {
-						filtered = append(filtered, secret)
-					}
-				}
-				return &awssm.ListSecretsOutput{SecretList: filtered}, nil
+				return &awssm.ListSecretsOutput{SecretList: filterSecretList(allSecrets, input.Filters)}, nil
 			},
 			getSecretValueFn: func(_ context.Context, input *awssm.GetSecretValueInput, _ ...func(*awssm.Options)) (*awssm.GetSecretValueOutput, error) {
 				if *input.SecretId == secretName {
@@ -2380,6 +2334,47 @@ func TestSecretsManagerGetAllSecrets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func filterSecretList(allSecrets []types.SecretListEntry, filters []types.Filter) []types.SecretListEntry {
+	filtered := make([]types.SecretListEntry, 0, len(allSecrets))
+	for _, secret := range allSecrets {
+		if !excludedByFilters(secret, filters) {
+			filtered = append(filtered, secret)
+		}
+	}
+	return filtered
+}
+
+func excludedByFilters(secret types.SecretListEntry, filters []types.Filter) bool {
+	exclude := false
+
+	tagMap := map[string]string{}
+	for _, t := range secret.Tags {
+		if t.Key != nil && t.Value != nil {
+			tagMap[*t.Key] = *t.Value
+		}
+	}
+
+	for _, f := range filters {
+		switch f.Key {
+		case types.FilterNameStringTypeName:
+			if secret.Name != nil && slices.ContainsFunc(f.Values, func(v string) bool { return strings.Contains(*secret.Name, v) }) {
+				exclude = true
+			}
+		case types.FilterNameStringTypeTagKey:
+			if slices.ContainsFunc(f.Values, func(v string) bool { return tagMap[v] == "" }) {
+				exclude = true
+			}
+		case types.FilterNameStringTypeDescription,
+			types.FilterNameStringTypeTagValue,
+			types.FilterNameStringTypePrimaryRegion,
+			types.FilterNameStringTypeOwningService,
+			types.FilterNameStringTypeAll:
+			continue
+		}
+	}
+	return exclude
 }
 
 func TestSecretsManagerValidate(t *testing.T) {

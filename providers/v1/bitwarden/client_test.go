@@ -17,7 +17,6 @@ limitations under the License.
 package bitwarden
 
 import (
-	"context"
 	"reflect"
 	"testing"
 
@@ -46,7 +45,6 @@ func TestProviderDeleteSecret(t *testing.T) {
 		assertMock func(t *testing.T, c *FakeClient)
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.PushSecretRemoteRef
 	}
 	tests := []struct {
@@ -77,7 +75,6 @@ func TestProviderDeleteSecret(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.TODO(),
 				ref: v1alpha1.PushSecretRemoteRef{
 					RemoteKey: remoteID,
 				},
@@ -123,7 +120,6 @@ func TestProviderDeleteSecret(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.TODO(),
 				ref: v1alpha1.PushSecretRemoteRef{
 					RemoteKey: remoteID,
 				},
@@ -170,7 +166,6 @@ func TestProviderDeleteSecret(t *testing.T) {
 			},
 			wantErr: true, // no secret found
 			args: args{
-				ctx: context.TODO(),
 				ref: v1alpha1.PushSecretRemoteRef{
 					RemoteKey: testKey,
 				},
@@ -188,7 +183,7 @@ func TestProviderDeleteSecret(t *testing.T) {
 				store:              tt.fields.store,
 				bitwardenSdkClient: fakeClient,
 			}
-			if err := p.DeleteSecret(tt.args.ctx, tt.args.ref); (err != nil) != tt.wantErr {
+			if err := p.DeleteSecret(t.Context(), tt.args.ref); (err != nil) != tt.wantErr {
 				t.Errorf("DeleteSecret() error = %v, wantErr %v", err, tt.wantErr)
 			}
 
@@ -205,7 +200,6 @@ func TestProviderGetAllSecrets(t *testing.T) {
 		mock      func(c *FakeClient)
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretFind
 	}
 	tests := []struct {
@@ -258,7 +252,6 @@ func TestProviderGetAllSecrets(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.TODO(),
 				ref: esv1.ExternalSecretFind{},
 			},
 			want: map[string][]byte{
@@ -278,7 +271,7 @@ func TestProviderGetAllSecrets(t *testing.T) {
 				store:              tt.fields.store,
 				bitwardenSdkClient: fakeClient,
 			}
-			got, err := p.GetAllSecrets(tt.args.ctx, tt.args.ref)
+			got, err := p.GetAllSecrets(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("GetAllSecrets() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -298,7 +291,6 @@ func TestProviderGetSecret(t *testing.T) {
 		mock      func(c *FakeClient)
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretDataRemoteRef
 	}
 	tests := []struct {
@@ -327,7 +319,6 @@ func TestProviderGetSecret(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: remoteID,
 				},
@@ -373,7 +364,6 @@ func TestProviderGetSecret(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: testKey,
 				},
@@ -392,7 +382,7 @@ func TestProviderGetSecret(t *testing.T) {
 				store:              tt.fields.store,
 				bitwardenSdkClient: fakeClient,
 			}
-			got, err := p.GetSecret(tt.args.ctx, tt.args.ref)
+			got, err := p.GetSecret(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("GetSecret() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -413,7 +403,6 @@ func TestProviderPushSecret(t *testing.T) {
 		assertMock func(t *testing.T, c *FakeClient)
 	}
 	type args struct {
-		ctx    context.Context
 		secret *corev1.Secret
 		data   esv1.PushSecretData
 	}
@@ -426,7 +415,6 @@ func TestProviderPushSecret(t *testing.T) {
 		{
 			name: "push secret is successful for a none existent remote secret",
 			args: args{
-				ctx: context.Background(),
 				secret: &corev1.Secret{
 					Data: map[string][]byte{
 						"key": []byte("value"),
@@ -491,7 +479,6 @@ func TestProviderPushSecret(t *testing.T) {
 		{
 			name: "push entire secret succeeds",
 			args: args{
-				ctx: context.Background(),
 				secret: &corev1.Secret{
 					Data: map[string][]byte{
 						"key": []byte("value"),
@@ -555,7 +542,6 @@ func TestProviderPushSecret(t *testing.T) {
 		{
 			name: "push secret is successful for an existing remote secret but only the value differs will call update",
 			args: args{
-				ctx: context.Background(),
 				secret: &corev1.Secret{
 					Data: map[string][]byte{
 						"key": []byte("new-value"),
@@ -621,7 +607,6 @@ func TestProviderPushSecret(t *testing.T) {
 		{
 			name: "push secret will not push if the same secret already exists",
 			args: args{
-				ctx: context.Background(),
 				secret: &corev1.Secret{
 					Data: map[string][]byte{
 						"key": []byte("value"),
@@ -689,7 +674,7 @@ func TestProviderPushSecret(t *testing.T) {
 				bitwardenSdkClient: fakeClient,
 			}
 
-			if err := p.PushSecret(tt.args.ctx, tt.args.secret, tt.args.data); (err != nil) != tt.wantErr {
+			if err := p.PushSecret(t.Context(), tt.args.secret, tt.args.data); (err != nil) != tt.wantErr {
 				t.Errorf("PushSecret() error = %v, wantErr %v", err, tt.wantErr)
 			}
 
@@ -707,7 +692,6 @@ func TestProviderSecretExists(t *testing.T) {
 		assertMock func(t *testing.T, c *FakeClient)
 	}
 	type args struct {
-		ctx context.Context
 		ref v1alpha1.PushSecretData
 	}
 	tests := []struct {
@@ -738,7 +722,6 @@ func TestProviderSecretExists(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: nil,
 				ref: v1alpha1.PushSecretData{
 					Match: v1alpha1.PushSecretMatch{
 						RemoteRef: v1alpha1.PushSecretRemoteRef{
@@ -782,7 +765,6 @@ func TestProviderSecretExists(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: nil,
 				ref: v1alpha1.PushSecretData{
 					Match: v1alpha1.PushSecretMatch{
 						RemoteRef: v1alpha1.PushSecretRemoteRef{
@@ -827,7 +809,6 @@ func TestProviderSecretExists(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: nil,
 				ref: v1alpha1.PushSecretData{
 					Match: v1alpha1.PushSecretMatch{
 						RemoteRef: v1alpha1.PushSecretRemoteRef{
@@ -859,7 +840,6 @@ func TestProviderSecretExists(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: nil,
 				ref: v1alpha1.PushSecretData{
 					Match: v1alpha1.PushSecretMatch{
 						RemoteRef: v1alpha1.PushSecretRemoteRef{
@@ -883,7 +863,7 @@ func TestProviderSecretExists(t *testing.T) {
 				store:              tt.fields.store,
 				bitwardenSdkClient: fakeClient,
 			}
-			got, err := p.SecretExists(tt.args.ctx, tt.args.ref)
+			got, err := p.SecretExists(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("SecretExists() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -903,7 +883,6 @@ func TestProviderGetSecretMap(t *testing.T) {
 		mock      func(c *FakeClient)
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretDataRemoteRef
 		key string
 	}
@@ -933,7 +912,6 @@ func TestProviderGetSecretMap(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      remoteID,
 					Property: "key",
@@ -961,7 +939,6 @@ func TestProviderGetSecretMap(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      remoteID,
 					Property: "key",
@@ -990,7 +967,6 @@ func TestProviderGetSecretMap(t *testing.T) {
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      remoteID,
 					Property: "key",
@@ -1019,7 +995,6 @@ key2: !!binary VGhpcyBpcyBhIHRlc3Q=`,
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      remoteID,
 					Property: "key2",
@@ -1047,7 +1022,6 @@ key2: !!binary VGhpcyBpcyBhIHRlc3Q=`,
 				},
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      remoteID,
 					Property: "nope",
@@ -1066,7 +1040,7 @@ key2: !!binary VGhpcyBpcyBhIHRlc3Q=`,
 				store:              tt.fields.store,
 				bitwardenSdkClient: fakeClient,
 			}
-			got, err := p.GetSecretMap(tt.args.ctx, tt.args.ref)
+			got, err := p.GetSecretMap(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("GetSecret() error = %v, wantErr %v", err, tt.wantErr)
 				return

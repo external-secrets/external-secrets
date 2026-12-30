@@ -156,28 +156,32 @@ func (p *Provider) getIamToken(ctx context.Context, config *SecretsClientConfig,
 		return strings.TrimSpace(token), nil
 	}
 	if config.WorkloadIdentity != nil && config.WorkloadIdentity.ServiceAccountRef != nil && config.WorkloadIdentity.ServiceAccountRef.Name != "" && config.WorkloadIdentity.IAMServiceAccountID != "" {
-		coreV1Client, err := p.getOrCreateCoreV1Client()
-		if err != nil {
-			return "", fmt.Errorf("initialize Kubernetes CoreV1 client: %w", err)
-		}
-		credentialsRequest, err := auth.NewFederatedAccountCredentialsRequest(
-			*config.WorkloadIdentity.ServiceAccountRef,
-			config.WorkloadIdentity.IAMServiceAccountID,
-			store,
-			coreV1Client,
-			namespace,
-		)
-		if err != nil {
-			return "", err
-		}
-		token, err := p.TokenGetter.GetToken(ctx, config.APIDomain, credentialsRequest, caCert)
-		if err != nil {
-			return "", fmt.Errorf(errFailedToRetrieveToken, err)
-		}
-		return strings.TrimSpace(token), nil
+		return p.getWorkloadIdentityToken(ctx, config, store, namespace, caCert)
 	}
 
 	return "", errors.New(errMissingAuthOptions)
+}
+
+func (p *Provider) getWorkloadIdentityToken(ctx context.Context, config *SecretsClientConfig, store esv1.GenericStore, namespace string, caCert []byte) (string, error) {
+	coreV1Client, err := p.getOrCreateCoreV1Client()
+	if err != nil {
+		return "", fmt.Errorf("initialize Kubernetes CoreV1 client: %w", err)
+	}
+	credentialsRequest, err := auth.NewFederatedAccountCredentialsRequest(
+		*config.WorkloadIdentity.ServiceAccountRef,
+		config.WorkloadIdentity.IAMServiceAccountID,
+		store,
+		coreV1Client,
+		namespace,
+	)
+	if err != nil {
+		return "", err
+	}
+	token, err := p.TokenGetter.GetToken(ctx, config.APIDomain, credentialsRequest, caCert)
+	if err != nil {
+		return "", fmt.Errorf(errFailedToRetrieveToken, err)
+	}
+	return strings.TrimSpace(token), nil
 }
 
 // createOrGetMysteryboxClient initializes or retrieves a cached MysteryBox client for a specified API domain and certificate.

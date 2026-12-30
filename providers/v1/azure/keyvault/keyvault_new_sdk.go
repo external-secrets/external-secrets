@@ -140,10 +140,8 @@ func (a *Azure) setKeyVaultCertificateWithNewSDK(ctx context.Context, secretName
 		}
 	} else {
 		// Check if managed by external-secrets
-		if cert.Tags != nil {
-			if managedByTag, exists := cert.Tags[managedBy]; !exists || managedByTag == nil || *managedByTag != managerLabel {
-				return fmt.Errorf("certificate %v not managed by external-secrets", secretName)
-			}
+		if cert.Tags != nil && !isManagedByESO(cert.Tags) {
+			return fmt.Errorf("certificate %v not managed by external-secrets", secretName)
 		}
 
 		// Check if certificate content is the same

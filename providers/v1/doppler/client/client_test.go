@@ -129,12 +129,7 @@ func TestSetBaseURL(t *testing.T) {
 			err := c.SetBaseURL(tc.urlStr)
 
 			if tc.wantErr != "" {
-				if err == nil {
-					t.Fatalf("want err containing %q, got nil", tc.wantErr)
-				}
-				if !strings.Contains(err.Error(), tc.wantErr) {
-					t.Errorf("error %q does not contain %q", err, tc.wantErr)
-				}
+				assertErrContains(t, err, tc.wantErr)
 				return
 			}
 
@@ -145,5 +140,15 @@ func TestSetBaseURL(t *testing.T) {
 				t.Errorf("test failed! want %v, got %v", tc.expected, got)
 			}
 		})
+	}
+}
+
+func assertErrContains(t *testing.T, err error, wantErr string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("want err containing %q, got nil", wantErr)
+	}
+	if !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("error %q does not contain %q", err, wantErr)
 	}
 }

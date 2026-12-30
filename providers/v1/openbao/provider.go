@@ -72,40 +72,8 @@ func (p *Provider) NewClient(ctx context.Context, store esv1.GenericStore, kube 
 }
 
 func isReferentSpec(prov *esv1.OpenBaoProvider) bool {
-	if prov.Auth != nil {
-		auth := prov.Auth
-
-		if auth.AppRole != nil {
-			appRole := auth.AppRole
-
-			if appRole.RoleRef != nil && appRole.RoleRef.Namespace == nil {
-				return true
-			}
-
-			if appRole.SecretRef.Namespace == nil {
-				return true
-			}
-		}
-
-		if auth.TokenSecretRef != nil && auth.TokenSecretRef.Namespace == nil {
-			return true
-		}
-
-		if auth.UserPass != nil && auth.UserPass.SecretRef.Namespace == nil {
-			return true
-		}
-
-		if auth.Kubernetes != nil {
-			kubernetes := auth.Kubernetes
-
-			if kubernetes.SecretRef != nil && kubernetes.SecretRef.Namespace == nil {
-				return true
-			}
-
-			if kubernetes.ServiceAccountRef != nil && kubernetes.ServiceAccountRef.Namespace == nil {
-				return true
-			}
-		}
+	if prov.Auth != nil && isReferentAuth(prov.Auth) {
+		return true
 	}
 
 	if prov.CAProvider != nil && prov.CAProvider.Namespace == nil {
@@ -113,6 +81,39 @@ func isReferentSpec(prov *esv1.OpenBaoProvider) bool {
 	}
 
 	return false
+}
+
+func isReferentAuth(auth *esv1.OpenBaoAuth) bool {
+	if auth.AppRole != nil {
+		appRole := auth.AppRole
+
+		if appRole.RoleRef != nil && appRole.RoleRef.Namespace == nil {
+			return true
+		}
+
+		if appRole.SecretRef.Namespace == nil {
+			return true
+		}
+	}
+
+	if auth.TokenSecretRef != nil && auth.TokenSecretRef.Namespace == nil {
+		return true
+	}
+
+	if auth.UserPass != nil && auth.UserPass.SecretRef.Namespace == nil {
+		return true
+	}
+
+	if auth.Kubernetes == nil {
+		return false
+	}
+	kubernetes := auth.Kubernetes
+
+	if kubernetes.SecretRef != nil && kubernetes.SecretRef.Namespace == nil {
+		return true
+	}
+
+	return kubernetes.ServiceAccountRef != nil && kubernetes.ServiceAccountRef.Namespace == nil
 }
 
 // NewProvider creates a new Provider instance.

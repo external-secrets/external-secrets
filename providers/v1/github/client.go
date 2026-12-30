@@ -112,18 +112,9 @@ func (g *Client) PushSecret(ctx context.Context, secret *corev1.Secret, remoteRe
 
 	var boxKey [32]byte
 	copy(boxKey[:], decodedPublicKey)
-	var ok bool
-	// default to full secret.
-	value, err := json.Marshal(secret.Data)
+	value, err := secretValue(secret, remoteRef)
 	if err != nil {
-		return fmt.Errorf("json.Marshal failed with error %w", err)
-	}
-	// if key is specified, overwrite to key only
-	if remoteRef.GetSecretKey() != "" {
-		value, ok = secret.Data[remoteRef.GetSecretKey()]
-		if !ok {
-			return fmt.Errorf("key %s not found in secret", remoteRef.GetSecretKey())
-		}
+		return err
 	}
 
 	encryptedBytes, err := box.SealAnonymous([]byte{}, value, &boxKey, crypto_rand.Reader)
@@ -162,6 +153,23 @@ func (g *Client) PushSecret(ctx context.Context, secret *corev1.Secret, remoteRe
 	}
 
 	return nil
+}
+
+func secretValue(secret *corev1.Secret, remoteRef esv1.PushSecretData) ([]byte, error) {
+	// default to full secret.
+	value, err := json.Marshal(secret.Data)
+	if err != nil {
+		return nil, fmt.Errorf("json.Marshal failed with error %w", err)
+	}
+	// if key is specified, overwrite to key only
+	if remoteRef.GetSecretKey() != "" {
+		var ok bool
+		value, ok = secret.Data[remoteRef.GetSecretKey()]
+		if !ok {
+			return nil, fmt.Errorf("key %s not found in secret", remoteRef.GetSecretKey())
+		}
+	}
+	return value, nil
 }
 
 // resolveOrgSecretVisibility returns the visibility to use when creating or updating an org secret.

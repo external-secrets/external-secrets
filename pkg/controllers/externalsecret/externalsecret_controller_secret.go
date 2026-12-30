@@ -56,46 +56,15 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 	// and if one fails we need to rollback all generated values from this iteration.
 	var genState *statemanager.Manager
 	if r.EnableGeneratorState {
-		genState = statemanager.New(ctx, r.Client, r.Scheme, externalSecret.Namespace, externalSecret)
+		genState = statemanager.New(r.Client, r.Scheme, externalSecret.Namespace, externalSecret)
 		defer func() {
-			// NoSecretErr does not make sense for the generator state.
-			// A generator is expected to always generate a secret.
-			// If it doesn't, it should return an error.
-			// If the error is NoSecretErr, we should commit the generator state.
-			if err != nil && !errors.Is(err, esv1.NoSecretErr) {
-				if rollBackErr := genState.Rollback(); rollBackErr != nil {
-					r.Log.Error(rollBackErr, "error rolling back generator state")
-				}
-				return
-			}
-			if commitErr := genState.Commit(); commitErr != nil {
-				r.Log.Error(commitErr, "error committing generator state")
-				// At this point the original error can only be a NoSecretErr
-				// but we should return the commit error here as it's more important.
-				err = commitErr
-			}
+			err = r.finishGeneratorState(ctx, genState, err)
 		}()
 	}
 	providerData = make(map[string][]byte)
 	for i, remoteRef := range externalSecret.Spec.DataFrom {
 		var secretMap map[string][]byte
-
-		if remoteRef.Find != nil {
-			secretMap, err = r.handleFindAllSecrets(ctx, externalSecret, remoteRef, mgr, genState, i)
-			if err != nil {
-				err = fmt.Errorf("error processing spec.dataFrom[%d].find, err: %w", i, err)
-			}
-		} else if remoteRef.Extract != nil {
-			secretMap, err = r.handleExtractSecrets(ctx, externalSecret, remoteRef, mgr, genState, i)
-			if err != nil {
-				err = fmt.Errorf("error processing spec.dataFrom[%d].extract, err: %w", i, err)
-			}
-		} else if remoteRef.SourceRef != nil && remoteRef.SourceRef.GeneratorRef != nil {
-			secretMap, err = r.handleGenerateSecrets(ctx, externalSecret.Namespace, remoteRef, i, genState)
-			if err != nil {
-				err = fmt.Errorf("error processing spec.dataFrom[%d].sourceRef.generatorRef, err: %w", i, err)
-			}
-		}
+		secretMap, err = r.handleDataFrom(ctx, externalSecret, remoteRef, mgr, genState, i, err)
 
 		if errors.Is(err, esv1.NoSecretErr) && externalSecret.Spec.Target.DeletionPolicy != esv1.DeletionPolicyRetain {
 			r.recorder.Eventf(externalSecret, v1.EventTypeNormal, esv1.ReasonMissingProviderSecret, eventMissingProviderSecret, i)
@@ -120,6 +89,59 @@ func (r *Reconciler) GetProviderSecretData(ctx context.Context, externalSecret *
 	}
 
 	return providerData, nil
+}
+
+// finishGeneratorState rolls back or commits the generator state, and returns the error to report.
+func (r *Reconciler) finishGeneratorState(ctx context.Context, genState *statemanager.Manager, err error) error {
+	// NoSecretErr does not make sense for the generator state.
+	// A generator is expected to always generate a secret.
+	// If it doesn't, it should return an error.
+	// If the error is NoSecretErr, we should commit the generator state.
+	if err != nil && !errors.Is(err, esv1.NoSecretErr) {
+		if rollBackErr := genState.Rollback(ctx); rollBackErr != nil {
+			r.Log.Error(rollBackErr, "error rolling back generator state")
+		}
+		return err
+	}
+	if commitErr := genState.Commit(ctx); commitErr != nil {
+		r.Log.Error(commitErr, "error committing generator state")
+		// At this point the original error can only be a NoSecretErr
+		// but we should return the commit error here as it's more important.
+		return commitErr
+	}
+	return err
+}
+
+// handleDataFrom fetches the secrets of one spec.dataFrom entry. An entry with no find, extract or generatorRef keeps the error of the previous entry.
+func (r *Reconciler) handleDataFrom(
+	ctx context.Context,
+	externalSecret *esv1.ExternalSecret,
+	remoteRef esv1.ExternalSecretDataFromRemoteRef,
+	cmgr *secretstore.Manager,
+	genState *statemanager.Manager,
+	i int,
+	err error,
+) (map[string][]byte, error) {
+	var secretMap map[string][]byte
+
+	if remoteRef.Find != nil {
+		secretMap, err = r.handleFindAllSecrets(ctx, externalSecret, remoteRef, cmgr, genState, i)
+		if err != nil {
+			err = fmt.Errorf("error processing spec.dataFrom[%d].find, err: %w", i, err)
+		}
+	} else if remoteRef.Extract != nil {
+		secretMap, err = r.handleExtractSecrets(ctx, externalSecret, remoteRef, cmgr, genState, i)
+		if err != nil {
+			err = fmt.Errorf("error processing spec.dataFrom[%d].extract, err: %w", i, err)
+		}
+	} else if remoteRef.SourceRef != nil && remoteRef.SourceRef.GeneratorRef != nil {
+		secretMap, err = r.handleGenerateSecrets(ctx, externalSecret.Namespace, remoteRef, i, genState)
+		if err != nil {
+			err = fmt.Errorf("error processing spec.dataFrom[%d].sourceRef.generatorRef, err: %w", i, err)
+		}
+	}
+
+	return secretMap, err
 }
 
 func (r *Reconciler) handleSecretData(ctx context.Context, externalSecret *esv1.ExternalSecret, secretRef esv1.ExternalSecretData, providerData map[string][]byte, cmgr *secretstore.Manager) error {
@@ -178,7 +200,7 @@ func (r *Reconciler) handleGenerateSecrets(
 	}
 	var latestState *genv1alpha1.GeneratorState
 	if generatorState != nil {
-		latestState, err = generatorState.GetLatestState(generatorStateKey(i))
+		latestState, err = generatorState.GetLatestState(ctx, generatorStateKey(i))
 		if err != nil {
 			return nil, fmt.Errorf("unable to get latest state: %w", err)
 		}
@@ -193,7 +215,7 @@ func (r *Reconciler) handleGenerateSecrets(
 		}
 	}
 	if generatorState != nil {
-		generatorState.EnqueueSetLatest(ctx, generatorStateKey(i), namespace, generatorResource, impl, newState)
+		generatorState.EnqueueSetLatest(generatorStateKey(i), namespace, generatorResource, impl, newState)
 	}
 	// rewrite the keys if needed
 	secretMap, err = esutils.RewriteMap(remoteRef.Rewrite, secretMap)

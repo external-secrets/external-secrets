@@ -64,7 +64,6 @@ func testHTTPSrv(t *testing.T, r []byte, s int) *httptest.Server {
 }
 func TestGenerate(t *testing.T) {
 	type args struct {
-		ctx       context.Context
 		jsonSpec  *apiextensions.JSON
 		kube      client.Client
 		namespace string
@@ -116,7 +115,6 @@ func TestGenerate(t *testing.T) {
 		{
 			name: "full spec",
 			args: args{
-				ctx:       context.TODO(),
 				namespace: "foo",
 				kube: clientfake.NewClientBuilder().WithObjects(&v1.Secret{
 					Name:      "testName",
@@ -155,7 +153,6 @@ spec:
 		{
 			name: "appIDRef and installIDRef resolved from secret",
 			args: args{
-				ctx:       context.TODO(),
 				namespace: "foo",
 				kube: clientfake.NewClientBuilder().WithObjects(
 					&v1.Secret{
@@ -204,7 +201,6 @@ spec:
 		{
 			name: "appIDRef secret not found",
 			args: args{
-				ctx:       context.TODO(),
 				namespace: "foo",
 				kube: clientfake.NewClientBuilder().WithObjects(&v1.Secret{
 					Name:      "testName",
@@ -236,7 +232,6 @@ spec:
 		{
 			name: "installIDRef secret not found",
 			args: args{
-				ctx:       context.TODO(),
 				namespace: "foo",
 				kube: clientfake.NewClientBuilder().WithObjects(&v1.Secret{
 					Name:      "testName",
@@ -268,7 +263,6 @@ spec:
 		{
 			name: "fail on bad request",
 			args: args{
-				ctx:       context.TODO(),
 				namespace: "foo",
 				kube: clientfake.NewClientBuilder().WithObjects(&v1.Secret{
 					Name:      "testName",
@@ -307,7 +301,7 @@ spec:
 		t.Run(tt.name, func(t *testing.T) {
 			g := &Generator{httpClient: tt.server.Client()}
 			got, _, err := g.generate(
-				tt.args.ctx,
+				t.Context(),
 				tt.args.jsonSpec,
 				tt.args.kube,
 				tt.args.namespace,

@@ -74,7 +74,7 @@ func GetProviderByName(name string) (Provider, bool) {
 // GetProvider returns the provider from the generic store.
 func GetProvider(s GenericStore) (Provider, error) {
 	if s == nil {
-		return nil, nil
+		return nil, errors.New("no store given")
 	}
 	spec := s.GetSpec()
 	if spec == nil {

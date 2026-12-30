@@ -433,26 +433,9 @@ func parseTargetPath(target string) ([]pathToken, error) {
 			return nil, fmt.Errorf("invalid path %q: empty segment", target)
 		}
 
-		for rest != "" {
-			if rest[0] != '[' {
-				return nil, fmt.Errorf("invalid path %q: expected '[' near %q", target, rest)
-			}
-			end := strings.IndexByte(rest, ']')
-			if end < 0 {
-				return nil, fmt.Errorf("invalid path %q: unterminated '['", target)
-			}
-			idx, err := strconv.Atoi(rest[1:end])
-			if err != nil {
-				return nil, fmt.Errorf("invalid path %q: bad index %q", target, rest[1:end])
-			}
-			if idx < 0 {
-				return nil, fmt.Errorf("invalid path %q: negative index %d", target, idx)
-			}
-			if idx > maxArrayIndex {
-				return nil, fmt.Errorf("invalid path %q: index %d exceeds maximum (10000)", target, idx)
-			}
-			tokens = append(tokens, pathToken{kind: tokenIndex, idx: idx})
-			rest = rest[end+1:]
+		var err error
+		if tokens, err = appendIndexTokens(tokens, target, rest); err != nil {
+			return nil, err
 		}
 	}
 	if len(tokens) == 0 {
@@ -460,6 +443,32 @@ func parseTargetPath(target string) ([]pathToken, error) {
 	}
 	if tokens[0].kind != tokenKey {
 		return nil, fmt.Errorf("invalid path %q: path must start with a key", target)
+	}
+	return tokens, nil
+}
+
+// appendIndexTokens parses rest, the "[0][1]" part of a segment of target, into index tokens.
+func appendIndexTokens(tokens []pathToken, target, rest string) ([]pathToken, error) {
+	for rest != "" {
+		if rest[0] != '[' {
+			return nil, fmt.Errorf("invalid path %q: expected '[' near %q", target, rest)
+		}
+		end := strings.IndexByte(rest, ']')
+		if end < 0 {
+			return nil, fmt.Errorf("invalid path %q: unterminated '['", target)
+		}
+		idx, err := strconv.Atoi(rest[1:end])
+		if err != nil {
+			return nil, fmt.Errorf("invalid path %q: bad index %q", target, rest[1:end])
+		}
+		if idx < 0 {
+			return nil, fmt.Errorf("invalid path %q: negative index %d", target, idx)
+		}
+		if idx > maxArrayIndex {
+			return nil, fmt.Errorf("invalid path %q: index %d exceeds maximum (10000)", target, idx)
+		}
+		tokens = append(tokens, pathToken{kind: tokenIndex, idx: idx})
+		rest = rest[end+1:]
 	}
 	return tokens, nil
 }

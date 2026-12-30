@@ -375,26 +375,32 @@ spec:
 			c := &provider.Provider{NewVaultClient: newClientFn}
 			gen := &Generator{}
 			val, _, err := gen.generate(context.Background(), c, tc.args.jsonSpec, tc.args.kube, tc.args.corev1, "testing")
-			if tc.want.err != nil {
-				if err != nil {
-					if diff := cmp.Diff(tc.want.err.Error(), err.Error()); diff != "" {
-						t.Errorf("\n%s\nvault.GetSecret(...): -want error, +got error:\n%s", tc.reason, diff)
-					}
-				} else {
-					t.Errorf("\n%s\nvault.GetSecret(...): -want error, +got val:\n%s", tc.reason, val)
-				}
-			} else if tc.want.partialVal != nil {
-				for k, v := range tc.want.partialVal {
-					if diff := cmp.Diff(v, val[k]); diff != "" {
-						t.Errorf("\n%s\nvault.GetSecret(...) -> %s: -want partial, +got partial:\n%s", k, tc.reason, diff)
-					}
-				}
-			} else {
-				if diff := cmp.Diff(tc.want.val, val); diff != "" {
-					t.Errorf("\n%s\nvault.GetSecret(...): -want val, +got val:\n%s", tc.reason, diff)
-				}
-			}
+			assertGenerated(t, tc, val, err)
 		})
+	}
+}
+
+func assertGenerated(t *testing.T, tc testCase, val map[string][]byte, err error) {
+	t.Helper()
+	switch {
+	case tc.want.err != nil:
+		if err != nil {
+			if diff := cmp.Diff(tc.want.err.Error(), err.Error()); diff != "" {
+				t.Errorf("\n%s\nvault.GetSecret(...): -want error, +got error:\n%s", tc.reason, diff)
+			}
+		} else {
+			t.Errorf("\n%s\nvault.GetSecret(...): -want error, +got val:\n%s", tc.reason, val)
+		}
+	case tc.want.partialVal != nil:
+		for k, v := range tc.want.partialVal {
+			if diff := cmp.Diff(v, val[k]); diff != "" {
+				t.Errorf("\n%s\nvault.GetSecret(...) -> %s: -want partial, +got partial:\n%s", k, tc.reason, diff)
+			}
+		}
+	default:
+		if diff := cmp.Diff(tc.want.val, val); diff != "" {
+			t.Errorf("\n%s\nvault.GetSecret(...): -want val, +got val:\n%s", tc.reason, diff)
+		}
 	}
 }
 

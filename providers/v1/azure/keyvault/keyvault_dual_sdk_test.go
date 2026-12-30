@@ -412,10 +412,8 @@ func TestAzureStackCloudConfiguration(t *testing.T) {
 				} else if tc.expectedError != "" && err.Error() != tc.expectedError {
 					t.Errorf("Expected error message '%s' for %s, got: %v", tc.expectedError, tc.description, err)
 				}
-			} else {
-				if err != nil {
-					t.Errorf("Expected validation to succeed for %s, but got error: %v", tc.description, err)
-				}
+			} else if err != nil {
+				t.Errorf("Expected validation to succeed for %s, but got error: %v", tc.description, err)
 			}
 			if len(warnings) > 0 {
 				t.Logf("Warnings for %s: %v", tc.name, warnings)
@@ -513,11 +511,7 @@ func TestGetCloudConfiguration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			config, err := getCloudConfiguration(tc.provider)
 			if tc.expectError {
-				if err == nil {
-					t.Errorf("Expected error for %s, but got none", tc.description)
-				} else if tc.expectedError != "" && err.Error() != tc.expectedError {
-					t.Errorf("Expected error '%s' for %s, got: %v", tc.expectedError, tc.description, err)
-				}
+				expectCloudConfigurationError(t, err, tc.expectedError, tc.description)
 			} else {
 				if err != nil {
 					t.Errorf("Expected no error for %s, but got: %v", tc.description, err)
@@ -528,5 +522,14 @@ func TestGetCloudConfiguration(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func expectCloudConfigurationError(t *testing.T, err error, expectedError, description string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("Expected error for %s, but got none", description)
+	} else if expectedError != "" && err.Error() != expectedError {
+		t.Errorf("Expected error '%s' for %s, got: %v", expectedError, description, err)
 	}
 }

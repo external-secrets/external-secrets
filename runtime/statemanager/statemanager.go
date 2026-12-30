@@ -41,7 +41,6 @@ import (
 // which is needed when we have multiple generators that need to be created or
 // other operations which can fail.
 type Manager struct {
-	ctx       context.Context
 	scheme    *runtime.Scheme
 	client    client.Client
 	namespace string
@@ -52,8 +51,8 @@ type Manager struct {
 
 // QueueItem represents a single item in the state manager's queue.
 type QueueItem struct {
-	Rollback func() error
-	Commit   func() error
+	Rollback func(ctx context.Context) error
+	Commit   func(ctx context.Context) error
 }
 
 var gcGracePeriod time.Duration
@@ -67,10 +66,9 @@ func init() {
 }
 
 // New creates a new state manager instance with the given configuration.
-func New(ctx context.Context, client client.Client, scheme *runtime.Scheme, namespace string,
+func New(client client.Client, scheme *runtime.Scheme, namespace string,
 	resource genapi.StatefulResource) *Manager {
 	return &Manager{
-		ctx:       ctx,
 		scheme:    scheme,
 		client:    client,
 		namespace: namespace,
@@ -79,13 +77,13 @@ func New(ctx context.Context, client client.Client, scheme *runtime.Scheme, name
 }
 
 // Rollback will rollback the enqueued operations.
-func (m *Manager) Rollback() error {
+func (m *Manager) Rollback(ctx context.Context) error {
 	var errs []error
 	for _, item := range m.queue {
 		if item.Rollback == nil {
 			continue
 		}
-		if err := item.Rollback(); err != nil {
+		if err := item.Rollback(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -93,13 +91,13 @@ func (m *Manager) Rollback() error {
 }
 
 // Commit will apply the enqueued changes to the state of the generators.
-func (m *Manager) Commit() error {
+func (m *Manager) Commit(ctx context.Context) error {
 	var errs []error
 	for _, item := range m.queue {
 		if item.Commit == nil {
 			continue
 		}
-		if err := item.Commit(); err != nil {
+		if err := item.Commit(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -110,8 +108,8 @@ func (m *Manager) Commit() error {
 // It will be cleaned up later by the garbage collector.
 func (m *Manager) EnqueueFlagLatestStateForGC(stateKey string) {
 	m.queue = append(m.queue, QueueItem{
-		Commit: func() error {
-			return m.disposeState(stateKey)
+		Commit: func(ctx context.Context) error {
+			return m.disposeState(ctx, stateKey)
 		},
 	})
 }
@@ -119,22 +117,22 @@ func (m *Manager) EnqueueFlagLatestStateForGC(stateKey string) {
 // EnqueueMoveStateToGC will move the generator state to GC if Commit() is called.
 func (m *Manager) EnqueueMoveStateToGC(stateKey string) {
 	m.queue = append(m.queue, QueueItem{
-		Commit: func() error {
-			return m.disposeState(stateKey)
+		Commit: func(ctx context.Context) error {
+			return m.disposeState(ctx, stateKey)
 		},
 	})
 }
 
 // EnqueueSetLatest sets the latest state for the given key.
 // It will commit the state on success or move the state to GC on failure.
-func (m *Manager) EnqueueSetLatest(ctx context.Context, stateKey, namespace string, resource *apiextensions.JSON, gen genapi.Generator, state genapi.GeneratorProviderState) {
+func (m *Manager) EnqueueSetLatest(stateKey, namespace string, resource *apiextensions.JSON, gen genapi.Generator, state genapi.GeneratorProviderState) {
 	if state == nil {
 		return
 	}
 
 	m.queue = append(m.queue, QueueItem{
 		// Stores the state in GeneratorState resource
-		Commit: func() error {
+		Commit: func(ctx context.Context) error {
 			genState, err := m.createGeneratorState(resource, state, namespace, stateKey)
 			if err != nil {
 				return err
@@ -144,7 +142,7 @@ func (m *Manager) EnqueueSetLatest(ctx context.Context, stateKey, namespace stri
 		// Rollback by cleaning up the state.
 		// In case of failure, create a new GeneratorState, so it will eventually be cleaned up.
 		// If that also fails we're out of luck :(
-		Rollback: func() error {
+		Rollback: func(ctx context.Context) error {
 			err := gen.Cleanup(ctx, resource, state, m.client, namespace)
 			if err == nil {
 				return nil
@@ -191,8 +189,8 @@ func ownerKey(resource genapi.StatefulResource, key string) string {
 	)
 }
 
-func (m *Manager) disposeState(key string) error {
-	allStates, err := m.GetAllStates(key)
+func (m *Manager) disposeState(ctx context.Context, key string) error {
+	allStates, err := m.GetAllStates(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -216,7 +214,7 @@ func (m *Manager) disposeState(key string) error {
 		state.Spec.GarbageCollectionDeadline = &metav1.Time{
 			Time: time.Now().Add(gcGracePeriod),
 		}
-		if err := m.client.Update(m.ctx, &state); err != nil {
+		if err := m.client.Update(ctx, &state); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -224,9 +222,9 @@ func (m *Manager) disposeState(key string) error {
 }
 
 // GetAllStates retrieves all the stored states for the given key.
-func (m *Manager) GetAllStates(key string) ([]genapi.GeneratorState, error) {
+func (m *Manager) GetAllStates(ctx context.Context, key string) ([]genapi.GeneratorState, error) {
 	var stateList genapi.GeneratorStateList
-	if err := m.client.List(m.ctx, &stateList, &client.MatchingLabels{
+	if err := m.client.List(ctx, &stateList, &client.MatchingLabels{
 		genapi.GeneratorStateLabelOwnerKey: ownerKey(
 			m.resource,
 			key,
@@ -239,9 +237,9 @@ func (m *Manager) GetAllStates(key string) ([]genapi.GeneratorState, error) {
 }
 
 // GetLatestState returns the latest state for the given key.
-func (m *Manager) GetLatestState(key string) (*genapi.GeneratorState, error) {
+func (m *Manager) GetLatestState(ctx context.Context, key string) (*genapi.GeneratorState, error) {
 	var stateList genapi.GeneratorStateList
-	if err := m.client.List(m.ctx, &stateList, &client.MatchingLabels{
+	if err := m.client.List(ctx, &stateList, &client.MatchingLabels{
 		genapi.GeneratorStateLabelOwnerKey: ownerKey(
 			m.resource,
 			key,

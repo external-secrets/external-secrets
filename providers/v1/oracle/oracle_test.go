@@ -577,13 +577,7 @@ func TestVaultManagementServiceNewClient(t *testing.T) {
 
 			_, err = provider.NewClient(context.Background(), tc.secretStore, builder.Build(), namespace)
 			if err != nil {
-				if tc.expectedErr == "" {
-					t.Fatalf("failed to call NewClient: %v", err)
-				}
-
-				if !strings.Contains(err.Error(), tc.expectedErr) {
-					t.Fatalf("received an unexpected error: %q should have contained %q", err.Error(), tc.expectedErr)
-				}
+				assertNewClientErr(t, err, tc.expectedErr)
 				return
 			}
 
@@ -591,6 +585,17 @@ func TestVaultManagementServiceNewClient(t *testing.T) {
 				t.Fatalf("expeceted to receive an error but got nil")
 			}
 		})
+	}
+}
+
+func assertNewClientErr(t *testing.T, err error, expectedErr string) {
+	t.Helper()
+	if expectedErr == "" {
+		t.Fatalf("failed to call NewClient: %v", err)
+	}
+
+	if !strings.Contains(err.Error(), expectedErr) {
+		t.Fatalf("received an unexpected error: %q should have contained %q", err.Error(), expectedErr)
 	}
 }
 

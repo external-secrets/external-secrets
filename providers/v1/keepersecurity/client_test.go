@@ -58,7 +58,6 @@ func TestClientDeleteSecret(t *testing.T) {
 		folderID  string
 	}
 	type args struct {
-		ctx       context.Context
 		remoteRef esv1.PushSecretRemoteRef
 	}
 	tests := []struct {
@@ -83,7 +82,6 @@ func TestClientDeleteSecret(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				context.Background(),
 				&v1alpha1.PushSecretRemoteRef{
 					RemoteKey: validExistingRecord,
 				},
@@ -106,7 +104,6 @@ func TestClientDeleteSecret(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				context.Background(),
 				&v1alpha1.PushSecretRemoteRef{
 					RemoteKey: validExistingRecord,
 				},
@@ -124,7 +121,6 @@ func TestClientDeleteSecret(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				context.Background(),
 				&v1alpha1.PushSecretRemoteRef{
 					RemoteKey: invalidRecord,
 				},
@@ -138,7 +134,7 @@ func TestClientDeleteSecret(t *testing.T) {
 				ksmClient: tt.fields.ksmClient,
 				folderID:  tt.fields.folderID,
 			}
-			if err := c.DeleteSecret(tt.args.ctx, tt.args.remoteRef); (err != nil) != tt.wantErr {
+			if err := c.DeleteSecret(t.Context(), tt.args.remoteRef); (err != nil) != tt.wantErr {
 				t.Errorf("DeleteSecret() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
@@ -151,7 +147,6 @@ func TestClientGetAllSecrets(t *testing.T) {
 		folderID  string
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretFind
 	}
 	var path = "path_to_fail"
@@ -169,7 +164,6 @@ func TestClientGetAllSecrets(t *testing.T) {
 				folderID:  folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretFind{
 					Tags: map[string]string{
 						"xxx": "yyy",
@@ -185,7 +179,6 @@ func TestClientGetAllSecrets(t *testing.T) {
 				folderID:  folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretFind{
 					Path: &path,
 				},
@@ -203,7 +196,6 @@ func TestClientGetAllSecrets(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretFind{
 					Name: &esv1.FindName{
 						RegExp: "record",
@@ -228,7 +220,6 @@ func TestClientGetAllSecrets(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretFind{
 					Name: &esv1.FindName{
 						RegExp: record0,
@@ -251,7 +242,6 @@ func TestClientGetAllSecrets(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretFind{
 					Name: &esv1.FindName{
 						RegExp: recordWithLabels,
@@ -270,7 +260,7 @@ func TestClientGetAllSecrets(t *testing.T) {
 				ksmClient: tt.fields.ksmClient,
 				folderID:  tt.fields.folderID,
 			}
-			got, err := c.GetAllSecrets(tt.args.ctx, tt.args.ref)
+			got, err := c.GetAllSecrets(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("GetAllSecrets() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -289,7 +279,6 @@ func TestClientGetSecret(t *testing.T) {
 		getByTitleFallback bool
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretDataRemoteRef
 	}
 	tests := []struct {
@@ -314,7 +303,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      record0,
 					Property: LoginKey,
@@ -335,7 +323,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -355,7 +342,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      recordWithLabels,
 					Property: UsernameLabel,
@@ -376,7 +362,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      recordWithLabels,
 					Property: LoginKey, // Try to access by type when label exists
@@ -396,7 +381,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: recordWithLabels,
 				},
@@ -416,7 +400,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -436,7 +419,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -456,7 +438,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: true,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -476,7 +457,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: "record5",
 				},
@@ -495,7 +475,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: "record5",
 				},
@@ -518,7 +497,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: true,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: "record5",
 				},
@@ -538,7 +516,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: false,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      record0,
 					Property: "invalid",
@@ -562,7 +539,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: true,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -586,7 +562,6 @@ func TestClientGetSecret(t *testing.T) {
 				getByTitleFallback: true,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -601,7 +576,7 @@ func TestClientGetSecret(t *testing.T) {
 				folderID:           tt.fields.folderID,
 				getByTitleFallback: tt.fields.getByTitleFallback,
 			}
-			got, err := c.GetSecret(tt.args.ctx, tt.args.ref)
+			got, err := c.GetSecret(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("GetSecret() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -622,7 +597,6 @@ func TestClientGetSecretMap(t *testing.T) {
 		folderID  string
 	}
 	type args struct {
-		ctx context.Context
 		ref esv1.ExternalSecretDataRemoteRef
 	}
 	tests := []struct {
@@ -644,7 +618,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      record0,
 					Property: LoginKey,
@@ -666,7 +639,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: record0,
 				},
@@ -689,7 +661,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      recordWithLabels,
 					Property: UsernameLabel,
@@ -711,7 +682,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: recordWithLabels,
 				},
@@ -736,7 +706,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: "record5",
 				},
@@ -754,7 +723,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key: "record5",
 				},
@@ -773,7 +741,6 @@ func TestClientGetSecretMap(t *testing.T) {
 				folderID: folderID,
 			},
 			args: args{
-				ctx: context.Background(),
 				ref: esv1.ExternalSecretDataRemoteRef{
 					Key:      record0,
 					Property: "invalid",
@@ -788,7 +755,7 @@ func TestClientGetSecretMap(t *testing.T) {
 				ksmClient: tt.fields.ksmClient,
 				folderID:  tt.fields.folderID,
 			}
-			got, err := c.GetSecretMap(tt.args.ctx, tt.args.ref)
+			got, err := c.GetSecretMap(t.Context(), tt.args.ref)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("GetSecretMap() error = %v, wantErr %v", err, tt.wantErr)
 				return

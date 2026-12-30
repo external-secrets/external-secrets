@@ -26,6 +26,7 @@ import (
 
 	"k8s.io/client-go/rest"
 	kclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
 	esmeta "github.com/external-secrets/external-secrets/apis/meta/v1"
@@ -336,30 +337,42 @@ func TestValidateStore(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			warnings, err := p.ValidateStore(tt.store)
 			if tt.wantErr != nil || tt.wantMsg != "" {
-				if err == nil {
-					t.Fatalf("ValidateStore() error = nil, want error")
-				}
-				if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
-					t.Fatalf("ValidateStore() error = %v, want %v", err, tt.wantErr)
-				}
-				if tt.wantMsg != "" && !strings.Contains(err.Error(), tt.wantMsg) {
-					t.Fatalf("ValidateStore() error = %q, want substring %q", err.Error(), tt.wantMsg)
-				}
+				assertValidateStoreError(t, err, tt.wantErr, tt.wantMsg)
 				return
 			}
 			if err != nil {
 				t.Fatalf("ValidateStore() unexpected error: %v", err)
 			}
 			if tt.wantWarnSubstring != "" {
-				var b strings.Builder
-				for _, w := range warnings {
-					b.WriteString(w)
-				}
-				if !strings.Contains(b.String(), tt.wantWarnSubstring) {
-					t.Fatalf("ValidateStore() warnings = %v, want substring %q", warnings, tt.wantWarnSubstring)
-				}
+				assertWarningsContain(t, warnings, tt.wantWarnSubstring)
 			}
 		})
+	}
+}
+
+// assertValidateStoreError fails unless err is set, is wantErr when given, and contains wantMsg when given.
+func assertValidateStoreError(t *testing.T, err, wantErr error, wantMsg string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("ValidateStore() error = nil, want error")
+	}
+	if wantErr != nil && !errors.Is(err, wantErr) {
+		t.Fatalf("ValidateStore() error = %v, want %v", err, wantErr)
+	}
+	if wantMsg != "" && !strings.Contains(err.Error(), wantMsg) {
+		t.Fatalf("ValidateStore() error = %q, want substring %q", err.Error(), wantMsg)
+	}
+}
+
+// assertWarningsContain fails unless the concatenated warnings contain want.
+func assertWarningsContain(t *testing.T, warnings admission.Warnings, want string) {
+	t.Helper()
+	var b strings.Builder
+	for _, w := range warnings {
+		b.WriteString(w)
+	}
+	if !strings.Contains(b.String(), want) {
+		t.Fatalf("ValidateStore() warnings = %v, want substring %q", warnings, want)
 	}
 }
 
@@ -421,37 +434,7 @@ func TestNewClientInternal(t *testing.T) {
 		}
 	})
 
-	t.Run("referent ClusterSecretStore returns a validation stub at store bootstrap", func(t *testing.T) {
-		// ClusterSecretStore, auth.serviceAccount with no explicit namespace, and
-		// an empty namespace (the store-validation call). newClient must short
-		// circuit before building any REST connection and return a referent stub
-		// whose Validate() reports "unknown".
-		clusterStore := makeClusterStoreWithCRDProvider(&esv1.CRDProvider{
-			Auth:     saAuth("reader"),
-			Resource: widgetResource,
-		})
-		client, err := (&Provider{}).newClient(ctx, clusterStore, nil, nil, "")
-		if err != nil {
-			t.Fatalf("newClient() unexpected error: %v", err)
-		}
-		c, ok := client.(*Client)
-		if !ok {
-			t.Fatalf("returned %T, want *Client", client)
-		}
-		if !c.referent {
-			t.Fatalf("expected a referent stub client")
-		}
-		if c.kube != nil {
-			t.Fatalf("referent stub must not carry a client")
-		}
-		res, err := c.Validate()
-		if err != nil {
-			t.Fatalf("Validate() unexpected error: %v", err)
-		}
-		if res != esv1.ValidationResultUnknown {
-			t.Fatalf("Validate() = %v, want %v", res, esv1.ValidationResultUnknown)
-		}
-	})
+	t.Run("referent ClusterSecretStore returns a validation stub at store bootstrap", testReferentStubClient)
 
 	t.Run("newClientWithRESTConfig returns getProvider error on nil store", func(t *testing.T) {
 		_, err := providerWithFakeClient("widgets").newClientWithRESTConfig(context.Background(), nil, defaultRESTCfg(), "default")
@@ -469,14 +452,7 @@ func TestNewClientInternal(t *testing.T) {
 	})
 
 	t.Run("creates client for namespaced store", func(t *testing.T) {
-		client, err := providerWithFakeClient("widgets").newClientWithRESTConfig(context.Background(), store, defaultRESTCfg(), "app-ns")
-		if err != nil {
-			t.Fatalf("newClientWithRESTConfig() unexpected error: %v", err)
-		}
-		c, ok := client.(*Client)
-		if !ok {
-			t.Fatalf("returned %T, want *Client", client)
-		}
+		c := mustNewClientWithRESTConfig(t, providerWithFakeClient("widgets"), store, "app-ns")
 		if c.store.Auth.ServiceAccount.Name != "reader" {
 			t.Fatalf("client SA = %q, want %q", c.store.Auth.ServiceAccount.Name, "reader")
 		}
@@ -486,26 +462,62 @@ func TestNewClientInternal(t *testing.T) {
 	})
 
 	t.Run("creates client for cluster store (empty namespace)", func(t *testing.T) {
-		client, err := providerWithFakeClient("widgets").newClientWithRESTConfig(context.Background(), store, defaultRESTCfg(), "")
-		if err != nil {
-			t.Fatalf("newClientWithRESTConfig() unexpected error: %v", err)
-		}
-		c, ok := client.(*Client)
-		if !ok {
-			t.Fatalf("returned %T, want *Client", client)
-		}
+		c := mustNewClientWithRESTConfig(t, providerWithFakeClient("widgets"), store, "")
 		if c.namespace != "" {
 			t.Fatalf("client namespace = %q, want empty", c.namespace)
 		}
 	})
 
 	t.Run("cluster-scoped resource sets namespaced false on client", func(t *testing.T) {
-		client, err := providerWithFakeClient("clusterdbspecs", false).newClientWithRESTConfig(context.Background(), store, defaultRESTCfg(), "default")
-		if err != nil {
-			t.Fatalf("newClientWithRESTConfig() unexpected error: %v", err)
-		}
-		if client.(*Client).namespaced {
+		c := mustNewClientWithRESTConfig(t, providerWithFakeClient("clusterdbspecs", false), store, "default")
+		if c.namespaced {
 			t.Fatalf("expected cluster-scoped client (namespaced=false)")
 		}
 	})
+}
+
+func testReferentStubClient(t *testing.T) {
+	// ClusterSecretStore, auth.serviceAccount with no explicit namespace, and
+	// an empty namespace (the store-validation call). newClient must short
+	// circuit before building any REST connection and return a referent stub
+	// whose Validate() reports "unknown".
+	clusterStore := makeClusterStoreWithCRDProvider(&esv1.CRDProvider{
+		Auth:     saAuth("reader"),
+		Resource: widgetResource,
+	})
+	client, err := (&Provider{}).newClient(context.Background(), clusterStore, nil, nil, "")
+	if err != nil {
+		t.Fatalf("newClient() unexpected error: %v", err)
+	}
+	c, ok := client.(*Client)
+	if !ok {
+		t.Fatalf("returned %T, want *Client", client)
+	}
+	if !c.referent {
+		t.Fatalf("expected a referent stub client")
+	}
+	if c.kube != nil {
+		t.Fatalf("referent stub must not carry a client")
+	}
+	res, err := c.Validate()
+	if err != nil {
+		t.Fatalf("Validate() unexpected error: %v", err)
+	}
+	if res != esv1.ValidationResultUnknown {
+		t.Fatalf("Validate() = %v, want %v", res, esv1.ValidationResultUnknown)
+	}
+}
+
+// mustNewClientWithRESTConfig returns the *Client built by newClientWithRESTConfig, and fails the test without one.
+func mustNewClientWithRESTConfig(t *testing.T, p *Provider, store esv1.GenericStore, namespace string) *Client {
+	t.Helper()
+	client, err := p.newClientWithRESTConfig(context.Background(), store, defaultRESTCfg(), namespace)
+	if err != nil {
+		t.Fatalf("newClientWithRESTConfig() unexpected error: %v", err)
+	}
+	c, ok := client.(*Client)
+	if !ok {
+		t.Fatalf("returned %T, want *Client", client)
+	}
+	return c
 }

@@ -122,6 +122,8 @@ func copySecret(secret sm.SecretIntf) sm.SecretIntf {
 		out = &sm.ArbitrarySecret{}
 	case *sm.KVSecret:
 		out = &sm.KVSecret{}
+	default:
+		panic(fmt.Sprintf("unsupported secret %T", secret))
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		panic(err)

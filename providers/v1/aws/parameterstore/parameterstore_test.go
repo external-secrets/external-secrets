@@ -649,10 +649,7 @@ func TestPushSecret(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			psd := fake.PushSecretData{SecretKey: fakeSecretKey, RemoteKey: remoteKey}
-			if tc.args.metadata != nil {
-				psd.Metadata = tc.args.metadata
-			}
+			psd := fake.PushSecretData{SecretKey: fakeSecretKey, RemoteKey: remoteKey, Metadata: tc.args.metadata}
 			ps := ParameterStore{
 				client: &tc.args.client,
 			}

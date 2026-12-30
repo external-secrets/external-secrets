@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	authv1 "k8s.io/api/authorization/v1"
@@ -349,10 +350,9 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	// misconfiguration surface as empty reads later. Namespace rules remain valid
 	// for a ClusterSecretStore, which reads across namespaces.
 	if store.GetKind() == esv1.SecretStoreKind && prov.Whitelist != nil {
-		for i, r := range prov.Whitelist.Rules {
-			if r.Namespace != "" {
-				return warnings, fmt.Errorf("crd: whitelist.rules[%d].namespace is not supported for a SecretStore (it only reads its own namespace); remove it or use a ClusterSecretStore", i)
-			}
+		i := slices.IndexFunc(prov.Whitelist.Rules, func(r esv1.CRDProviderWhitelistRule) bool { return r.Namespace != "" })
+		if i >= 0 {
+			return warnings, fmt.Errorf("crd: whitelist.rules[%d].namespace is not supported for a SecretStore (it only reads its own namespace); remove it or use a ClusterSecretStore", i)
 		}
 	}
 	return warnings, nil

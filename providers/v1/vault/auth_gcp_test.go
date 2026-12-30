@@ -65,12 +65,7 @@ func TestSetEnvVar(t *testing.T) {
 
 			err := c.setEnvVar(tt.key, tt.value)
 
-			if tt.wantError && err == nil {
-				t.Errorf("setEnvVar() expected error, got nil")
-			}
-			if !tt.wantError && err != nil {
-				t.Errorf("setEnvVar() unexpected error: %v", err)
-			}
+			checkWantError(t, "setEnvVar()", tt.wantError, err)
 
 			// If successful, verify the environment variable was actually set
 			if !tt.wantError && err == nil {
@@ -80,6 +75,16 @@ func TestSetEnvVar(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkWantError(t *testing.T, fn string, wantError bool, err error) {
+	t.Helper()
+	if wantError && err == nil {
+		t.Errorf("%s expected error, got nil", fn)
+	}
+	if !wantError && err != nil {
+		t.Errorf("%s unexpected error: %v", fn, err)
 	}
 }
 
@@ -112,12 +117,7 @@ func TestSetGCPEnvironment(t *testing.T) {
 
 			err := c.setGCPEnvironment(tt.accessToken)
 
-			if tt.wantError && err == nil {
-				t.Errorf("setGCPEnvironment() expected error, got nil")
-			}
-			if !tt.wantError && err != nil {
-				t.Errorf("setGCPEnvironment() unexpected error: %v", err)
-			}
+			checkWantError(t, "setGCPEnvironment()", tt.wantError, err)
 
 			// If successful, verify the GOOGLE_OAUTH_ACCESS_TOKEN was set
 			if !tt.wantError && err == nil {
@@ -240,10 +240,10 @@ func TestSetupGCPAuthPriority(t *testing.T) {
 				return
 			}
 
-			if tt.expectError && err == nil {
+			switch {
+			case tt.expectError && err == nil:
 				t.Errorf("setupGCPAuth() expected error for %s, got nil", tt.description)
-			}
-			if !tt.expectError && err != nil {
+			case !tt.expectError && err != nil:
 				t.Errorf("setupGCPAuth() unexpected error for %s: %v", tt.description, err)
 			}
 		})
@@ -348,10 +348,10 @@ func TestGCPAuthMethodSelection(t *testing.T) {
 				return
 			}
 
-			if tt.expectError && err == nil {
+			switch {
+			case tt.expectError && err == nil:
 				t.Errorf("%s: expected error but got none", tt.description)
-			}
-			if !tt.expectError && err != nil {
+			case !tt.expectError && err != nil:
 				t.Errorf("%s: unexpected error: %v", tt.description, err)
 			}
 

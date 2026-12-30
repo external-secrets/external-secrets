@@ -155,6 +155,53 @@ func assertJSON[T any](t *testing.T, b []byte, check func(*testing.T, T)) {
 	check(t, v)
 }
 
+// assertFooObject fails unless b is the JSON of the "foo" test object; label names it in the failure.
+func assertFooObject(t *testing.T, b []byte, label string) {
+	t.Helper()
+	assertJSON(t, b, func(t *testing.T, m map[string]any) {
+		if m["bar"] != float64(42) || m["baz"] != testStringHello {
+			t.Fatalf("%s = %v", label, m)
+		}
+	})
+}
+
+// assertPairs fails unless b is a JSON array of two objects whose first one has firstKey as "key".
+func assertPairs(t *testing.T, b []byte, label, firstKey string) {
+	t.Helper()
+	assertJSON(t, b, func(t *testing.T, arr []map[string]any) {
+		if len(arr) != 2 || arr[0]["key"] != firstKey {
+			t.Fatalf("%s = %v", label, arr)
+		}
+	})
+}
+
+// assertValue fails on an error, on a value other than a non-empty wantStr, or when checkFn fails.
+func assertValue(t *testing.T, got []byte, err error, wantStr string, checkFn func(*testing.T, []byte)) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if wantStr != "" && string(got) != wantStr {
+		t.Fatalf("= %q, want %q", string(got), wantStr)
+	}
+	if checkFn != nil {
+		checkFn(t, got)
+	}
+}
+
+// assertKeys fails unless got holds exactly the wanted keys.
+func assertKeys(t *testing.T, got map[string][]byte, wantKeys []string) {
+	t.Helper()
+	if len(got) != len(wantKeys) {
+		t.Fatalf("len = %d, want %d; keys: %v", len(got), len(wantKeys), got)
+	}
+	for _, k := range wantKeys {
+		if _, ok := got[k]; !ok {
+			t.Fatalf("missing key %q", k)
+		}
+	}
+}
+
 // ── tests ────────────────────────────────────────────────────────────────────
 
 func TestClientBuildGVK(t *testing.T) {
@@ -207,28 +254,16 @@ func TestClientGetSecret(t *testing.T) {
 			ref: ref("item-a", `spec.nested.#(key=="fqdn").val`), wantStr: "u:p@db",
 		},
 		{
-			name:   "nested object returns JSON",
-			client: func() *Client { return ssClient(makeStore(), "ns1", widget("item-a", "ns1", richSpec)) },
-			ref:    ref("item-a", "spec.foo"),
-			checkFn: func(t *testing.T, b []byte) {
-				assertJSON(t, b, func(t *testing.T, m map[string]any) {
-					if m["bar"] != float64(42) || m["baz"] != testStringHello {
-						t.Fatalf("spec.foo = %v", m)
-					}
-				})
-			},
+			name:    "nested object returns JSON",
+			client:  func() *Client { return ssClient(makeStore(), "ns1", widget("item-a", "ns1", richSpec)) },
+			ref:     ref("item-a", "spec.foo"),
+			checkFn: func(t *testing.T, b []byte) { assertFooObject(t, b, "spec.foo") },
 		},
 		{
-			name:   "array property returns JSON array",
-			client: func() *Client { return ssClient(makeStore(), "ns1", widget("item-a", "ns1", richSpec)) },
-			ref:    ref("item-a", "spec.nested"),
-			checkFn: func(t *testing.T, b []byte) {
-				assertJSON(t, b, func(t *testing.T, arr []map[string]any) {
-					if len(arr) != 2 || arr[0]["key"] != "ep" {
-						t.Fatalf("spec.nested = %v", arr)
-					}
-				})
-			},
+			name:    "array property returns JSON array",
+			client:  func() *Client { return ssClient(makeStore(), "ns1", widget("item-a", "ns1", richSpec)) },
+			ref:     ref("item-a", "spec.nested"),
+			checkFn: func(t *testing.T, b []byte) { assertPairs(t, b, "spec.nested", "ep") },
 		},
 
 		// ── ClusterSecretStore: namespaced kind ──
@@ -272,15 +307,7 @@ func TestClientGetSecret(t *testing.T) {
 					t.Fatalf("error = %v, want %T", err, tt.wantErrIs)
 				}
 			default:
-				if err != nil {
-					t.Fatalf("unexpected error: %v", err)
-				}
-				if tt.wantStr != "" && string(got) != tt.wantStr {
-					t.Fatalf("= %q, want %q", string(got), tt.wantStr)
-				}
-				if tt.checkFn != nil {
-					tt.checkFn(t, got)
-				}
+				assertValue(t, got, err, tt.wantStr, tt.checkFn)
 			}
 		})
 	}
@@ -325,15 +352,7 @@ func TestExtractValue(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if tt.wantStr != "" && string(got) != tt.wantStr {
-				t.Fatalf("= %q, want %q", string(got), tt.wantStr)
-			}
-			if tt.checkFn != nil {
-				tt.checkFn(t, got)
-			}
+			assertValue(t, got, err, tt.wantStr, tt.checkFn)
 		})
 	}
 }
@@ -369,22 +388,14 @@ func TestJSONBytesToMap(t *testing.T) {
 				if string(got["user"]) != "admin" {
 					t.Fatalf(`["user"] = %q`, string(got["user"]))
 				}
-				assertJSON(t, got["foo"], func(t *testing.T, m map[string]any) {
-					if m["bar"] != float64(42) || m["baz"] != testStringHello {
-						t.Fatalf("foo = %v", m)
-					}
-				})
+				assertFooObject(t, got["foo"], "foo")
 			},
 		},
 		{
 			name: "array preserved as JSON",
 			raw:  `{"items":[{"key":"a","val":"1"},{"key":"b","val":"2"}]}`,
 			checkFn: func(t *testing.T, got map[string][]byte) {
-				assertJSON(t, got["items"], func(t *testing.T, items []map[string]any) {
-					if len(items) != 2 || items[0]["key"] != "a" {
-						t.Fatalf("items = %v", items)
-					}
-				})
+				assertPairs(t, got["items"], "items", "a")
 			},
 		},
 	}
@@ -425,16 +436,8 @@ func TestClientGetSecretMap(t *testing.T) {
 			name: "spec returns nested objects as JSON",
 			ref:  ref("item-a", "spec"),
 			checkFn: func(t *testing.T, got map[string][]byte) {
-				assertJSON(t, got["foo"], func(t *testing.T, m map[string]any) {
-					if m["bar"] != float64(42) || m["baz"] != testStringHello {
-						t.Fatalf("foo = %v", m)
-					}
-				})
-				assertJSON(t, got["nested"], func(t *testing.T, arr []map[string]any) {
-					if len(arr) != 2 || arr[0]["key"] != "ep" {
-						t.Fatalf("nested = %v", arr)
-					}
-				})
+				assertFooObject(t, got["foo"], "foo")
+				assertPairs(t, got["nested"], "nested", "ep")
 			},
 		},
 		{
@@ -510,14 +513,7 @@ func TestClientGetAllSecrets(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if len(got) != len(tt.wantKeys) {
-				t.Fatalf("len = %d, want %d; keys: %v", len(got), len(tt.wantKeys), got)
-			}
-			for _, k := range tt.wantKeys {
-				if _, ok := got[k]; !ok {
-					t.Fatalf("missing key %q", k)
-				}
-			}
+			assertKeys(t, got, tt.wantKeys)
 		})
 	}
 }

@@ -39,7 +39,6 @@ func TestGenerate(t *testing.T) {
 		testURL      = "example.azurecr.io"
 	)
 	type args struct {
-		ctx                 context.Context
 		jsonSpec            *apiextensions.JSON
 		crClient            client.Client
 		kubeClient          kubernetes.Interface
@@ -99,7 +98,6 @@ spec:
 					},
 				}).Build(),
 				namespace: "foobar",
-				ctx:       context.Background(),
 				accessTokenFetcher: func(acrRefreshToken, tenantID, registryURL, scope string) (string, error) {
 					assert.Equal(t, "acrrefreshtoken", acrRefreshToken)
 					assert.Equal(t, tenantID, testUsername)
@@ -155,7 +153,6 @@ spec:
 					},
 				}).Build(),
 				namespace: "foobar",
-				ctx:       context.Background(),
 				accessTokenFetcher: func(acrRefreshToken, tenantID, registryURL, scope string) (string, error) {
 					t.Fail()
 					return "", nil
@@ -186,7 +183,7 @@ spec:
 				clientSecretCreds: tt.args.clientSecretCreds,
 			}
 			got, _, err := g.generate(
-				tt.args.ctx,
+				t.Context(),
 				tt.args.jsonSpec,
 				tt.args.crClient,
 				tt.args.namespace,

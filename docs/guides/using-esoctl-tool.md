@@ -191,24 +191,30 @@ diff --git a/runtime/esutils/resolvers/generator.go b/runtime/esutils/resolvers/
 index 66f4b4037..938ccd6cd 100644
 --- a/runtime/esutils/resolvers/generator.go
 +++ b/runtime/esutils/resolvers/generator.go
-@@ -302,6 +302,17 @@ func clusterGeneratorToVirtual(gen *genv1alpha1.ClusterGenerator) (client.Object
-                        },
-                        Spec: *gen.Spec.Generator.MFASpec,
-                }, nil
+@@ -179,6 +179,8 @@ func clusterGeneratorToVirtual(gen *genv1alpha1.ClusterGenerator) (client.Object
+                return virtualGrafana(gen)
+        case genv1alpha1.GeneratorKindMFA:
+                return virtualMFA(gen)
 +       case genv1alpha1.GeneratorKindMyAwesomeGenerator:
-+               if gen.Spec.Generator.MyAwesomeGeneratorSpec == nil {
-+                       return nil, fmt.Errorf("when kind is %s, MyAwesomeGeneratorSpec must be set", gen.Spec.Kind)
-+               }
-+               return &genv1alpha1.MyAwesomeGenerator{
-+                       TypeMeta: metav1.TypeMeta{
-+                               APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-+                               Kind:       genv1alpha1.MyAwesomeGeneratorKind,
-+                       },
-+                       Spec: *gen.Spec.Generator.MyAwesomeGeneratorSpec,
-+               }, nil
++               return virtualMyAwesomeGenerator(gen)
         default:
                 return nil, fmt.Errorf("unknown kind %s", gen.Spec.Kind)
         }
+@@ -368,3 +370,14 @@ func virtualMFA(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+                Spec:       *gen.Spec.Generator.MFASpec,
+        }, nil
+ }
++
++func virtualMyAwesomeGenerator(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
++       if gen.Spec.Generator.MyAwesomeGeneratorSpec == nil {
++               return nil, fmt.Errorf("when kind is %s, MyAwesomeGeneratorSpec must be set", gen.Spec.Kind)
++       }
++       return &genv1alpha1.MyAwesomeGenerator{
++               APIVersion: genv1alpha1.SchemeGroupVersion.String(),
++               Kind:       genv1alpha1.MyAwesomeGeneratorKind,
++               Spec:       *gen.Spec.Generator.MyAwesomeGeneratorSpec,
++       }, nil
++}
 ```
 
 ### flags

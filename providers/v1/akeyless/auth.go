@@ -152,24 +152,28 @@ func (a *akeylessBase) resolveJWTAuthToken(ctx context.Context, jwtAuth *esv1.Ak
 		}
 		return jwt, nil
 	case hasSA:
-		// Without an audience TokenRequest scopes the token to the API server,
-		// which would let a leaked token be used against the cluster.
-		if len(jwtAuth.ServiceAccountRef.Audiences) == 0 {
-			return "", errors.New(errJWTAuthMissingAudiences)
-		}
-		exp := defaultJWTTokenTTL
-		if jwtAuth.ExpirationSeconds != nil && *jwtAuth.ExpirationSeconds > 0 {
-			exp = *jwtAuth.ExpirationSeconds
-		}
-		jwt, err := a.getJWTfromServiceAccountToken(ctx, *jwtAuth.ServiceAccountRef, nil, exp)
-		if err != nil {
-			return "", err
-		}
-		if jwt == "" {
-			return "", errors.New(errMissingJWT)
-		}
-		return jwt, nil
+		return a.jwtFromServiceAccountRef(ctx, jwtAuth)
 	default:
 		return "", errors.New(errJWTAuthTokenSource)
 	}
+}
+
+func (a *akeylessBase) jwtFromServiceAccountRef(ctx context.Context, jwtAuth *esv1.AkeylessJWTAuth) (string, error) {
+	// Without an audience TokenRequest scopes the token to the API server,
+	// which would let a leaked token be used against the cluster.
+	if len(jwtAuth.ServiceAccountRef.Audiences) == 0 {
+		return "", errors.New(errJWTAuthMissingAudiences)
+	}
+	exp := defaultJWTTokenTTL
+	if jwtAuth.ExpirationSeconds != nil && *jwtAuth.ExpirationSeconds > 0 {
+		exp = *jwtAuth.ExpirationSeconds
+	}
+	jwt, err := a.getJWTfromServiceAccountToken(ctx, *jwtAuth.ServiceAccountRef, nil, exp)
+	if err != nil {
+		return "", err
+	}
+	if jwt == "" {
+		return "", errors.New(errMissingJWT)
+	}
+	return jwt, nil
 }

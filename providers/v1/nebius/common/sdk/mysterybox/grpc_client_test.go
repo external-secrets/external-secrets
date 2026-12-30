@@ -163,20 +163,25 @@ func TestGetSecret(t *testing.T) {
 				tassert.Equal(t, tt.version, payload.VersionID)
 			}
 
-			expected := make(map[string][]byte, len(tt.expected))
-			maps.Copy(expected, tt.expected)
-
-			tassert.Equal(t, len(payload.Entries), len(expected))
-			for _, entry := range payload.Entries {
-				value, _ := expected[entry.Key]
-				if (entry.BinaryValue != nil && bytes.Equal(value, entry.BinaryValue)) || (entry.StringValue != "" && bytes.Equal(value, []byte(entry.StringValue))) {
-					delete(expected, entry.Key)
-					continue
-				}
-			}
-			tassert.Empty(t, expected, "not all expected entries found: %+v", expected)
+			assertEntries(t, payload.Entries, tt.expected)
 		})
 	}
+}
+
+func assertEntries(t *testing.T, entries []Entry, want map[string][]byte) {
+	t.Helper()
+	expected := make(map[string][]byte, len(want))
+	maps.Copy(expected, want)
+
+	tassert.Equal(t, len(entries), len(expected))
+	for _, entry := range entries {
+		value, _ := expected[entry.Key]
+		if (entry.BinaryValue != nil && bytes.Equal(value, entry.BinaryValue)) || (entry.StringValue != "" && bytes.Equal(value, []byte(entry.StringValue))) {
+			delete(expected, entry.Key)
+			continue
+		}
+	}
+	tassert.Empty(t, expected, "not all expected entries found: %+v", expected)
 }
 
 func TestGetSecretByKey(t *testing.T) {

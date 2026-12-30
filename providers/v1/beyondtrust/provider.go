@@ -578,40 +578,46 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		return nil, errors.New(errMissingAuthMethod)
 	}
 
-	// Auth method requirements must stay in sync with loadCredentialsFromConfig.
-	switch {
-	case provider.Auth.APIKey != nil:
-		if err := validateAuthRef(store, "apiKey", provider.Auth.APIKey); err != nil {
-			return nil, err
-		}
-	case provider.Auth.ClientID != nil && provider.Auth.ClientSecret != nil:
-		if err := validateAuthRef(store, "clientId", provider.Auth.ClientID); err != nil {
-			return nil, err
-		}
-		if err := validateAuthRef(store, "clientSecret", provider.Auth.ClientSecret); err != nil {
-			return nil, err
-		}
-	case provider.Auth.ClientID != nil || provider.Auth.ClientSecret != nil:
-		return nil, errors.New(errIncompleteOAuth)
-	default:
-		return nil, errors.New(errMissingAuthMethod)
+	if err := validateAuthMethod(store, provider.Auth); err != nil {
+		return nil, err
 	}
 
+	return validateCertificatePair(store, provider.Auth)
+}
+
+func validateAuthMethod(store esv1.GenericStore, auth *esv1.BeyondtrustAuth) error {
+	// Auth method requirements must stay in sync with loadCredentialsFromConfig.
+	switch {
+	case auth.APIKey != nil:
+		return validateAuthRef(store, "apiKey", auth.APIKey)
+	case auth.ClientID != nil && auth.ClientSecret != nil:
+		if err := validateAuthRef(store, "clientId", auth.ClientID); err != nil {
+			return err
+		}
+		return validateAuthRef(store, "clientSecret", auth.ClientSecret)
+	case auth.ClientID != nil || auth.ClientSecret != nil:
+		return errors.New(errIncompleteOAuth)
+	default:
+		return errors.New(errMissingAuthMethod)
+	}
+}
+
+func validateCertificatePair(store esv1.GenericStore, auth *esv1.BeyondtrustAuth) (admission.Warnings, error) {
 	// loadCertificateFromConfig silently ignores an incomplete certificate pair,
 	// so warn instead of rejecting the store.
 	var warnings admission.Warnings
-	hasCertificate := provider.Auth.Certificate != nil
-	hasCertificateKey := provider.Auth.CertificateKey != nil
+	hasCertificate := auth.Certificate != nil
+	hasCertificateKey := auth.CertificateKey != nil
 	if hasCertificate != hasCertificateKey {
 		warnings = append(warnings, "certificate and certificateKey must both be set for client-certificate authentication; the incomplete pair is ignored")
 	}
 	if hasCertificate {
-		if err := validateAuthRef(store, "certificate", provider.Auth.Certificate); err != nil {
+		if err := validateAuthRef(store, "certificate", auth.Certificate); err != nil {
 			return warnings, err
 		}
 	}
 	if hasCertificateKey {
-		if err := validateAuthRef(store, "certificateKey", provider.Auth.CertificateKey); err != nil {
+		if err := validateAuthRef(store, "certificateKey", auth.CertificateKey); err != nil {
 			return warnings, err
 		}
 	}

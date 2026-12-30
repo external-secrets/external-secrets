@@ -156,12 +156,7 @@ func TestHandleDeletedSecretRecovery(t *testing.T) {
 			if handled != tt.wantHandled {
 				t.Fatalf("handleDeletedSecretRecovery() handled = %v, want %v", handled, tt.wantHandled)
 			}
-			if tt.wantErr == "" && err != nil {
-				t.Fatalf("handleDeletedSecretRecovery() error = %v, want nil", err)
-			}
-			if tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr) {
-				t.Fatalf("handleDeletedSecretRecovery() error = %v, want %q", err, tt.wantErr)
-			}
+			checkRecoveryError(t, err, tt.wantErr)
 			if client.recovered != tt.wantRecovered {
 				t.Fatalf("RecoverDeletedSecret() called = %v, want %v", client.recovered, tt.wantRecovered)
 			}
@@ -169,6 +164,16 @@ func TestHandleDeletedSecretRecovery(t *testing.T) {
 				t.Fatalf("RecoverDeletedSecret() name = %q, want test-secret", client.name)
 			}
 		})
+	}
+}
+
+func checkRecoveryError(t *testing.T, err error, wantErr string) {
+	t.Helper()
+	if wantErr == "" && err != nil {
+		t.Fatalf("handleDeletedSecretRecovery() error = %v, want nil", err)
+	}
+	if wantErr != "" && (err == nil || err.Error() != wantErr) {
+		t.Fatalf("handleDeletedSecretRecovery() error = %v, want %q", err, wantErr)
 	}
 }
 

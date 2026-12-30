@@ -152,127 +152,151 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 	storeSpec := store.GetSpec()
 	akeylessSpec := storeSpec.Provider.Akeyless
 
-	akeylessGWApiURL := akeylessSpec.AkeylessGWApiURL
-
-	if akeylessGWApiURL != nil && *akeylessGWApiURL != "" {
-		parsedURL, err := url.Parse(*akeylessGWApiURL)
-		if err != nil {
-			return nil, errors.New(errInvalidAkeylessURL)
-		}
-
-		if parsedURL.Host == "" {
-			return nil, errors.New(errInvalidAkeylessURL)
-		}
+	if err := validateGWApiURL(akeylessSpec.AkeylessGWApiURL); err != nil {
+		return nil, err
 	}
 	if akeylessSpec.Auth.KubernetesAuth != nil && akeylessSpec.Auth.JWTAuth != nil {
 		return nil, errors.New(errMultipleAkeylessAuthMethods)
 	}
 
 	if akeylessSpec.Auth.KubernetesAuth != nil {
-		if akeylessSpec.Auth.KubernetesAuth.ServiceAccountRef != nil {
-			if err := esutils.ValidateReferentServiceAccountSelector(store, *akeylessSpec.Auth.KubernetesAuth.ServiceAccountRef); err != nil {
-				return nil, fmt.Errorf(errInvalidKubeSA, err)
-			}
-		}
-		if akeylessSpec.Auth.KubernetesAuth.SecretRef != nil {
-			err := esutils.ValidateSecretSelector(store, *akeylessSpec.Auth.KubernetesAuth.SecretRef)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		if akeylessSpec.Auth.KubernetesAuth.AccessID == "" {
-			return nil, errors.New("missing kubernetes auth-method access-id")
-		}
-
-		if akeylessSpec.Auth.KubernetesAuth.K8sConfName == "" {
-			return nil, errors.New("missing kubernetes config name")
-		}
-		return nil, nil
+		return nil, validateKubernetesAuth(store, akeylessSpec.Auth.KubernetesAuth)
 	}
 
 	if akeylessSpec.Auth.JWTAuth != nil {
-		jwtAuth := akeylessSpec.Auth.JWTAuth
-		if jwtAuth.AccessID == "" {
-			return nil, errors.New(errMissingJWTAccessID)
-		}
-		hasSecret := jwtAuth.SecretRef != nil
-		hasSA := jwtAuth.ServiceAccountRef != nil
-		switch {
-		case hasSecret && hasSA:
-			return nil, errors.New(errJWTAuthBothTokenSources)
-		case !hasSecret && !hasSA:
-			return nil, errors.New(errJWTAuthTokenSource)
-		case hasSecret:
-			if jwtAuth.SecretRef.Name == "" {
-				return nil, errors.New(errJWTAuthMissingSecretName)
-			}
-			if err := esutils.ValidateReferentSecretSelector(store, *jwtAuth.SecretRef); err != nil {
-				return nil, fmt.Errorf("invalid Auth.JWTAuth.SecretRef: %w", err)
-			}
-		case hasSA:
-			if jwtAuth.ServiceAccountRef.Name == "" {
-				return nil, errors.New(errJWTAuthMissingSAName)
-			}
-			if err := esutils.ValidateReferentServiceAccountSelector(store, *jwtAuth.ServiceAccountRef); err != nil {
-				return nil, fmt.Errorf("invalid Auth.JWTAuth.ServiceAccountRef: %w", err)
-			}
-			if len(jwtAuth.ServiceAccountRef.Audiences) == 0 {
-				return nil, errors.New(errJWTAuthMissingAudiences)
-			}
-		}
-		if jwtAuth.ExpirationSeconds != nil {
-			if !hasSA {
-				return nil, errors.New(errJWTAuthExpirationWithoutSA)
-			}
-			if *jwtAuth.ExpirationSeconds < defaultJWTTokenTTL {
-				return nil, fmt.Errorf("Auth.JWTAuth.ExpirationSeconds must be at least %d", defaultJWTTokenTTL)
-			}
-		}
-		var warnings admission.Warnings
-		if akeylessSpec.Auth.SecretRef.AccessID.Name != "" {
-			warnings = append(warnings, warnJWTAuthIgnoresSecretRef)
-		}
-		if akeylessSpec.Auth.ServiceAccountRef != nil {
-			warnings = append(warnings, warnJWTAuthIgnoresSA)
-		}
-		return warnings, nil
+		return validateJWTAuth(store, akeylessSpec.Auth)
 	}
 
-	accessID := akeylessSpec.Auth.SecretRef.AccessID
+	return nil, validateSecretRefAuth(store, akeylessSpec.Auth)
+}
+
+func validateGWApiURL(akeylessGWApiURL *string) error {
+	if akeylessGWApiURL != nil && *akeylessGWApiURL != "" {
+		parsedURL, err := url.Parse(*akeylessGWApiURL)
+		if err != nil {
+			return errors.New(errInvalidAkeylessURL)
+		}
+
+		if parsedURL.Host == "" {
+			return errors.New(errInvalidAkeylessURL)
+		}
+	}
+	return nil
+}
+
+func validateKubernetesAuth(store esv1.GenericStore, k8sAuth *esv1.AkeylessKubernetesAuth) error {
+	if k8sAuth.ServiceAccountRef != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *k8sAuth.ServiceAccountRef); err != nil {
+			return fmt.Errorf(errInvalidKubeSA, err)
+		}
+	}
+	if k8sAuth.SecretRef != nil {
+		err := esutils.ValidateSecretSelector(store, *k8sAuth.SecretRef)
+		if err != nil {
+			return err
+		}
+	}
+
+	if k8sAuth.AccessID == "" {
+		return errors.New("missing kubernetes auth-method access-id")
+	}
+
+	if k8sAuth.K8sConfName == "" {
+		return errors.New("missing kubernetes config name")
+	}
+	return nil
+}
+
+func validateJWTAuth(store esv1.GenericStore, auth *esv1.AkeylessAuth) (admission.Warnings, error) {
+	jwtAuth := auth.JWTAuth
+	if jwtAuth.AccessID == "" {
+		return nil, errors.New(errMissingJWTAccessID)
+	}
+	if err := validateJWTAuthTokenSource(store, jwtAuth); err != nil {
+		return nil, err
+	}
+	if jwtAuth.ExpirationSeconds != nil {
+		if jwtAuth.ServiceAccountRef == nil {
+			return nil, errors.New(errJWTAuthExpirationWithoutSA)
+		}
+		if *jwtAuth.ExpirationSeconds < defaultJWTTokenTTL {
+			return nil, fmt.Errorf("Auth.JWTAuth.ExpirationSeconds must be at least %d", defaultJWTTokenTTL)
+		}
+	}
+	var warnings admission.Warnings
+	if auth.SecretRef.AccessID.Name != "" {
+		warnings = append(warnings, warnJWTAuthIgnoresSecretRef)
+	}
+	if auth.ServiceAccountRef != nil {
+		warnings = append(warnings, warnJWTAuthIgnoresSA)
+	}
+	return warnings, nil
+}
+
+func validateJWTAuthTokenSource(store esv1.GenericStore, jwtAuth *esv1.AkeylessJWTAuth) error {
+	hasSecret := jwtAuth.SecretRef != nil
+	hasSA := jwtAuth.ServiceAccountRef != nil
+	switch {
+	case hasSecret && hasSA:
+		return errors.New(errJWTAuthBothTokenSources)
+	case !hasSecret && !hasSA:
+		return errors.New(errJWTAuthTokenSource)
+	case hasSecret:
+		if jwtAuth.SecretRef.Name == "" {
+			return errors.New(errJWTAuthMissingSecretName)
+		}
+		if err := esutils.ValidateReferentSecretSelector(store, *jwtAuth.SecretRef); err != nil {
+			return fmt.Errorf("invalid Auth.JWTAuth.SecretRef: %w", err)
+		}
+	case hasSA:
+		if jwtAuth.ServiceAccountRef.Name == "" {
+			return errors.New(errJWTAuthMissingSAName)
+		}
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *jwtAuth.ServiceAccountRef); err != nil {
+			return fmt.Errorf("invalid Auth.JWTAuth.ServiceAccountRef: %w", err)
+		}
+		if len(jwtAuth.ServiceAccountRef.Audiences) == 0 {
+			return errors.New(errJWTAuthMissingAudiences)
+		}
+	}
+	return nil
+}
+
+func validateSecretRefAuth(store esv1.GenericStore, auth *esv1.AkeylessAuth) error {
+	accessID := auth.SecretRef.AccessID
 	err := esutils.ValidateSecretSelector(store, accessID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if accessID.Name == "" {
-		return nil, errors.New(errInvalidAkeylessAccessIDName)
+		return errors.New(errInvalidAkeylessAccessIDName)
 	}
 
 	if accessID.Key == "" {
-		return nil, errors.New(errInvalidAkeylessAccessIDKey)
+		return errors.New(errInvalidAkeylessAccessIDKey)
 	}
 
-	accessType := akeylessSpec.Auth.SecretRef.AccessType
+	accessType := auth.SecretRef.AccessType
 	err = esutils.ValidateSecretSelector(store, accessType)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	accessTypeParam := akeylessSpec.Auth.SecretRef.AccessTypeParam
+	accessTypeParam := auth.SecretRef.AccessTypeParam
 	if accessTypeParam.Name != "" {
 		if err := esutils.ValidateSecretSelector(store, accessTypeParam); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	if akeylessSpec.Auth.ServiceAccountRef != nil {
-		if err := esutils.ValidateReferentServiceAccountSelector(store, *akeylessSpec.Auth.ServiceAccountRef); err != nil {
-			return nil, fmt.Errorf("invalid Auth.ServiceAccountRef: %w", err)
+	if auth.ServiceAccountRef != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *auth.ServiceAccountRef); err != nil {
+			return fmt.Errorf("invalid Auth.ServiceAccountRef: %w", err)
 		}
 	}
 
-	return nil, nil
+	return nil
 }
 
 func newClient(ctx context.Context, store esv1.GenericStore, kube client.Client, corev1 typedcorev1.CoreV1Interface, namespace string) (esv1.SecretsClient, error) {

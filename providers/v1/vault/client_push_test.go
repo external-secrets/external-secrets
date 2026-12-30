@@ -333,21 +333,26 @@ func TestDeleteSecret(t *testing.T) {
 				store:   tc.args.store,
 			}
 			err := client.DeleteSecret(context.Background(), ref)
-
-			// Error nil XOR tc.want.err nil
-			if ((err == nil) || (tc.want.err == nil)) && !((err == nil) && (tc.want.err == nil)) {
-				t.Errorf("\nTesting DeleteSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error: %v", name, tc.reason, tc.want.err, err)
-			}
-
-			// if errors are the same type but their contents do not match
-			if err != nil && tc.want.err != nil {
-				if !strings.Contains(err.Error(), tc.want.err.Error()) {
-					t.Errorf("\nTesting DeleteSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error got nil", name, tc.reason, tc.want.err)
-				}
-			}
+			checkErrorContains(t, "DeleteSecret", name, tc.reason, err, tc.want.err)
 		})
 	}
 }
+
+func checkErrorContains(t *testing.T, op, name, reason string, err, wantErr error) {
+	t.Helper()
+	// Error nil XOR wantErr nil
+	if ((err == nil) || (wantErr == nil)) && !((err == nil) && (wantErr == nil)) {
+		t.Errorf("\nTesting %s:\nName: %v\nReason: %v\nWant error: %v\nGot error: %v", op, name, reason, wantErr, err)
+	}
+
+	// if errors are the same type but their contents do not match
+	if err != nil && wantErr != nil {
+		if !strings.Contains(err.Error(), wantErr.Error()) {
+			t.Errorf("\nTesting %s:\nName: %v\nReason: %v\nWant error: %v\nGot error got nil", op, name, reason, wantErr)
+		}
+	}
+}
+
 func TestPushSecret(t *testing.T) {
 	secretKey := "secret-key"
 	noPermission := errors.New("no permission")
@@ -1029,25 +1034,11 @@ func TestPushSecret(t *testing.T) {
 				s = &corev1.Secret{Data: map[string][]byte{secretKey: val}}
 			}
 			err := client.PushSecret(context.Background(), s, data)
-
-			// Error nil XOR tc.want.err nil
-			if ((err == nil) || (tc.want.err == nil)) && !((err == nil) && (tc.want.err == nil)) {
-				t.Errorf("\nTesting SetSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error: %v", name, tc.reason, tc.want.err, err)
-			}
-
-			// if errors are the same type but their contents do not match
-			if err != nil && tc.want.err != nil {
-				if !strings.Contains(err.Error(), tc.want.err.Error()) {
-					t.Errorf("\nTesting SetSecret:\nName: %v\nReason: %v\nWant error: %v\nGot error got nil", name, tc.reason, tc.want.err)
-				}
-			}
+			checkErrorContains(t, "SetSecret", name, tc.reason, err, tc.want.err)
 
 			// Security regression: ensure error messages don't leak secret data
-			if err != nil && tc.value != nil {
-				secretData := string(tc.value)
-				if strings.Contains(err.Error(), secretData) {
-					t.Errorf("\nSECURITY REGRESSION: Error message contains secret data!\nName: %v\nSecret data: %v\nError: %v", name, secretData, err)
-				}
+			if err != nil && tc.value != nil && strings.Contains(err.Error(), string(tc.value)) {
+				t.Errorf("\nSECURITY REGRESSION: Error message contains secret data!\nName: %v\nSecret data: %v\nError: %v", name, string(tc.value), err)
 			}
 		})
 	}

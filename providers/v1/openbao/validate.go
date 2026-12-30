@@ -51,40 +51,56 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		return nil, errors.New(errInvalidOpenBaoProv)
 	}
 	if baoProvider.Auth != nil {
-		auth := baoProvider.Auth
-		if auth.AppRole != nil {
-			if auth.AppRole.RoleRef != nil {
-				if err := esutils.ValidateReferentSecretSelector(store, *auth.AppRole.RoleRef); err != nil {
-					return nil, fmt.Errorf(errInvalidRef, "Auth.AppRole.RoleRef", err)
-				}
-			}
-			if err := esutils.ValidateReferentSecretSelector(store, auth.AppRole.SecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidRef, "Auth.AppRole.SecretRef", err)
-			}
-		}
-		if auth.TokenSecretRef != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, *auth.TokenSecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidRef, "Auth.TokenSecretRef", err)
-			}
-		}
-		if auth.UserPass != nil {
-			if err := esutils.ValidateReferentSecretSelector(store, auth.UserPass.SecretRef); err != nil {
-				return nil, fmt.Errorf(errInvalidRef, "Auth.UserPass.SecretRef", err)
-			}
-		}
-		if auth.Kubernetes != nil {
-			if auth.Kubernetes.SecretRef != nil {
-				if err := esutils.ValidateReferentSecretSelector(store, *auth.Kubernetes.SecretRef); err != nil {
-					return nil, fmt.Errorf(errInvalidRef, "Auth.Kubernetes.SecretRef", err)
-				}
-			}
-			if auth.Kubernetes.ServiceAccountRef != nil {
-				if err := esutils.ValidateReferentServiceAccountSelector(store, *auth.Kubernetes.ServiceAccountRef); err != nil {
-					return nil, fmt.Errorf(errInvalidRef, "Auth.Kubernetes.ServiceAccountRef", err)
-				}
-			}
-		}
+		return nil, validateAuth(store, baoProvider.Auth)
 	}
 
 	return nil, nil
+}
+
+func validateAuth(store esv1.GenericStore, auth *esv1.OpenBaoAuth) error {
+	if auth.AppRole != nil {
+		if err := validateAppRoleAuth(store, auth.AppRole); err != nil {
+			return err
+		}
+	}
+	if auth.TokenSecretRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *auth.TokenSecretRef); err != nil {
+			return fmt.Errorf(errInvalidRef, "Auth.TokenSecretRef", err)
+		}
+	}
+	if auth.UserPass != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, auth.UserPass.SecretRef); err != nil {
+			return fmt.Errorf(errInvalidRef, "Auth.UserPass.SecretRef", err)
+		}
+	}
+	if auth.Kubernetes != nil {
+		return validateKubernetesAuth(store, auth.Kubernetes)
+	}
+	return nil
+}
+
+func validateAppRoleAuth(store esv1.GenericStore, appRole *esv1.OpenBaoAppRole) error {
+	if appRole.RoleRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *appRole.RoleRef); err != nil {
+			return fmt.Errorf(errInvalidRef, "Auth.AppRole.RoleRef", err)
+		}
+	}
+	if err := esutils.ValidateReferentSecretSelector(store, appRole.SecretRef); err != nil {
+		return fmt.Errorf(errInvalidRef, "Auth.AppRole.SecretRef", err)
+	}
+	return nil
+}
+
+func validateKubernetesAuth(store esv1.GenericStore, kubernetes *esv1.OpenBaoKubernetesAuth) error {
+	if kubernetes.SecretRef != nil {
+		if err := esutils.ValidateReferentSecretSelector(store, *kubernetes.SecretRef); err != nil {
+			return fmt.Errorf(errInvalidRef, "Auth.Kubernetes.SecretRef", err)
+		}
+	}
+	if kubernetes.ServiceAccountRef != nil {
+		if err := esutils.ValidateReferentServiceAccountSelector(store, *kubernetes.ServiceAccountRef); err != nil {
+			return fmt.Errorf(errInvalidRef, "Auth.Kubernetes.ServiceAccountRef", err)
+		}
+	}
+	return nil
 }

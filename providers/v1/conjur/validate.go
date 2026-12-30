@@ -44,49 +44,23 @@ func (p *Provider) ValidateStore(store esv1.GenericStore) (admission.Warnings, e
 		return nil, err
 	}
 
-	if prov.Auth.APIKey != nil {
-		err := validateAPIKeyStore(store, *prov.Auth.APIKey)
-		if err != nil {
-			return nil, err
-		}
+	// validateAuthCount left exactly one method set.
+	switch {
+	case prov.Auth.APIKey != nil:
+		err = validateAPIKeyStore(store, *prov.Auth.APIKey)
+	case prov.Auth.Jwt != nil:
+		err = validateJWTStore(store, *prov.Auth.Jwt)
+	case prov.Auth.Cert != nil:
+		err = validateCertStore(store, *prov.Auth.Cert)
+	case prov.Auth.IAM != nil:
+		err = validateIAMStore(store, prov.URL, *prov.Auth.IAM)
+	case prov.Auth.Azure != nil:
+		err = validateAzureStore(store, *prov.Auth.Azure)
+	case prov.Auth.GCP != nil:
+		err = validateGCPStore(store, *prov.Auth.GCP)
 	}
 
-	if prov.Auth.Jwt != nil {
-		err := validateJWTStore(store, *prov.Auth.Jwt)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if prov.Auth.Cert != nil {
-		err := validateCertStore(store, *prov.Auth.Cert)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if prov.Auth.IAM != nil {
-		err := validateIAMStore(store, prov.URL, *prov.Auth.IAM)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if prov.Auth.Azure != nil {
-		err := validateAzureStore(store, *prov.Auth.Azure)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if prov.Auth.GCP != nil {
-		err := validateGCPStore(store, *prov.Auth.GCP)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return nil, nil
+	return nil, err
 }
 
 func validateAuthCount(auth esv1.ConjurAuth) error {

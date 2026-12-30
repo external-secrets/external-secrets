@@ -64,25 +64,7 @@ func buildDB(f *fakeSecretAPI) *fakeSecretAPI {
 			secret.path = "/"
 		}
 
-		sort.Slice(secret.versions, func(i, j int) bool {
-			return secret.versions[i].revision < secret.versions[j].revision
-		})
-
-		for index, version := range secret.versions {
-			if version.revision != index+1 {
-				panic("bad revision number in fixtures")
-			}
-
-			if version.status == "" {
-				version.status = "enabled"
-			}
-		}
-
-		for _, version := range secret.versions {
-			if len(version.data) == 0 && !version.dontFillData {
-				version.data = fmt.Appendf(nil, "some data for secret %s version %d: %s", secret.id, version.revision, uuid.NewString())
-			}
-		}
+		buildVersions(secret)
 
 		if secret.status == "" {
 			secret.status = "ready"
@@ -93,6 +75,28 @@ func buildDB(f *fakeSecretAPI) *fakeSecretAPI {
 	}
 
 	return f
+}
+
+func buildVersions(secret *fakeSecret) {
+	sort.Slice(secret.versions, func(i, j int) bool {
+		return secret.versions[i].revision < secret.versions[j].revision
+	})
+
+	for index, version := range secret.versions {
+		if version.revision != index+1 {
+			panic("bad revision number in fixtures")
+		}
+
+		if version.status == "" {
+			version.status = "enabled"
+		}
+	}
+
+	for _, version := range secret.versions {
+		if len(version.data) == 0 && !version.dontFillData {
+			version.data = fmt.Appendf(nil, "some data for secret %s version %d: %s", secret.id, version.revision, uuid.NewString())
+		}
+	}
 }
 
 func (s *fakeSecret) getVersion(revision string) (*fakeSecretVersion, bool) {

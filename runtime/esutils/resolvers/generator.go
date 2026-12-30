@@ -79,26 +79,9 @@ func getGenerator(ctx context.Context, cl client.Client, scheme *runtime.Scheme,
 	// ClusterGenerator is a special case because it's a cluster-scoped resource
 	// to use it, we create a "virtual" namespaced generator for the current namespace, as if one existed in the API
 	if gvk.Kind == genv1alpha1.ClusterGeneratorKind {
-		clusterGenerator := obj.(*genv1alpha1.ClusterGenerator)
-
-		// get the cluster generator resource from the API
-		// NOTE: it's important that we use the structured client so we use the cache
-		err = cl.Get(ctx, client.ObjectKey{Name: generatorRef.Name}, clusterGenerator)
+		obj, generator, err = getVirtualGenerator(ctx, cl, generatorRef.Name, obj.(*genv1alpha1.ClusterGenerator))
 		if err != nil {
 			return nil, nil, err
-		}
-
-		// convert the cluster generator to a virtual namespaced generator object
-		obj, err = clusterGeneratorToVirtual(clusterGenerator)
-		if err != nil {
-			return nil, nil, reconcile.TerminalError(fmt.Errorf("invalid ClusterGenerator: %w", err))
-		}
-
-		// get the generator interface
-		var ok bool
-		generator, ok = genv1alpha1.GetGeneratorByName(string(clusterGenerator.Spec.Kind))
-		if !ok {
-			return nil, nil, reconcile.TerminalError(fmt.Errorf("ClusterGenerator has unknown kind %s", clusterGenerator.Spec.Kind))
 		}
 	} else {
 		// get the generator resource from the API
@@ -137,161 +120,251 @@ func getGenerator(ctx context.Context, cl client.Client, scheme *runtime.Scheme,
 	return generator, &apiextensions.JSON{Raw: jsonObj}, nil
 }
 
+func getVirtualGenerator(ctx context.Context, cl client.Client, name string, clusterGenerator *genv1alpha1.ClusterGenerator) (client.Object, genv1alpha1.Generator, error) {
+	// get the cluster generator resource from the API
+	// NOTE: it's important that we use the structured client so we use the cache
+	err := cl.Get(ctx, client.ObjectKey{Name: name}, clusterGenerator)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// convert the cluster generator to a virtual namespaced generator object
+	obj, err := clusterGeneratorToVirtual(clusterGenerator)
+	if err != nil {
+		return nil, nil, reconcile.TerminalError(fmt.Errorf("invalid ClusterGenerator: %w", err))
+	}
+
+	// get the generator interface
+	generator, ok := genv1alpha1.GetGeneratorByName(string(clusterGenerator.Spec.Kind))
+	if !ok {
+		return nil, nil, reconcile.TerminalError(fmt.Errorf("ClusterGenerator has unknown kind %s", clusterGenerator.Spec.Kind))
+	}
+	return obj, generator, nil
+}
+
 // clusterGeneratorToVirtual converts a ClusterGenerator to a "virtual" namespaced generator that doesn't actually exist in the API.
 func clusterGeneratorToVirtual(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
 	switch gen.Spec.Kind {
 	case genv1alpha1.GeneratorKindACRAccessToken:
-		if gen.Spec.Generator.ACRAccessTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, ACRAccessTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.ACRAccessToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.ACRAccessTokenKind,
-			Spec:       *gen.Spec.Generator.ACRAccessTokenSpec,
-		}, nil
+		return virtualACRAccessToken(gen)
 	case genv1alpha1.GeneratorKindBeyondtrustWorkloadCredentialsDynamicSecret:
-		if gen.Spec.Generator.BeyondtrustWorkloadCredentialsDynamicSecretSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, BeyondtrustWorkloadCredentialsDynamicSecretSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.BeyondtrustWorkloadCredentialsDynamicSecret{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.BeyondtrustWorkloadCredentialsDynamicSecretKind,
-			Spec:       *gen.Spec.Generator.BeyondtrustWorkloadCredentialsDynamicSecretSpec,
-		}, nil
+		return virtualBeyondtrustWorkloadCredentialsDynamicSecret(gen)
 	case genv1alpha1.GeneratorKindCloudsmithAccessToken:
-		if gen.Spec.Generator.CloudsmithAccessTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, CloudsmithAccessTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.CloudsmithAccessToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.CloudsmithAccessTokenKind,
-			Spec:       *gen.Spec.Generator.CloudsmithAccessTokenSpec,
-		}, nil
+		return virtualCloudsmithAccessToken(gen)
 	case genv1alpha1.GeneratorKindECRAuthorizationToken:
-		if gen.Spec.Generator.ECRAuthorizationTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, ECRAuthorizationTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.ECRAuthorizationToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.ECRAuthorizationTokenKind,
-			Spec:       *gen.Spec.Generator.ECRAuthorizationTokenSpec,
-		}, nil
+		return virtualECRAuthorizationToken(gen)
 	case genv1alpha1.GeneratorKindFake:
-		if gen.Spec.Generator.FakeSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, FakeSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.Fake{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.FakeKind,
-			Spec:       *gen.Spec.Generator.FakeSpec,
-		}, nil
+		return virtualFake(gen)
 	case genv1alpha1.GeneratorKindGCRAccessToken:
-		if gen.Spec.Generator.GCRAccessTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, GCRAccessTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.GCRAccessToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.GCRAccessTokenKind,
-			Spec:       *gen.Spec.Generator.GCRAccessTokenSpec,
-		}, nil
+		return virtualGCRAccessToken(gen)
 	case genv1alpha1.GeneratorKindGithubAccessToken:
-		if gen.Spec.Generator.GithubAccessTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, GithubAccessTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.GithubAccessToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.GithubAccessTokenKind,
-			Spec:       *gen.Spec.Generator.GithubAccessTokenSpec,
-		}, nil
+		return virtualGithubAccessToken(gen)
 	case genv1alpha1.GeneratorKindGitlabDeployToken:
-		if gen.Spec.Generator.GitlabDeployTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, GitlabDeployTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.GitlabDeployToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.GitlabDeployTokenKind,
-			Spec:       *gen.Spec.Generator.GitlabDeployTokenSpec,
-		}, nil
+		return virtualGitlabDeployToken(gen)
 	case genv1alpha1.GeneratorKindQuayAccessToken:
-		if gen.Spec.Generator.QuayAccessTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, QuayAccessTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.QuayAccessToken{
-			Spec: *gen.Spec.Generator.QuayAccessTokenSpec,
-		}, nil
+		return virtualQuayAccessToken(gen)
 	case genv1alpha1.GeneratorKindPassword:
-		if gen.Spec.Generator.PasswordSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, PasswordSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.Password{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.PasswordKind,
-			Spec:       *gen.Spec.Generator.PasswordSpec,
-		}, nil
+		return virtualPassword(gen)
 	case genv1alpha1.GeneratorKindSSHKey:
-		if gen.Spec.Generator.SSHKeySpec == nil {
-			return nil, fmt.Errorf("when kind is %s, SSHKeySpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.SSHKey{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.SSHKeyKind,
-			Spec:       *gen.Spec.Generator.SSHKeySpec,
-		}, nil
+		return virtualSSHKey(gen)
 	case genv1alpha1.GeneratorKindSTSSessionToken:
-		if gen.Spec.Generator.STSSessionTokenSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, STSSessionTokenSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.STSSessionToken{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.STSSessionTokenKind,
-			Spec:       *gen.Spec.Generator.STSSessionTokenSpec,
-		}, nil
+		return virtualSTSSessionToken(gen)
 	case genv1alpha1.GeneratorKindUUID:
-		if gen.Spec.Generator.UUIDSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, UUIDSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.UUID{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.UUIDKind,
-			Spec:       *gen.Spec.Generator.UUIDSpec,
-		}, nil
+		return virtualUUID(gen)
 	case genv1alpha1.GeneratorKindVaultDynamicSecret:
-		if gen.Spec.Generator.VaultDynamicSecretSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, VaultDynamicSecretSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.VaultDynamicSecret{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.VaultDynamicSecretKind,
-			Spec:       *gen.Spec.Generator.VaultDynamicSecretSpec,
-		}, nil
+		return virtualVaultDynamicSecret(gen)
 	case genv1alpha1.GeneratorKindWebhook:
-		if gen.Spec.Generator.WebhookSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, WebhookSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.Webhook{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.WebhookKind,
-			Spec:       *gen.Spec.Generator.WebhookSpec,
-		}, nil
+		return virtualWebhook(gen)
 	case genv1alpha1.GeneratorKindGrafana:
-		if gen.Spec.Generator.GrafanaSpec == nil {
-			return nil, fmt.Errorf("when kind is %s, GrafanaSpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.Grafana{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.GrafanaKind,
-			Spec:       *gen.Spec.Generator.GrafanaSpec,
-		}, nil
+		return virtualGrafana(gen)
 	case genv1alpha1.GeneratorKindMFA:
-		if gen.Spec.Generator.MFASpec == nil {
-			return nil, fmt.Errorf("when kind is %s, MFASpec must be set", gen.Spec.Kind)
-		}
-		return &genv1alpha1.MFA{
-			APIVersion: genv1alpha1.SchemeGroupVersion.String(),
-			Kind:       genv1alpha1.MFAKind,
-			Spec:       *gen.Spec.Generator.MFASpec,
-		}, nil
+		return virtualMFA(gen)
 	default:
 		return nil, fmt.Errorf("unknown kind %s", gen.Spec.Kind)
 	}
+}
+
+func virtualACRAccessToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.ACRAccessTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, ACRAccessTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.ACRAccessToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.ACRAccessTokenKind,
+		Spec:       *gen.Spec.Generator.ACRAccessTokenSpec,
+	}, nil
+}
+
+func virtualBeyondtrustWorkloadCredentialsDynamicSecret(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.BeyondtrustWorkloadCredentialsDynamicSecretSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, BeyondtrustWorkloadCredentialsDynamicSecretSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.BeyondtrustWorkloadCredentialsDynamicSecret{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.BeyondtrustWorkloadCredentialsDynamicSecretKind,
+		Spec:       *gen.Spec.Generator.BeyondtrustWorkloadCredentialsDynamicSecretSpec,
+	}, nil
+}
+
+func virtualCloudsmithAccessToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.CloudsmithAccessTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, CloudsmithAccessTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.CloudsmithAccessToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.CloudsmithAccessTokenKind,
+		Spec:       *gen.Spec.Generator.CloudsmithAccessTokenSpec,
+	}, nil
+}
+
+func virtualECRAuthorizationToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.ECRAuthorizationTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, ECRAuthorizationTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.ECRAuthorizationToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.ECRAuthorizationTokenKind,
+		Spec:       *gen.Spec.Generator.ECRAuthorizationTokenSpec,
+	}, nil
+}
+
+func virtualFake(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.FakeSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, FakeSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.Fake{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.FakeKind,
+		Spec:       *gen.Spec.Generator.FakeSpec,
+	}, nil
+}
+
+func virtualGCRAccessToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.GCRAccessTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, GCRAccessTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.GCRAccessToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.GCRAccessTokenKind,
+		Spec:       *gen.Spec.Generator.GCRAccessTokenSpec,
+	}, nil
+}
+
+func virtualGithubAccessToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.GithubAccessTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, GithubAccessTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.GithubAccessToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.GithubAccessTokenKind,
+		Spec:       *gen.Spec.Generator.GithubAccessTokenSpec,
+	}, nil
+}
+
+func virtualGitlabDeployToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.GitlabDeployTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, GitlabDeployTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.GitlabDeployToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.GitlabDeployTokenKind,
+		Spec:       *gen.Spec.Generator.GitlabDeployTokenSpec,
+	}, nil
+}
+
+func virtualQuayAccessToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.QuayAccessTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, QuayAccessTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.QuayAccessToken{
+		Spec: *gen.Spec.Generator.QuayAccessTokenSpec,
+	}, nil
+}
+
+func virtualPassword(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.PasswordSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, PasswordSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.Password{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.PasswordKind,
+		Spec:       *gen.Spec.Generator.PasswordSpec,
+	}, nil
+}
+
+func virtualSSHKey(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.SSHKeySpec == nil {
+		return nil, fmt.Errorf("when kind is %s, SSHKeySpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.SSHKey{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.SSHKeyKind,
+		Spec:       *gen.Spec.Generator.SSHKeySpec,
+	}, nil
+}
+
+func virtualSTSSessionToken(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.STSSessionTokenSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, STSSessionTokenSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.STSSessionToken{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.STSSessionTokenKind,
+		Spec:       *gen.Spec.Generator.STSSessionTokenSpec,
+	}, nil
+}
+
+func virtualUUID(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.UUIDSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, UUIDSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.UUID{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.UUIDKind,
+		Spec:       *gen.Spec.Generator.UUIDSpec,
+	}, nil
+}
+
+func virtualVaultDynamicSecret(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.VaultDynamicSecretSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, VaultDynamicSecretSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.VaultDynamicSecret{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.VaultDynamicSecretKind,
+		Spec:       *gen.Spec.Generator.VaultDynamicSecretSpec,
+	}, nil
+}
+
+func virtualWebhook(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.WebhookSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, WebhookSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.Webhook{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.WebhookKind,
+		Spec:       *gen.Spec.Generator.WebhookSpec,
+	}, nil
+}
+
+func virtualGrafana(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.GrafanaSpec == nil {
+		return nil, fmt.Errorf("when kind is %s, GrafanaSpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.Grafana{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.GrafanaKind,
+		Spec:       *gen.Spec.Generator.GrafanaSpec,
+	}, nil
+}
+
+func virtualMFA(gen *genv1alpha1.ClusterGenerator) (client.Object, error) {
+	if gen.Spec.Generator.MFASpec == nil {
+		return nil, fmt.Errorf("when kind is %s, MFASpec must be set", gen.Spec.Kind)
+	}
+	return &genv1alpha1.MFA{
+		APIVersion: genv1alpha1.SchemeGroupVersion.String(),
+		Kind:       genv1alpha1.MFAKind,
+		Spec:       *gen.Spec.Generator.MFASpec,
+	}, nil
 }

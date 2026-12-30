@@ -75,26 +75,19 @@ func (c *client) requestTokenWithIamAuth(
 
 	var credsProvider aws.CredentialsProvider
 	var err error
-	if jwtAuth != nil { // use credentials from a sa explicitly defined and referenced. Highest preference is given to this method/configuration.
+	switch {
+	case jwtAuth != nil: // use credentials from a sa explicitly defined and referenced. Highest preference is given to this method/configuration.
 		credsProvider, err = vaultiamauth.CredsFromServiceAccount(ctx, *iamAuth, regionAWS, isClusterKind, k, n, jwtProvider)
-		if err != nil {
-			return err
-		}
-	} else if secretRefAuth != nil { // if jwtAuth is not defined, check if secretRef is defined. Second preference.
+	case secretRefAuth != nil: // if jwtAuth is not defined, check if secretRef is defined. Second preference.
 		logger.V(1).Info("using credentials from secretRef")
 		credsProvider, err = vaultiamauth.CredsFromSecretRef(ctx, *iamAuth, c.storeKind, k, n)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Neither of jwtAuth or secretRefAuth defined. Last preference.
-	// Default to controller pod's identity
-	if jwtAuth == nil && secretRefAuth == nil {
+	default:
+		// Neither of jwtAuth or secretRefAuth defined. Last preference.
+		// Default to controller pod's identity
 		credsProvider, err = c.getControllerPodCredentials(ctx, regionAWS, k, jwtProvider)
-		if err != nil {
-			return err
-		}
+	}
+	if err != nil {
+		return err
 	}
 
 	var loadCfgOpts []func(*config.LoadOptions) error
@@ -140,14 +133,11 @@ func (c *client) requestTokenWithIamAuth(
 			authaws.WithMountPath(awsAuthMountPath),
 			authaws.WithIAMServerIDHeader(iamAuth.VaultAWSIAMServerID),
 		)
-		if err != nil {
-			return err
-		}
 	} else {
 		awsAuthClient, err = authaws.NewAWSAuth(authaws.WithRegion(regionAWS), authaws.WithIAMAuth(), authaws.WithRole(iamAuth.Role), authaws.WithMountPath(awsAuthMountPath))
-		if err != nil {
-			return err
-		}
+	}
+	if err != nil {
+		return err
 	}
 
 	_, err = c.auth.Login(ctx, awsAuthClient)

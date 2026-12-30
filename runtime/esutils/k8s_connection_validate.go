@@ -85,32 +85,37 @@ func ValidateKubernetesConnection(store esv1.GenericStore, server esv1.Kubernete
 		server.CAProvider.Namespace != nil {
 		return warnings, errors.New("CAProvider.namespace must be empty with SecretStore")
 	}
-	if auth != nil && auth.Cert != nil {
+	if auth == nil {
+		return warnings, nil
+	}
+	return warnings, validateKubernetesAuth(store, auth)
+}
+
+func validateKubernetesAuth(store esv1.GenericStore, auth *esv1.KubernetesAuth) error {
+	if auth.Cert != nil {
 		if auth.Cert.ClientCert.Name == "" {
-			return warnings, errors.New("ClientCert.Name cannot be empty")
+			return errors.New("ClientCert.Name cannot be empty")
 		}
 		if auth.Cert.ClientCert.Key == "" {
-			return warnings, errors.New("ClientCert.Key cannot be empty")
+			return errors.New("ClientCert.Key cannot be empty")
 		}
 		if err := ValidateSecretSelector(store, auth.Cert.ClientCert); err != nil {
-			return warnings, err
+			return err
 		}
 	}
-	if auth != nil && auth.Token != nil {
+	if auth.Token != nil {
 		if auth.Token.BearerToken.Name == "" {
-			return warnings, errors.New("BearerToken.Name cannot be empty")
+			return errors.New("BearerToken.Name cannot be empty")
 		}
 		if auth.Token.BearerToken.Key == "" {
-			return warnings, errors.New("BearerToken.Key cannot be empty")
+			return errors.New("BearerToken.Key cannot be empty")
 		}
 		if err := ValidateSecretSelector(store, auth.Token.BearerToken); err != nil {
-			return warnings, err
+			return err
 		}
 	}
-	if auth != nil && auth.ServiceAccount != nil {
-		if err := ValidateReferentServiceAccountSelector(store, *auth.ServiceAccount); err != nil {
-			return warnings, err
-		}
+	if auth.ServiceAccount != nil {
+		return ValidateReferentServiceAccountSelector(store, *auth.ServiceAccount)
 	}
-	return warnings, nil
+	return nil
 }

@@ -45,7 +45,6 @@ const (
 type beyondtrustworkloadcredentialsGetSecretTestCase struct {
 	label                 string
 	fakeBtsecretsClient   *fake.BeyondtrustWorkloadCredentialsClient
-	ctx                   context.Context
 	name                  *string
 	folderPath            *string
 	remoteRef             esv1.ExternalSecretDataRemoteRef
@@ -58,7 +57,6 @@ type beyondtrustworkloadcredentialsGetSecretTestCase struct {
 type beyondtrustworkloadcredentialsGetAllSecretsTestCase struct {
 	label                     string
 	fakeBtsecretsClient       *fake.BeyondtrustWorkloadCredentialsClient
-	ctx                       context.Context
 	name                      *string
 	names                     []string
 	folderPath                *string
@@ -80,7 +78,6 @@ type beyondtrustworkloadcredentialsGetAllSecretsTestCase struct {
 func makeValidGetSecretTestCase() *beyondtrustworkloadcredentialsGetSecretTestCase {
 	return &beyondtrustworkloadcredentialsGetSecretTestCase{
 		fakeBtsecretsClient: &fake.BeyondtrustWorkloadCredentialsClient{},
-		ctx:                 context.Background(),
 		name:                new(validSecretName),
 		folderPath:          new(validFolderPath),
 		remoteRef:           esv1.ExternalSecretDataRemoteRef{Key: validSecretName, Property: ""},
@@ -91,7 +88,6 @@ func makeValidGetSecretTestCase() *beyondtrustworkloadcredentialsGetSecretTestCa
 func makeValidGetAllSecretsTestCase() *beyondtrustworkloadcredentialsGetAllSecretsTestCase {
 	return &beyondtrustworkloadcredentialsGetAllSecretsTestCase{
 		fakeBtsecretsClient: &fake.BeyondtrustWorkloadCredentialsClient{},
-		ctx:                 context.Background(),
 		name:                new(validSecretName),
 		folderPath:          new(validFolderPath),
 		remoteRef:           esv1.ExternalSecretFind{},
@@ -105,7 +101,7 @@ func makeValidGetSecretTestCaseWithValues(tweaks ...func(tc *beyondtrustworkload
 		fn(vtc)
 	}
 
-	vtc.fakeBtsecretsClient.WithValues(vtc.ctx, vtc.name, vtc.folderPath, vtc.fakeBtsecretsResponse, nil, vtc.fakeBtsecretsError, nil)
+	vtc.fakeBtsecretsClient.WithValues(context.Background(), vtc.name, vtc.folderPath, vtc.fakeBtsecretsResponse, nil, vtc.fakeBtsecretsError, nil)
 
 	return vtc
 }
@@ -117,7 +113,15 @@ func makeValidGetAllSecretsTestCaseWithValues(tweaks ...func(tc *beyondtrustwork
 		fn(vtc)
 	}
 
-	vtc.fakeBtsecretsClient.WithValues(vtc.ctx, vtc.name, vtc.folderPath, vtc.fakeBtsecretsGetResponse, vtc.fakeBtsecretsListResponse, vtc.fakeBtsecretsGetError, vtc.fakeBtsecretsListError)
+	vtc.fakeBtsecretsClient.WithValues(
+		context.Background(),
+		vtc.name,
+		vtc.folderPath,
+		vtc.fakeBtsecretsGetResponse,
+		vtc.fakeBtsecretsListResponse,
+		vtc.fakeBtsecretsGetError,
+		vtc.fakeBtsecretsListError,
+	)
 
 	return vtc
 }
@@ -129,7 +133,15 @@ func makeValidGetAllSecretsTestCaseWithMultiValues(tweaks ...func(tc *beyondtrus
 		fn(vtc)
 	}
 
-	vtc.fakeBtsecretsClient.WithMultiValues(vtc.ctx, vtc.names, vtc.folderPath, vtc.fakeBtsecretsGetResponses, vtc.fakeBtsecretsListResponse, vtc.fakeBtsecretsGetError, vtc.fakeBtsecretsListError)
+	vtc.fakeBtsecretsClient.WithMultiValues(
+		context.Background(),
+		vtc.names,
+		vtc.folderPath,
+		vtc.fakeBtsecretsGetResponses,
+		vtc.fakeBtsecretsListResponse,
+		vtc.fakeBtsecretsGetError,
+		vtc.fakeBtsecretsListError,
+	)
 
 	return vtc
 }
@@ -247,13 +259,7 @@ func TestGetSecret(t *testing.T) {
 
 			// assert error
 
-			if tc.expectedError == nil && err != nil {
-				t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
-			}
-
-			if tc.expectedError != nil && !ErrorContains(err, *tc.expectedError) {
-				t.Errorf("[%d] unexpected error: expected %q, got %q", i, *tc.expectedError, err)
-			}
+			assertExpectedError(t, i, tc.expectedError, err)
 
 			// assert response
 
@@ -276,6 +282,18 @@ func ErrorContains(out error, want string) bool {
 		return false
 	}
 	return strings.Contains(out.Error(), want)
+}
+
+func assertExpectedError(t *testing.T, i int, expectedError *string, err error) {
+	t.Helper()
+
+	if expectedError == nil && err != nil {
+		t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
+	}
+
+	if expectedError != nil && !ErrorContains(err, *expectedError) {
+		t.Errorf("[%d] unexpected error: expected %q, got %q", i, *expectedError, err)
+	}
 }
 
 func TestGetAllSecrets(t *testing.T) {
@@ -530,13 +548,7 @@ func TestGetAllSecrets(t *testing.T) {
 
 			// assert error
 
-			if tc.expectedError == nil && err != nil {
-				t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
-			}
-
-			if tc.expectedError != nil && !ErrorContains(err, *tc.expectedError) {
-				t.Errorf("[%d] unexpected error: expected %q, got %q", i, *tc.expectedError, err)
-			}
+			assertExpectedError(t, i, tc.expectedError, err)
 
 			// assert response
 
@@ -640,13 +652,7 @@ func TestGetSecretMap(t *testing.T) {
 			out, err := c.GetSecretMap(context.Background(), tc.remoteRef)
 
 			// assert error
-			if tc.expectedError == nil && err != nil {
-				t.Errorf("[%d] unexpected error: expected nil, got %q", i, err.Error())
-			}
-
-			if tc.expectedError != nil && !ErrorContains(err, *tc.expectedError) {
-				t.Errorf("[%d] unexpected error: expected %q, got %q", i, *tc.expectedError, err)
-			}
+			assertExpectedError(t, i, tc.expectedError, err)
 
 			// For happy path tests with complex types, just verify no error and non-nil response
 			if i < 2 && tc.expectedError == nil {

@@ -56,7 +56,7 @@ func (mockClient *OnePasswordMockClient) GetVault(uuid string) (*onepassword.Vau
 
 // GetVaultByUUID unused fake.
 func (mockClient *OnePasswordMockClient) GetVaultByUUID(uuid string) (*onepassword.Vault, error) {
-	return &mockClient.MockVaults[uuid][0], nil
+	return mockClient.GetVaultByTitle(uuid)
 }
 
 // GetVaultByTitle returns a vault, you must preload, only one.
@@ -140,6 +140,9 @@ func (mockClient *OnePasswordMockClient) UpdateItem(i *onepassword.Item, s strin
 			for index, item := range mockClient.MockItems[i.Vault.ID] {
 				if item.ID == updatedItem.ID {
 					mockClient.MockItems[i.Vault.ID][index] = *updatedItem
+					if mockClient.MockItemFields[i.Vault.ID] == nil {
+						mockClient.MockItemFields[i.Vault.ID] = make(map[string][]*onepassword.ItemField)
+					}
 					mockClient.MockItemFields[i.Vault.ID][updatedItem.ID] = updatedItem.Fields
 					break
 				}

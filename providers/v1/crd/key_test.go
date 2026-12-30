@@ -56,15 +56,21 @@ func TestParseRemoteRefKey(t *testing.T) {
 			if obj != tt.wantObj {
 				t.Fatalf("objectName = %q, want %q", obj, tt.wantObj)
 			}
-			if tt.wantNS == nil {
-				if ns != nil {
-					t.Fatalf("keyNamespace = %v, want nil", ns)
-				}
-				return
-			}
-			if ns == nil || *ns != *tt.wantNS {
-				t.Fatalf("keyNamespace = %v, want %q", ns, *tt.wantNS)
-			}
+			assertKeyNamespace(t, ns, tt.wantNS)
 		})
+	}
+}
+
+// assertKeyNamespace fails unless got and want are both nil or point to equal strings.
+func assertKeyNamespace(t *testing.T, got, want *string) {
+	t.Helper()
+	if want == nil {
+		if got != nil {
+			t.Fatalf("keyNamespace = %v, want nil", got)
+		}
+		return
+	}
+	if got == nil || *got != *want {
+		t.Fatalf("keyNamespace = %v, want %q", got, *want)
 	}
 }

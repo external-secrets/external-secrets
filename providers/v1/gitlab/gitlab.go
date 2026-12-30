@@ -416,7 +416,7 @@ func (g *gitlabBase) ResolveGroupIDs() error {
 	if g.store.InheritFromGroups {
 		projectGroups, resp, err := g.projectsClient.ListProjectsGroups(g.store.ProjectID, nil)
 		metrics.ObserveAPICall(ProviderGitLab, CallGitLabListProjectsGroups, err)
-		if resp.StatusCode >= 400 && err != nil {
+		if err != nil && (resp == nil || resp.StatusCode >= 400) {
 			return err
 		}
 		sort.Sort(ProjectGroupPathSorter(projectGroups))

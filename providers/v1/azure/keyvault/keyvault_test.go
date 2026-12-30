@@ -1274,34 +1274,38 @@ func TestAzureKeyVaultPushSecret(t *testing.T) {
 		provider: &esv1.AzureKVProvider{VaultURL: new(fakeURL)},
 	}
 	for k, v := range successCases {
+		pushSecretAndVerify(t, &sm, k, v, secretKey)
+	}
+}
+
+func pushSecretAndVerify(t *testing.T, sm *Azure, k int, v *secretManagerTestCase, secretKey string) {
+	sm.baseClient = v.mockClient
+	if v.secret == nil {
+		v.secret = &corev1.Secret{
+			Data: map[string][]byte{
+				secretKey: v.setValue,
+			},
+		}
+	}
+	err := sm.PushSecret(context.Background(), v.secret, v.pushData)
+	if !esutils.ErrorContains(err, v.expectError) {
+		if err == nil {
+			t.Errorf("[%d] unexpected error: <nil>, expected: '%s'", k, v.expectError)
+		} else {
+			t.Errorf(unexpectedError, k, err.Error(), v.expectError)
+		}
+	}
+	if v.verifySetSecret != nil {
+		v.verifySetSecret(t, k, v.mockClient.LastSetSecretParams)
+	}
+	if len(v.expectedData) > 0 {
 		sm.baseClient = v.mockClient
-		if v.secret == nil {
-			v.secret = &corev1.Secret{
-				Data: map[string][]byte{
-					secretKey: v.setValue,
-				},
-			}
-		}
-		err := sm.PushSecret(context.Background(), v.secret, v.pushData)
+		out, err := sm.GetSecretMap(context.Background(), *v.ref)
 		if !esutils.ErrorContains(err, v.expectError) {
-			if err == nil {
-				t.Errorf("[%d] unexpected error: <nil>, expected: '%s'", k, v.expectError)
-			} else {
-				t.Errorf(unexpectedError, k, err.Error(), v.expectError)
-			}
+			t.Errorf(unexpectedError, k, err.Error(), v.expectError)
 		}
-		if v.verifySetSecret != nil {
-			v.verifySetSecret(t, k, v.mockClient.LastSetSecretParams)
-		}
-		if len(v.expectedData) > 0 {
-			sm.baseClient = v.mockClient
-			out, err := sm.GetSecretMap(context.Background(), *v.ref)
-			if !esutils.ErrorContains(err, v.expectError) {
-				t.Errorf(unexpectedError, k, err.Error(), v.expectError)
-			}
-			if err == nil && !reflect.DeepEqual(out, v.expectedData) {
-				t.Errorf(unexpectedSecretData, k, v.expectedData, out)
-			}
+		if err == nil && !reflect.DeepEqual(out, v.expectedData) {
+			t.Errorf(unexpectedSecretData, k, v.expectedData, out)
 		}
 	}
 }

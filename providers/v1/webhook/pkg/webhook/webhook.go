@@ -247,11 +247,17 @@ func (w *Webhook) PushWebhookData(ctx context.Context, provider *Spec, data []by
 	if err != nil {
 		return err
 	}
+	if escapedData["remoteRef"] == nil {
+		escapedData["remoteRef"] = map[string]string{}
+	}
 	escapedData["remoteRef"][remoteKey.GetRemoteKey()] = url.QueryEscape(string(data))
 
 	rawData, err := w.GetTemplatePushData(ctx, remoteKey, provider.Secrets, false)
 	if err != nil {
 		return err
+	}
+	if rawData["remoteRef"] == nil {
+		rawData["remoteRef"] = map[string]string{}
 	}
 	rawData["remoteRef"][remoteKey.GetRemoteKey()] = string(data)
 
@@ -405,17 +411,10 @@ func (w *Webhook) GetHTTPClient(ctx context.Context, provider *Spec) (*http.Clie
 	// add authentication method if it's there
 	if provider.Auth != nil {
 		if provider.Auth.NTLM != nil {
-			transport, ok := c.Transport.(*http.Transport)
-			if !ok {
-				cloned, err := esutils.CloneDefaultHTTPTransport()
-				if err != nil {
-					return nil, err
-				}
-				// Drop the cloned h2 ALPN offer: NTLM needs HTTP/1.1 (#7324).
-				cloned.TLSClientConfig = &tls.Config{}
-				transport = cloned
+			transport, err := ntlmTransport(c.Transport)
+			if err != nil {
+				return nil, err
 			}
-			transport.TLSNextProto = map[string]func(authority string, c *tls.Conn) http.RoundTripper{} // Needed to disable HTTP/2
 			c.Transport = &ntlmssp.Negotiator{RoundTripper: transport}
 		}
 		// add additional auth methods here
@@ -423,6 +422,22 @@ func (w *Webhook) GetHTTPClient(ctx context.Context, provider *Spec) (*http.Clie
 
 	// return client with all add-ons
 	return c, nil
+}
+
+// ntlmTransport returns rt, or a clone of the default transport when rt is not an *http.Transport, with HTTP/2 disabled.
+func ntlmTransport(rt http.RoundTripper) (*http.Transport, error) {
+	transport, ok := rt.(*http.Transport)
+	if !ok {
+		cloned, err := esutils.CloneDefaultHTTPTransport()
+		if err != nil {
+			return nil, err
+		}
+		// Drop the cloned h2 ALPN offer: NTLM needs HTTP/1.1 (#7324).
+		cloned.TLSClientConfig = &tls.Config{}
+		transport = cloned
+	}
+	transport.TLSNextProto = map[string]func(authority string, c *tls.Conn) http.RoundTripper{} // Needed to disable HTTP/2
+	return transport, nil
 }
 
 // GetCACertPool returns a certificate pool for TLS connections based on provider configuration.

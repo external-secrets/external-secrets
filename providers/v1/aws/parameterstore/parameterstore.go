@@ -388,8 +388,7 @@ func (pm *ParameterStore) findByName(ctx context.Context, ref esv1.ExternalSecre
 			})
 		metrics.ObserveAPICall(ProviderAWSPS, CallAWSPSGetParametersByPath, err)
 		if err != nil {
-			var apiErr smithy.APIError
-			if errors.As(err, &apiErr) && apiErr.ErrorCode() == errCodeAccessDeniedException {
+			if isAccessDenied(err) {
 				logger.Info("GetParametersByPath: access denied. using fallback to describe parameters. It is recommended to add ssm:GetParametersByPath permissions", "path", ref.Path)
 				return pm.fallbackFindByName(ctx, ref)
 			}
@@ -411,6 +410,11 @@ func (pm *ParameterStore) findByName(ctx context.Context, ref esv1.ExternalSecre
 	}
 
 	return data, nil
+}
+
+func isAccessDenied(err error) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == errCodeAccessDeniedException
 }
 
 // fallbackFindByName requires `ssm:DescribeParameters` IAM permission on `"Resource": "*"`.
