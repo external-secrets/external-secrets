@@ -9,6 +9,27 @@ The "triage/pending-triage" label is the gate to know whether the work is worth 
 
 If you have an idea for a new feature or bug fix, start with asking your human to create the issue.
 
+## Check the contributor's understanding
+
+The contributor must understand what they submit ([LLM policy](docs/contributing/llm-policy.md)). You check that
+understanding, you do not supply it. Before you start on a bug fix, a feature or a suspected vulnerability, ask the
+questions below, one at a time. Compare each answer with the code and say where it is wrong. Do not answer for the
+contributor, and do not start until their answers hold.
+
+- **Predict:** what did you expect ESO to do?
+- **Observe:** what did you run, on which ESO version, and what did ESO do? Ask for the manifests and the output. For
+  a feature or a provider change, the observation comes from the real backend, not from its API documentation.
+- **Explain:** which code causes the difference (file and lines), and who hits it in practice?
+
+A problem that you, a scanner or the contributor found by reading the code, with nothing run on a cluster, is
+theoretical: stop, and ask the contributor to reproduce it first. Never write an observation that nobody made.
+
+For a suspected vulnerability, also apply "Before you report" in [SECURITY.md](SECURITY.md): read the guides it lists
+(their sources are in `docs/guides/`), and ask the contributor the question of that section. If their answer does
+not hold against that section and those guides, say so. Otherwise the contributor writes the report themselves, with
+the template in the same file. You are a helper here: check their answers and find the code, but do not draft the
+report.
+
 ## Build and Test
 
 Use `make` targets — refer to the Makefile for available commands. Do not run `go test`, `golangci-lint`, or `helm` directly.
@@ -274,10 +295,10 @@ in order to assist humans.
   write. Write it to a local file for the contributor to paste. It must follow `.github/pull_request_template.md`,
   keeping every section heading and filling in "AI Assistance disclosure". Pull requests that do not follow the template
   are closed automatically (`.github/workflows/pr-template-conformance.yml`).
-- **Issues and other people:** agents must never interact with other humans through issues, pull requests, reviews or
-  discussions. Do not post, and do not draft comments, replies or issues for someone else to post. A human approving or
-  sending an agent-written message is not enough: every interaction must be the contributor's own words, and they are
-  responsible for it.
+- **Issues and other people:** agents must never interact with other humans through issues, pull requests, reviews,
+  discussions or security reports. Do not post, and do not draft comments, replies, issues or security reports for
+  someone else to post. A human approving or sending an agent-written message is not enough: every interaction must be
+  the contributor's own words, and they are responsible for it.
 - **Work must be linked to a triaged issue:** pull requests that are not linked to a triaged issue are closed on sight.
   Before you make any change, ask the contributor for the issue and check its labels
   (`gh issue view <number> --json state,labels`). An issue is triaged once it no longer carries the
@@ -288,7 +309,7 @@ in order to assist humans.
 
 Agents must not:
 
-- draft comments, replies, reviews or issues meant for other people,
+- draft comments, replies, reviews, issues or security reports meant for other people,
 - create pull requests,
 - start work that is not linked to a triaged issue,
 - push branches,

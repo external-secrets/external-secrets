@@ -41,7 +41,7 @@ Apart from commits, the pull request description is the only part of a pull requ
 
 ## Talking to People
 
-AI tools and bots must not interact with other people through issues, pull requests, reviews, or discussions. A human is always responsible for the interaction, in their own words. Approving or sending a message an AI wrote for you is not enough.
+AI tools and bots must not interact with other people through issues, pull requests, reviews, discussions, or security reports. A human is always responsible for the interaction, in their own words. Approving or sending a message an AI wrote for you is not enough.
 
 ## Human Ownership
 
@@ -95,6 +95,7 @@ Examples of violations that may lead to a temporary ban include:
 * using autonomous agents to open issues or pull requests without human review,
 * opening AI-assisted pull requests that are not linked to a triaged issue,
 * resubmitting closed AI-generated content without addressing maintainer feedback,
+* submitting manifests, output or logs as observed when they were never run,
 * or misrepresenting generated work as personally authored and verified.
 
 The goal of enforcement is to protect maintainer time, project quality, and respect of the spirit of the DCO. It is not meant to prohibit responsible AI use.
