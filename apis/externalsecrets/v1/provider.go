@@ -112,12 +112,14 @@ func (NoSecretError) Error() string {
 	return "Secret does not exist"
 }
 
-// NotModifiedErr is a sentinel error to signal that the webhook received no changes,
-// and it should just return without doing anything.
+// NotModifiedErr is the legacy webhook sentinel for HTTP 304.
+//
+// Deprecated: the webhook provider handles HTTP 304 responses internally.
 var NotModifiedErr = NotModifiedError{}
 
-// NotModifiedError to signal that the webhook received no changes,
-// and it should just return without doing anything.
+// NotModifiedError represents a legacy webhook not-modified response.
+//
+// Deprecated: the webhook provider handles HTTP 304 responses internally.
 type NotModifiedError struct{}
 
 func (NotModifiedError) Error() string {

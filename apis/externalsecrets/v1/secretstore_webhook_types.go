@@ -66,6 +66,10 @@ type WebhookProvider struct {
 	// The provider for the CA bundle to use to validate webhook server certificate.
 	// +optional
 	CAProvider *WebhookCAProvider `json:"caProvider,omitempty"`
+
+	// Cache opts in to bodyless GET ETag revalidation. When set, the full response is cached in memory.
+	// +optional
+	Cache *CacheConfig `json:"cache,omitempty"`
 }
 
 // AuthorizationProtocol contains the protocol-specific configuration

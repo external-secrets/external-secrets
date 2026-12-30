@@ -111,3 +111,8 @@ func (c *Cache[T]) ContainsOrAdd(version string, key Key, client T) bool {
 func (c *Cache[T]) Contains(key Key) bool {
 	return c.lru.Contains(key)
 }
+
+// Remove removes the value for the given key and calls the cleanup function on it.
+func (c *Cache[T]) Remove(key Key) {
+	c.lru.Remove(key)
+}
