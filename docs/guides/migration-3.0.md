@@ -193,16 +193,22 @@ If you can not reach etcd, as on most managed clusters, skip this check and migr
 
 #### Migrate the stored objects
 
-Every write through the API persists the object in the current storage version, `v1`. Write each object back unchanged:
+Every write through the API persists the object in the current storage version, `v1`. Send each object an empty patch:
 
 ```bash
 for kind in externalsecrets clusterexternalsecrets secretstores clustersecretstores; do
-  kubectl get "${kind}.external-secrets.io" --all-namespaces -o json | kubectl replace -f -
+  kubectl get "${kind}.external-secrets.io" --all-namespaces \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\n"}{end}' |
+    while IFS=/ read -r namespace name; do
+      kubectl patch "${kind}.external-secrets.io" "$name" -n "$namespace" --type=merge -p '{}'
+    done
 done
 ```
 
 * The spec does not change, so `metadata.generation` stays the same. The controller still reconciles each object once.
-* `Error from server (Conflict): ... the object has been modified` means that something else wrote the object in between. That write persisted it as `v1`, so the error can be ignored. The other objects are still processed.
+* If the command prints an error, fix the cause and run it again before you continue. An object that was not patched may still be stored as `v1beta1`.
+* `-n` is empty for the cluster scoped kinds, and `kubectl` ignores it for them.
+* Do not use `kubectl replace` for this. It can write `metadata.resourceVersion` into the `kubectl.kubernetes.io/last-applied-configuration` annotation, and the next `kubectl apply` of that object then fails with `metadata.resourceVersion: Invalid value: 0: must be specified for an update`.
 * The webhook of External Secrets Operator must be reachable, as for any other write.
 
 Kubernetes documents other ways to do this in [Upgrade existing objects to a new stored version](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/#upgrade-existing-objects-to-a-new-stored-version).
