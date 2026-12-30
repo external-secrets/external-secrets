@@ -3,7 +3,7 @@ FROM golang@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29e
 RUN go install github.com/onsi/ginkgo/v2/ginkgo@v2.1.6
 
 # Pinned release: alpine:3.24.3 (Alpine; tracking 3.x)
-FROM alpine@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add -U --no-cache \
     ca-certificates \
     bash \
