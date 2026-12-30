@@ -790,6 +790,106 @@ func TestPushSecretCalledOnlyOnce(t *testing.T) {
 	assert.Equal(t, 0, client.PutParameterCalledN)
 }
 
+func TestPushSecretSyncsTagsOfExistingParameter(t *testing.T) {
+	tagsMetadata := func(tags string) *apiextensionsv1.JSON {
+		return &apiextensionsv1.JSON{Raw: []byte(`
+apiVersion: kubernetes.external-secrets.io/v1alpha1
+kind: PushSecretMetadata
+spec:
+  tags:
+` + tags)}
+	}
+	tests := []struct {
+		name         string
+		storedValue  string
+		storedTags   map[string]string
+		metadata     *apiextensionsv1.JSON
+		wantPutCalls int
+		wantRemoved  []string
+		wantAdded    map[string]string
+	}{
+		{
+			name:        "value unchanged, tag added",
+			storedValue: fakeValue,
+			storedTags:  map[string]string{managedBy: externalSecrets},
+			metadata:    tagsMetadata("    team: platform\n"),
+			wantAdded:   map[string]string{managedBy: externalSecrets, "team": "platform"},
+		},
+		{
+			name:        "value unchanged, tag changed and tag removed",
+			storedValue: fakeValue,
+			storedTags:  map[string]string{managedBy: externalSecrets, "team": "platform", "old": "x"},
+			metadata:    tagsMetadata("    team: payments\n"),
+			wantRemoved: []string{"old"},
+			wantAdded:   map[string]string{managedBy: externalSecrets, "team": "payments"},
+		},
+		{
+			name:        "value unchanged, tags already in sync",
+			storedValue: fakeValue,
+			storedTags:  map[string]string{managedBy: externalSecrets, "team": "platform"},
+			metadata:    tagsMetadata("    team: platform\n"),
+		},
+		{
+			name:        "value unchanged, no tags in metadata keeps tags added outside ESO",
+			storedValue: fakeValue,
+			storedTags:  map[string]string{managedBy: externalSecrets, "owner": "someone"},
+		},
+		{
+			name:         "value changed, no tags in metadata keeps tags added outside ESO",
+			storedValue:  "old value",
+			storedTags:   map[string]string{managedBy: externalSecrets, "owner": "someone"},
+			wantPutCalls: 1,
+		},
+		{
+			name:         "value changed, tag added",
+			storedValue:  "old value",
+			storedTags:   map[string]string{managedBy: externalSecrets},
+			metadata:     tagsMetadata("    team: platform\n"),
+			wantPutCalls: 1,
+			wantAdded:    map[string]string{managedBy: externalSecrets, "team": "platform"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tagList := make([]ssmtypes.Tag, 0, len(tt.storedTags))
+			for k, v := range tt.storedTags {
+				tagList = append(tagList, ssmtypes.Tag{Key: aws.String(k), Value: aws.String(v)})
+			}
+			var removed []string
+			added := map[string]string{}
+			addCalls := 0
+			client := fakeps.Client{
+				PutParameterFn: fakeps.NewPutParameterFn(&ssm.PutParameterOutput{}, nil),
+				GetParameterFn: fakeps.NewGetParameterFn(&ssm.GetParameterOutput{
+					Parameter: &ssmtypes.Parameter{Name: aws.String(remoteKey), Value: aws.String(tt.storedValue)},
+				}, nil),
+				ListTagsForResourceFn: fakeps.NewListTagsForResourceFn(&ssm.ListTagsForResourceOutput{TagList: tagList}, nil),
+				RemoveTagsFromResourceFn: fakeps.NewRemoveTagsFromResourceFn(&ssm.RemoveTagsFromResourceOutput{}, nil, func(input *ssm.RemoveTagsFromResourceInput) {
+					removed = append(removed, input.TagKeys...)
+				}),
+				AddTagsToResourceFn: fakeps.NewAddTagsToResourceFn(&ssm.AddTagsToResourceOutput{}, nil, func(input *ssm.AddTagsToResourceInput) {
+					addCalls++
+					for _, tag := range input.Tags {
+						added[*tag.Key] = *tag.Value
+					}
+				}),
+			}
+			ps := ParameterStore{client: &client}
+			psd := fake.PushSecretData{SecretKey: fakeSecretKey, RemoteKey: remoteKey, Metadata: tt.metadata}
+
+			require.NoError(t, ps.PushSecret(context.TODO(), &corev1.Secret{Data: map[string][]byte{fakeSecretKey: []byte(fakeValue)}}, psd))
+
+			assert.Equal(t, tt.wantPutCalls, client.PutParameterCalledN)
+			assert.ElementsMatch(t, tt.wantRemoved, removed)
+			if tt.wantAdded == nil {
+				assert.Equal(t, 0, addCalls)
+			} else {
+				assert.Equal(t, tt.wantAdded, added)
+			}
+		})
+	}
+}
+
 // test the ssm<->aws interface
 // make sure correct values are passed and errors are handled accordingly.
 func TestGetSecret(t *testing.T) {

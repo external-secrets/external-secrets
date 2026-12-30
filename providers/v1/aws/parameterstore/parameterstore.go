@@ -198,6 +198,12 @@ func (pm *ParameterStore) PushSecret(ctx context.Context, secret *corev1.Secret,
 	if err != nil {
 		return err
 	}
+	rawMeta, err := metadata.ParseMetadataParameters[PushSecretMetadataSpec](data.GetMetadata())
+	if err != nil {
+		return fmt.Errorf("failed to parse metadata: %w", err)
+	}
+	// Without tags in the metadata the tags of an existing parameter are left alone, so tags added outside ESO are kept.
+	syncTags := rawMeta != nil && len(rawMeta.Spec.Tags) > 0
 
 	key := data.GetSecretKey()
 
@@ -254,7 +260,7 @@ func (pm *ParameterStore) PushSecret(ctx context.Context, secret *corev1.Secret,
 
 	// If we have a valid parameter returned to us, check its tags
 	if existing != nil && existing.Parameter != nil {
-		return pm.setExisting(ctx, existing, secretName, value, secretRequest, meta.Spec.Tags)
+		return pm.setExisting(ctx, existing, secretName, value, secretRequest, meta.Spec.Tags, syncTags)
 	}
 
 	// let's set the secret
@@ -279,7 +285,7 @@ func convertMap(in map[string][]byte) map[string]string {
 	return m
 }
 
-func (pm *ParameterStore) setExisting(ctx context.Context, existing *ssm.GetParameterOutput, secretName string, value []byte, secretRequest ssm.PutParameterInput, metaTags map[string]string) error {
+func (pm *ParameterStore) setExisting(ctx context.Context, existing *ssm.GetParameterOutput, secretName string, value []byte, secretRequest ssm.PutParameterInput, metaTags map[string]string, syncTags bool) error {
 	tags, err := pm.getTagsByName(ctx, existing)
 	if err != nil {
 		return fmt.Errorf("error getting the existing tags for the parameter %v: %w", secretName, err)
@@ -297,13 +303,16 @@ func (pm *ParameterStore) setExisting(ctx context.Context, existing *ssm.GetPara
 		return errors.New("unable to compare 'sensitive' result, ensure to request a decrypted value")
 	}
 
-	if existing.Parameter.Value != nil && *existing.Parameter.Value == string(value) {
-		return nil
+	// An unchanged value writes no new parameter version, but the tags are still synced below.
+	if existing.Parameter.Value == nil || *existing.Parameter.Value != string(value) {
+		err = pm.setManagedRemoteParameter(ctx, secretRequest, []ssmTypes.Tag{}, false)
+		if err != nil {
+			return err
+		}
 	}
 
-	err = pm.setManagedRemoteParameter(ctx, secretRequest, []ssmTypes.Tag{}, false)
-	if err != nil {
-		return err
+	if !syncTags {
+		return nil
 	}
 
 	tagKeysToRemove := awsutil.FindTagKeysToRemove(tags, metaTags)
