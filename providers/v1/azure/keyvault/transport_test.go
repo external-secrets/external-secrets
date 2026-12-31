@@ -136,6 +136,7 @@ func TestInitializeLegacyClientSharesSender(t *testing.T) {
 			provider: &esv1.AzureKVProvider{
 				AuthType: new(esv1.AzureServicePrincipal),
 				TenantID: new("tenant"),
+				VaultURL: &vaultURL,
 				AuthSecretRef: &esv1.AzureKVAuth{
 					ClientID:     &esmeta.SecretKeySelector{Name: "credentials", Key: "client-id"},
 					ClientSecret: &esmeta.SecretKeySelector{Name: "credentials", Key: "client-secret"},
