@@ -48,9 +48,13 @@ type IBMAuthSecretRef struct {
 }
 
 // IBMAuthContainerAuth defines container-based authentication with IAM Trusted Profile.
+// +kubebuilder:validation:XValidation:rule="(has(self.profile) && size(self.profile) > 0) || (has(self.profileId) && size(self.profileId) > 0)",message="one of profile or profileId is required"
 type IBMAuthContainerAuth struct {
 	// the IBM Trusted Profile
-	Profile string `json:"profile"`
+	Profile string `json:"profile,omitempty"`
+
+	// the IBM Trusted Profile ID, use it when the profile is in another account than the cluster
+	ProfileID string `json:"profileId,omitempty"`
 
 	// Location the token is mounted on the pod
 	TokenLocation string `json:"tokenLocation,omitempty"`
