@@ -20,9 +20,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google/externalaccount"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -1186,4 +1189,17 @@ func TestGenerateExternalAccountConfig(t *testing.T) {
 	assert.NotNil(t, config)
 	assert.NotNil(t, config.AwsSecurityCredentialsSupplier)
 	assert.Equal(t, testAudience, config.Audience)
+}
+
+func TestWithDefaultHTTPClient(t *testing.T) {
+	ctx := withDefaultHTTPClient(context.Background())
+	clientVal, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	assert.True(t, ok)
+	assert.NotNil(t, clientVal)
+	assert.Equal(t, defaultSTSHTTPTimeout, clientVal.Timeout)
+
+	customClient := &http.Client{Timeout: 5 * time.Second}
+	customCtx := context.WithValue(context.Background(), oauth2.HTTPClient, customClient)
+	gotCtx := withDefaultHTTPClient(customCtx)
+	assert.Same(t, customClient, gotCtx.Value(oauth2.HTTPClient))
 }

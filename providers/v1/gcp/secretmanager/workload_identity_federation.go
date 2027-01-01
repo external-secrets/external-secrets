@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	gsmapiv1 "cloud.google.com/go/secretmanager/apiv1"
 	"golang.org/x/oauth2"
@@ -131,6 +133,10 @@ const (
 	awsSessionTokenKeyName    = "aws_session_token"
 
 	workloadIdentityFederationServiceAccountImpersonationURLFormat = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken"
+
+	// defaultSTSHTTPTimeout bounds OAuth2 token exchange and service account
+	// impersonation HTTP calls so a silent network drop does not stall reconciles.
+	defaultSTSHTTPTimeout = 30 * time.Second
 )
 
 func newWorkloadIdentityFederation(kube kclient.Client, wif *esv1.GCPWorkloadIdentityFederation, isClusterKind bool, namespace string) (*workloadIdentityFederation, error) {
@@ -174,7 +180,16 @@ func (w *workloadIdentityFederation) TokenSource(ctx context.Context) (oauth2.To
 	if err != nil {
 		return nil, err
 	}
-	return externalaccount.NewTokenSource(ctx, *config)
+	return externalaccount.NewTokenSource(withDefaultHTTPClient(ctx), *config)
+}
+
+func withDefaultHTTPClient(ctx context.Context) context.Context {
+	if ctx.Value(oauth2.HTTPClient) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
+		Timeout: defaultSTSHTTPTimeout,
+	})
 }
 
 // updateServiceAccountImpersonationURL sets cfg.ServiceAccountImpersonationURL for GCP service account
