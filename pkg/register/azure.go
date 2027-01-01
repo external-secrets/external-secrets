@@ -21,10 +21,13 @@ package register
 
 import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	acr "github.com/external-secrets/external-secrets/generators/v1/acr"
 	azure "github.com/external-secrets/external-secrets/providers/v1/azure/keyvault"
 )
 
 func init() {
 	// Register azure provider
 	esv1.Register(azure.NewProvider(), azure.ProviderSpec(), azure.MaintenanceStatus())
+	genv1alpha1.Register(acr.Kind(), acr.NewGenerator())
 }

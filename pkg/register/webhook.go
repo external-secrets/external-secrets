@@ -21,10 +21,13 @@ package register
 
 import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	webhookgen "github.com/external-secrets/external-secrets/generators/v1/webhook"
 	webhook "github.com/external-secrets/external-secrets/providers/v1/webhook"
 )
 
 func init() {
 	// Register webhook provider
 	esv1.Register(webhook.NewProvider(), webhook.ProviderSpec(), webhook.MaintenanceStatus())
+	genv1alpha1.Register(webhookgen.Kind(), webhookgen.NewGenerator())
 }

@@ -21,10 +21,15 @@ package register
 
 import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	ecr "github.com/external-secrets/external-secrets/generators/v1/ecr"
+	sts "github.com/external-secrets/external-secrets/generators/v1/sts"
 	aws "github.com/external-secrets/external-secrets/providers/v1/aws"
 )
 
 func init() {
 	// Register aws provider
 	esv1.Register(aws.NewProvider(), aws.ProviderSpec(), aws.MaintenanceStatus())
+	genv1alpha1.Register(ecr.Kind(), ecr.NewGenerator())
+	genv1alpha1.Register(sts.Kind(), sts.NewGenerator())
 }

@@ -21,10 +21,13 @@ package register
 
 import (
 	esv1 "github.com/external-secrets/external-secrets/apis/externalsecrets/v1"
+	genv1alpha1 "github.com/external-secrets/external-secrets/apis/generators/v1alpha1"
+	vaultgen "github.com/external-secrets/external-secrets/generators/v1/vault"
 	vault "github.com/external-secrets/external-secrets/providers/v1/vault"
 )
 
 func init() {
 	// Register vault provider
 	esv1.Register(vault.NewProvider(), vault.ProviderSpec(), vault.MaintenanceStatus())
+	genv1alpha1.Register(vaultgen.Kind(), vaultgen.NewGenerator())
 }
