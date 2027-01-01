@@ -89,9 +89,18 @@ To use the container-based authentication, it is necessary to map the API server
 ### Update secret store
 Be sure the `ibm` provider is listed in the `Kind=SecretStore`
 
+With an API key:
+
 ```yaml
 {% include 'ibm-secret-store.yaml' %}
 ```
+
+With a trusted profile (container auth):
+
+```yaml
+{% include 'ibm-secret-store-container-auth.yaml' %}
+```
+
 **NOTE:** In case of a `ClusterSecretStore`, Be sure to provide `namespace` in `secretApiKeySecretRef` with the namespace where the secret resides.
 
 **NOTE:** Only `secretApiKeySecretRef` or `containerAuth` should be specified, depending on authentication method being used.
