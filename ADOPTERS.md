@@ -39,6 +39,7 @@
 - [Todea](https://todea.co.kr/)
 - [Topicus.Education](https://topicus.nl/en/sectors/education)
 - [Made People](https://madepeople.se/)
+- [Unified Techs](https://unifiedtechs.net/)
 - [Voiceflow](https://www.voiceflow.com/)
 - [VMware Tanzu](https://tanzu.vmware.com/)
 
