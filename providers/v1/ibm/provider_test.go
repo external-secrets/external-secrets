@@ -1517,6 +1517,46 @@ func TestValidRetryInput(t *testing.T) {
 	}
 }
 
+func TestNewClientMissingServiceURL(t *testing.T) {
+	auths := map[string]esv1.IBMAuth{
+		"secretRef":     {SecretRef: &esv1.IBMAuthSecretRef{SecretAPIKey: v1.SecretKeySelector{Name: "fake-secret", Key: "fake-key"}}},
+		"containerAuth": {ContainerAuth: &esv1.IBMAuthContainerAuth{Profile: "fake-profile"}},
+	}
+	for name, auth := range auths {
+		t.Run(name, func(t *testing.T) {
+			store := &esv1.SecretStore{Spec: esv1.SecretStoreSpec{
+				Provider: &esv1.SecretStoreProvider{IBM: &esv1.IBMProvider{Auth: auth}},
+			}}
+			_, err := NewProvider().NewClient(context.Background(), store, clientfake.NewClientBuilder().Build(), "default")
+			if !ErrorContains(err, "serviceURL is required") {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestNewClientInvalidAPIKeyWithRetry(t *testing.T) {
+	serviceURL := "http://fake-service-url.cool"
+	interval := "10s"
+	store := &esv1.SecretStore{Spec: esv1.SecretStoreSpec{
+		Provider: &esv1.SecretStoreProvider{IBM: &esv1.IBMProvider{
+			Auth:       esv1.IBMAuth{SecretRef: &esv1.IBMAuthSecretRef{SecretAPIKey: v1.SecretKeySelector{Name: "fake-secret", Key: "fake-key"}}},
+			ServiceURL: &serviceURL,
+		}},
+		RetrySettings: &esv1.SecretStoreRetrySettings{RetryInterval: &interval},
+	}}
+	kube := clientfake.NewClientBuilder().WithObjects(&corev1.Secret{
+		Name:      "fake-secret",
+		Namespace: "default",
+		Data:      map[string][]byte{"fake-key": []byte("")},
+	}).Build()
+
+	_, err := NewProvider().NewClient(context.Background(), store, kube, "default")
+	if !ErrorContains(err, "cannot setup new ibm client") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
 func ErrorContains(out error, want string) bool {
 	if out == nil {
 		return want == ""

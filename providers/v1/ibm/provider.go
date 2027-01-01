@@ -622,9 +622,11 @@ func (ibm *providerIBM) ValidateStore(store esv1.GenericStore) (admission.Warnin
 		if containerRef.TokenLocation == "" {
 			containerRef.TokenLocation = "/var/run/secrets/tokens/vault-token"
 		}
-		if _, err := os.Open(containerRef.TokenLocation); err != nil {
+		f, err := os.Open(containerRef.TokenLocation)
+		if err != nil {
 			return nil, fmt.Errorf("cannot read container auth token %s. %w", containerRef.TokenLocation, err)
 		}
+		_ = f.Close()
 		return nil, nil
 	}
 
@@ -658,6 +660,10 @@ func (ibm *providerIBM) Capabilities(_ esv1.GenericStore) esv1.SecretStoreFineCa
 func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, kube kclient.Client, namespace string) (esv1.SecretsClient, error) {
 	storeSpec := store.GetSpec()
 	ibmSpec := storeSpec.Provider.IBM
+	// the webhook is optional, so check here too
+	if ibmSpec.ServiceURL == nil {
+		return nil, errors.New("serviceURL is required")
+	}
 
 	iStore := &client{
 		kube:      kube,
@@ -723,6 +729,10 @@ func (ibm *providerIBM) NewClient(ctx context.Context, store esv1.GenericStore, 
 				URL:    iamEndpoint,
 			},
 		})
+		// retry setup below reuses err and would hide this one
+		if err != nil {
+			return nil, fmt.Errorf(errIBMClient, err)
+		}
 	}
 
 	// Setup retry options, but only if present
