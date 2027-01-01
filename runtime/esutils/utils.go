@@ -202,12 +202,21 @@ func RewriteRegexp(operation esv1.ExternalSecretRewriteRegexp, in map[string][]b
 	if err != nil {
 		return nil, fmt.Errorf("regexp failed with failed to compile: %w", err)
 	}
+	seen := make(map[string]string, len(in))
 	budget := MaxRewrittenKeysBytes
 	for key, value := range in {
 		newKey, err := ReplaceKeyBounded(re, key, operation.Target, &budget)
 		if err != nil {
 			return nil, err
 		}
+		if prevKey, exists := seen[newKey]; exists {
+			first, second := prevKey, key
+			if second < first {
+				first, second = second, first
+			}
+			return nil, fmt.Errorf("regexp rewrite key collision for %q (from %q and %q)", newKey, first, second)
+		}
+		seen[newKey] = key
 		out[newKey] = value
 	}
 	return out, nil
@@ -251,6 +260,7 @@ func RewriteTransform(operation esv1.ExternalSecretRewriteTransform, in map[stri
 		return nil, fmt.Errorf("transform failed with failed to parse template: %w", err)
 	}
 
+	seen := make(map[string]string, len(in))
 	budget := MaxRewrittenKeysBytes
 	for key, value := range in {
 		result, err := estemplate.ExecuteTemplate(tmpl, map[string]string{"value": key})
@@ -260,7 +270,16 @@ func RewriteTransform(operation esv1.ExternalSecretRewriteTransform, in map[stri
 		if budget -= len(result); budget < 0 {
 			return nil, fmt.Errorf("transform rewrite result exceeds %d bytes", MaxRewrittenKeysBytes)
 		}
-		out[string(result)] = value
+		newKey := string(result)
+		if prevKey, exists := seen[newKey]; exists {
+			first, second := prevKey, key
+			if second < first {
+				first, second = second, first
+			}
+			return nil, fmt.Errorf("transform rewrite key collision for %q (from %q and %q)", newKey, first, second)
+		}
+		seen[newKey] = key
+		out[newKey] = value
 	}
 
 	return out, nil

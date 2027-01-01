@@ -685,6 +685,40 @@ func TestRewriteTransformLimits(t *testing.T) {
 	assert.ErrorContains(t, err, "safety limit")
 }
 
+func TestRewriteKeyCollisions(t *testing.T) {
+	t.Run("regexp collision returns deterministic error", func(t *testing.T) {
+		in := map[string][]byte{
+			"a/b": []byte("first"),
+			"a-b": []byte("second"),
+		}
+		got, err := RewriteRegexp(esv1.ExternalSecretRewriteRegexp{Source: "[/-]", Target: "_"}, in)
+		assert.Nil(t, got)
+		assert.EqualError(t, err, `regexp rewrite key collision for "a_b" (from "a-b" and "a/b")`)
+	})
+
+	t.Run("transform collision returns deterministic error", func(t *testing.T) {
+		in := map[string][]byte{
+			"FOO": []byte("first"),
+			"foo": []byte("second"),
+		}
+		got, err := RewriteTransform(esv1.ExternalSecretRewriteTransform{Template: "{{ .value | lower }}"}, in)
+		assert.Nil(t, got)
+		assert.EqualError(t, err, `transform rewrite key collision for "foo" (from "FOO" and "foo")`)
+	})
+
+	t.Run("rewrite map propagates collision error", func(t *testing.T) {
+		in := map[string][]byte{
+			"a/b": []byte("first"),
+			"a-b": []byte("second"),
+		}
+		got, err := RewriteMap([]esv1.ExternalSecretRewrite{
+			{Regexp: &esv1.ExternalSecretRewriteRegexp{Source: "[/-]", Target: "_"}},
+		}, in)
+		assert.Nil(t, got)
+		assert.ErrorContains(t, err, `key collision for "a_b"`)
+	})
+}
+
 func TestRewriteBounds(t *testing.T) {
 	// 24 rules that double a 1-byte key would build 2^24 bytes = 16 MiB.
 	chain := make([]esv1.ExternalSecretRewrite, 24)
