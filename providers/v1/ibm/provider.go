@@ -223,7 +223,7 @@ func getArbitrarySecret(ibm *providerIBM, secretName *string, secretGroupName st
 		return nil, err
 	}
 	if val, ok := secMap[payloadConst]; ok {
-		return []byte(val.(string)), nil
+		return []byte(ibmStringValue(val)), nil
 	}
 	return nil, fmt.Errorf(errKeyDoesNotExist, payloadConst, *secretName)
 }
@@ -239,7 +239,7 @@ func getImportCertSecret(ibm *providerIBM, secretName *string, ref esv1.External
 	}
 	val, ok := secMap[ref.Property]
 	if ok {
-		return []byte(val.(string)), nil
+		return []byte(ibmStringValue(val)), nil
 	} else if ref.Property == intermediateConst {
 		// we want to return an empty string in case the secret doesn't contain an intermediate certificate
 		// this is to ensure that secret of type 'kubernetes.io/tls' gets created as expected, even with an empty intermediate certificate
@@ -264,7 +264,7 @@ func getPublicCertSecret(ibm *providerIBM, secretName *string, ref esv1.External
 		return nil, err
 	}
 	if val, ok := secMap[ref.Property]; ok {
-		return []byte(val.(string)), nil
+		return []byte(ibmStringValue(val)), nil
 	}
 	return nil, fmt.Errorf(errKeyDoesNotExist, ref.Property, ref.Key)
 }
@@ -279,7 +279,7 @@ func getPrivateCertSecret(ibm *providerIBM, secretName *string, ref esv1.Externa
 		return nil, err
 	}
 	if val, ok := secMap[ref.Property]; ok {
-		return []byte(val.(string)), nil
+		return []byte(ibmStringValue(val)), nil
 	}
 	return nil, fmt.Errorf(errKeyDoesNotExist, ref.Property, ref.Key)
 }
@@ -294,7 +294,7 @@ func getIamCredentialsSecret(ibm *providerIBM, secretName *string, secretGroupNa
 		return nil, err
 	}
 	if val, ok := secMap[smAPIKeyConst]; ok {
-		return []byte(val.(string)), nil
+		return []byte(ibmStringValue(val)), nil
 	}
 	return nil, fmt.Errorf(errKeyDoesNotExist, smAPIKeyConst, *secretName)
 }
@@ -328,7 +328,7 @@ func getUsernamePasswordSecret(ibm *providerIBM, secretName *string, ref esv1.Ex
 		return nil, err
 	}
 	if val, ok := secMap[ref.Property]; ok {
-		return []byte(val.(string)), nil
+		return []byte(ibmStringValue(val)), nil
 	}
 	return nil, fmt.Errorf(errKeyDoesNotExist, ref.Property, ref.Key)
 }
@@ -789,4 +789,12 @@ func ProviderSpec() *esv1.SecretStoreProvider {
 // MaintenanceStatus returns the maintenance status of the provider.
 func MaintenanceStatus() esv1.MaintenanceStatus {
 	return esv1.MaintenanceStatusMaintained
+}
+
+
+// ibmStringValue returns value as a string, or an empty string when the
+// upstream payload contains a non-string value.
+func ibmStringValue(value any) string {
+	str, _ := value.(string)
+	return str
 }
