@@ -86,6 +86,10 @@ func validateExternalSecretSpec(spec *ExternalSecretSpec) (admission.Warnings, e
 		errs = errors.Join(errs, err)
 	}
 
+	if spec.RefreshInterval != nil && spec.RefreshInterval.Duration < 0 {
+		errs = errors.Join(errs, errors.New("refreshInterval must not be negative"))
+	}
+
 	if len(spec.Data) == 0 && len(spec.DataFrom) == 0 {
 		errs = errors.Join(errs, errors.New("either data or dataFrom should be specified"))
 	}

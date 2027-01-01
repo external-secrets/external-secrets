@@ -20,6 +20,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -40,6 +41,19 @@ func TestValidateExternalSecret(t *testing.T) {
 			name:        "nil",
 			obj:         nil,
 			expectedErr: "external secret cannot be nil during validation",
+		},
+		{
+			name: "negative refresh interval",
+			obj: &ExternalSecret{Spec: ExternalSecretSpec{RefreshInterval: &metav1.Duration{Duration: -time.Hour}, Data: []ExternalSecretData{{}}}},
+			expectedErr: "refreshInterval must not be negative",
+		},
+		{
+			name: "zero refresh interval",
+			obj: &ExternalSecret{Spec: ExternalSecretSpec{RefreshInterval: &metav1.Duration{}, Data: []ExternalSecretData{{}}}},
+		},
+		{
+			name: "positive refresh interval",
+			obj: &ExternalSecret{Spec: ExternalSecretSpec{RefreshInterval: &metav1.Duration{Duration: time.Hour}, Data: []ExternalSecretData{{}}}},
 		},
 		{
 			name: "deletion policy delete",
