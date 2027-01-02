@@ -427,7 +427,7 @@ func TestPushSecretFailurePolicyFinishReconcilePersistsCleanupState(t *testing.T
 	}
 }
 
-func TestPushSecretFailurePolicyCleanupKeepsSuppressedPreviousRef(t *testing.T) {
+func TestPushSecretFailurePolicyCleanupKeepsSuppressedPreviousRefWhenReplacementFails(t *testing.T) {
 	fakeProvider.Reset()
 	var deletes atomic.Int32
 	fakeProvider.WithDeleteSecretFn(func() error {
@@ -452,7 +452,9 @@ func TestPushSecretFailurePolicyCleanupKeepsSuppressedPreviousRef(t *testing.T) 
 		},
 	}
 
-	out, err := r.DeleteSecretFromProviders(context.Background(), &ps, desired, mgr)
+	// The whole-secret replacement was attempted but did not succeed, so
+	// nothing was synced this pass.
+	out, err := r.deleteSecretFromProviders(context.Background(), &ps, desired, esapi.SyncedPushSecretsMap{}, mgr)
 	if err != nil {
 		t.Fatalf("unexpected cleanup error: %v", err)
 	}
@@ -463,12 +465,60 @@ func TestPushSecretFailurePolicyCleanupKeepsSuppressedPreviousRef(t *testing.T) 
 		t.Errorf("suppressed previous reference must be kept in synced state, got %v", out[failurePolicyStoreKey])
 	}
 
-	status := syncedAfterCleanup(desired, ps.Status.SyncedPushSecrets, out)
+	status := syncedAfterCleanup(esapi.SyncedPushSecretsMap{}, ps.Status.SyncedPushSecrets, out)
 	if _, ok := status[failurePolicyStoreKey]["path/to/old-property"]; !ok {
 		t.Errorf("suppressed previous reference must be kept in status, got %v", status[failurePolicyStoreKey])
 	}
+	if _, ok := status[failurePolicyStoreKey][failurePolicyGoodPath]; ok {
+		t.Errorf("attempted-only replacement must not be stored, got %v", status[failurePolicyStoreKey])
+	}
 	if _, ok := status[failurePolicyStoreKey]["path/to/removed"]; ok {
 		t.Errorf("deleted entry must not remain in status, got %v", status[failurePolicyStoreKey])
+	}
+}
+
+func TestPushSecretFailurePolicyCleanupDropsSuppressedPreviousRefAfterSuccessfulReplacement(t *testing.T) {
+	fakeProvider.Reset()
+	var deletes atomic.Int32
+	fakeProvider.WithDeleteSecretFn(func() error {
+		deletes.Add(1)
+		return nil
+	})
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyDelete
+	oldRef := failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath)
+	oldRef.Match.RemoteRef.Property = "old"
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			"path/to/old-property": oldRef,
+			"path/to/removed":      failurePolicyData(failurePolicySecretKey, "path/to/removed"),
+		},
+	}
+	synced := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		},
+	}
+
+	out, err := r.deleteSecretFromProviders(context.Background(), &ps, synced, synced, mgr)
+	if err != nil {
+		t.Fatalf("unexpected cleanup error: %v", err)
+	}
+	if deletes.Load() != 1 {
+		t.Errorf("expected only the obsolete entry to be deleted, got %d deletions", deletes.Load())
+	}
+	if _, ok := out[failurePolicyStoreKey]["path/to/old-property"]; ok {
+		t.Errorf("replaced previous reference must be dropped from synced state, got %v", out[failurePolicyStoreKey])
+	}
+
+	status := syncedAfterCleanup(synced, ps.Status.SyncedPushSecrets, out)
+	if len(status[failurePolicyStoreKey]) != 1 {
+		t.Fatalf("status must track only the replacement entry, got %v", status[failurePolicyStoreKey])
+	}
+	if _, ok := status[failurePolicyStoreKey][failurePolicyGoodPath]; !ok {
+		t.Errorf("replacement entry must be kept in status, got %v", status[failurePolicyStoreKey])
 	}
 }
 
@@ -510,5 +560,82 @@ func TestPushSecretFailurePolicyFinishReconcileCurrentPushOverridesStatus(t *tes
 	got := ps.Status.SyncedPushSecrets[failurePolicyStoreKey][failurePolicyGoodPath]
 	if got.Match.SecretKey != failurePolicySecretKey {
 		t.Errorf("current successful push must override previous status, got %q", got.Match.SecretKey)
+	}
+}
+
+func TestPushSecretFailurePolicyFinishReconcileNoneDropsObsoleteStatus(t *testing.T) {
+	fakeProvider.Reset()
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	r.recorder = record.NewFakeRecorder(10)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyNone
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+			"path/to/obsolete":    failurePolicyData(failurePolicySecretKey, "path/to/obsolete"),
+		},
+		"SecretStore/removed-store": {
+			"path/to/old": failurePolicyData(failurePolicySecretKey, "path/to/old"),
+		},
+	}
+	synced := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		},
+	}
+	tracker := newPushFailureTracker(esapi.PushSecretFailurePolicyFailContinue)
+
+	if _, err := r.finishReconcile(context.Background(), &ps, mgr, time.Now(), time.Minute, synced, synced, tracker); err != nil {
+		t.Fatalf("unexpected reconcile error: %v", err)
+	}
+	if len(ps.Status.SyncedPushSecrets) != 1 {
+		t.Fatalf("obsolete stores must be dropped after successful None reconciliation, got %v", ps.Status.SyncedPushSecrets)
+	}
+	if len(ps.Status.SyncedPushSecrets[failurePolicyStoreKey]) != 1 {
+		t.Errorf("obsolete entries must be dropped after successful None reconciliation, got %v", ps.Status.SyncedPushSecrets[failurePolicyStoreKey])
+	}
+}
+
+func TestPushSecretFailurePolicyFinishReconcileCleanupFailureKeepsPushFailures(t *testing.T) {
+	fakeProvider.Reset()
+	fakeProvider.WithDeleteSecretFn(func() error {
+		return errBoomForTest
+	})
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	r.recorder = record.NewFakeRecorder(10)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyDelete
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			"path/to/removed": failurePolicyData(failurePolicySecretKey, "path/to/removed"),
+		},
+	}
+	synced := esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			failurePolicyGoodPath: failurePolicyData(failurePolicySecretKey, failurePolicyGoodPath),
+		},
+	}
+	tracker := newPushFailureTracker(esapi.PushSecretFailurePolicyFailContinue)
+	tracker.handleError(errBoomForTest,
+		ctrlutil.Safe(errors.New(`remoteKey "path/to/missing" store "test-store": set secret failed`)),
+		logr.Discard(), "failed to push entry")
+
+	if _, err := r.finishReconcile(context.Background(), &ps, mgr, time.Now(), time.Minute, synced, synced, tracker); err == nil {
+		t.Fatal("expected cleanup error to be returned")
+	}
+	cond := GetPushSecretCondition(ps.Status.Conditions, esapi.PushSecretReady)
+	if cond == nil {
+		t.Fatal("expected a Ready condition")
+	}
+	if !strings.Contains(cond.Message, `remoteKey "path/to/missing"`) {
+		t.Errorf("condition must keep the collected push failure, got %q", cond.Message)
+	}
+	if !strings.Contains(cond.Message, "failed to delete secrets from provider") {
+		t.Errorf("condition must mention the cleanup failure, got %q", cond.Message)
+	}
+	if _, ok := ps.Status.SyncedPushSecrets[failurePolicyStoreKey][failurePolicyGoodPath]; !ok {
+		t.Errorf("successful entry must be persisted, got %v", ps.Status.SyncedPushSecrets[failurePolicyStoreKey])
 	}
 }

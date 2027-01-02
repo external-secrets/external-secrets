@@ -375,13 +375,28 @@ func (r *Reconciler) finishReconcile(
 
 	if !tracker.cleanupBlocked && ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyDelete {
 		desired := mergeSecretState(attempted, synced)
-		cleaned, err := r.DeleteSecretFromProviders(ctx, ps, desired, mgr)
+		cleaned, err := r.deleteSecretFromProviders(ctx, ps, desired, synced, mgr)
 		if err != nil {
-			r.markAsFailed("failed to delete secrets from provider", err, ps,
-				syncedAfterCleanup(synced, ps.Status.SyncedPushSecrets, cleaned))
+			cleanupStatus := syncedAfterCleanup(synced, ps.Status.SyncedPushSecrets, cleaned)
+			if aggregated != nil {
+				detail := ctrlutil.SafeMessage(err)
+				if detail == "" {
+					detail = "failed to delete secrets from provider"
+				}
+				combined := ctrlutil.Safe(fmt.Errorf("%s; %s", strings.Join(pushErrorMessages(aggregated), "; "), detail))
+				r.markAsFailed("", combined, ps, cleanupStatus)
+			} else {
+				r.markAsFailed("failed to delete secrets from provider", err, ps, cleanupStatus)
+			}
 			return ctrl.Result{}, err
 		}
 		statusState = syncedAfterCleanup(synced, ps.Status.SyncedPushSecrets, cleaned)
+	} else if aggregated == nil && !tracker.conflict && ps.Spec.DeletionPolicy == esapi.PushSecretDeletionPolicyNone {
+		// A fully successful None reconciliation tracks only what was pushed
+		// this pass; retaining historical references would let a later switch
+		// to Delete remove secrets this spec no longer pushes. Partial
+		// progress on failure still merges with previous status above.
+		statusState = synced
 	}
 
 	if aggregated != nil {
@@ -628,7 +643,24 @@ func syncedAfterCleanup(
 // deleted when the new state still pushes its remote key as a whole secret, or by properties
 // that replace a whole secret, since that would delete what the new state has just written.
 func (r *Reconciler) DeleteSecretFromProviders(ctx context.Context, ps *esapi.PushSecret, newMap esapi.SyncedPushSecretsMap, mgr *secretstore.Manager) (esapi.SyncedPushSecretsMap, error) {
-	out := mergeSecretState(newMap, ps.Status.SyncedPushSecrets)
+	return r.deleteSecretFromProviders(ctx, ps, newMap, newMap, mgr)
+}
+
+// deleteSecretFromProviders additionally receives the entries successfully
+// pushed in this pass (synced), which may be a subset of the attempted
+// desired state. A suppressed deletion (same remote key still pushed) keeps
+// the previous reference in the returned state only while the replacement
+// has not succeeded; after a successful replacement the previous reference
+// is dropped from the returned state without deleting remote data, so a
+// later finalizer cleanup cannot act on the stale whole-secret reference.
+func (r *Reconciler) deleteSecretFromProviders(ctx context.Context, ps *esapi.PushSecret, desired, synced esapi.SyncedPushSecretsMap, mgr *secretstore.Manager) (esapi.SyncedPushSecretsMap, error) {
+	if desired == nil {
+		desired = make(esapi.SyncedPushSecretsMap)
+	}
+	if synced == nil {
+		synced = make(esapi.SyncedPushSecretsMap)
+	}
+	out := mergeSecretState(mergeSecretState(ps.Status.SyncedPushSecrets, desired), synced)
 	for storeName, oldData := range ps.Status.SyncedPushSecrets {
 		storeRef := esv1.SecretStoreRef{
 			Name: strings.Split(storeName, "/")[1],
@@ -638,7 +670,7 @@ func (r *Reconciler) DeleteSecretFromProviders(ctx context.Context, ps *esapi.Pu
 		if err != nil {
 			return out, fmt.Errorf("could not get secrets client for store %v: %w", storeName, err)
 		}
-		newData, ok := newMap[storeName]
+		newData, ok := desired[storeName]
 		if !ok {
 			err = r.DeleteAllSecretsFromStore(ctx, client, oldData)
 			if err != nil {
@@ -647,10 +679,15 @@ func (r *Reconciler) DeleteSecretFromProviders(ctx context.Context, ps *esapi.Pu
 			delete(out, storeName)
 			continue
 		}
+		syncedData := synced[storeName]
 		for oldEntry, oldRef := range oldData {
 			_, ok := newData[oldEntry]
 			if !ok {
-				if !isRemoteKeyStillPushed(oldRef, newData) {
+				if isRemoteKeyStillPushed(oldRef, newData) {
+					if isRemoteKeyStillPushed(oldRef, syncedData) {
+						delete(out[storeName], oldEntry)
+					}
+				} else {
 					err = r.DeleteSecretFromStore(ctx, client, oldRef)
 					if err != nil {
 						return out, err
