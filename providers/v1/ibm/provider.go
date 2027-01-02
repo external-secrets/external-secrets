@@ -794,7 +794,10 @@ func MaintenanceStatus() esv1.MaintenanceStatus {
 
 // ibmStringValue returns value as a string, or an empty string when the
 // upstream payload contains a non-string value.
-func ibmStringValue(value any) string {
-	str, _ := value.(string)
-	return str
+func ibmStringBytes(value any) ([]byte, error) {
+	str, ok := value.(string)
+	if !ok {
+		return nil, fmt.Errorf("unexpected non-string secret value of type %T", value)
+	}
+	return []byte(str), nil
 }
