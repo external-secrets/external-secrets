@@ -597,6 +597,54 @@ func TestPushSecretFailurePolicyFinishReconcileNoneDropsObsoleteStatus(t *testin
 	}
 }
 
+func TestPushSecretFailurePolicyFinishReconcileMergedCleanupAcrossSourceSecrets(t *testing.T) {
+	fakeProvider.Reset()
+	var deletes atomic.Int32
+	fakeProvider.WithDeleteSecretFn(func() error {
+		deletes.Add(1)
+		return nil
+	})
+	defer fakeProvider.Reset()
+
+	r, _, mgr, ps, _ := failurePolicyFixture(t, esapi.PushSecretFailurePolicyFailContinue, nil)
+	r.recorder = record.NewFakeRecorder(10)
+	ps.Spec.DeletionPolicy = esapi.PushSecretDeletionPolicyDelete
+	ps.Status.SyncedPushSecrets = esapi.SyncedPushSecretsMap{
+		failurePolicyStoreKey: {
+			"path/to/from-first":  failurePolicyData(failurePolicySecretKey, "path/to/from-first"),
+			"path/to/from-second": failurePolicyData(failurePolicyOtherKey, "path/to/from-second"),
+			"path/to/removed":     failurePolicyData(failurePolicySecretKey, "path/to/removed"),
+		},
+	}
+	// Mirror the reconcile loop: per-source-secret results merged into one map.
+	synced := mergeSecretState(
+		esapi.SyncedPushSecretsMap{failurePolicyStoreKey: {
+			"path/to/from-first": failurePolicyData(failurePolicySecretKey, "path/to/from-first"),
+		}},
+		esapi.SyncedPushSecretsMap{failurePolicyStoreKey: {
+			"path/to/from-second": failurePolicyData(failurePolicyOtherKey, "path/to/from-second"),
+		}},
+	)
+	tracker := newPushFailureTracker(esapi.PushSecretFailurePolicyFailContinue)
+
+	if _, err := r.finishReconcile(context.Background(), &ps, mgr, time.Now(), time.Minute, synced, synced, tracker); err != nil {
+		t.Fatalf("unexpected reconcile error: %v", err)
+	}
+	if deletes.Load() != 1 {
+		t.Errorf("expected only the removed entry to be deleted, got %d deletions", deletes.Load())
+	}
+	status := ps.Status.SyncedPushSecrets[failurePolicyStoreKey]
+	if _, ok := status["path/to/from-first"]; !ok {
+		t.Errorf("entry from the first source secret must be retained, got %v", status)
+	}
+	if _, ok := status["path/to/from-second"]; !ok {
+		t.Errorf("entry from the second source secret must be retained, got %v", status)
+	}
+	if _, ok := status["path/to/removed"]; ok {
+		t.Errorf("removed entry must not remain in status, got %v", status)
+	}
+}
+
 func TestPushSecretFailurePolicyFinishReconcileCleanupFailureKeepsPushFailures(t *testing.T) {
 	fakeProvider.Reset()
 	fakeProvider.WithDeleteSecretFn(func() error {
