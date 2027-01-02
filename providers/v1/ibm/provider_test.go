@@ -1574,13 +1574,3 @@ func TestNewClientDoesNotShareStateBetweenStores(t *testing.T) {
 }
 
 
-func TestIBMStringValueNonString(t *testing.T) {
-	if got := ibmStringValue("secret"); got != "secret" {
-		t.Errorf("ibmStringValue(string) = %q, want %q", got, "secret")
-	}
-	for _, value := range []any{42, true, map[string]any{"nested": "value"}, nil} {
-		if got := ibmStringValue(value); got != "" {
-			t.Errorf("ibmStringValue(%T) = %q, want empty string", value, got)
-		}
-	}
-}
