@@ -1572,5 +1572,3 @@ func TestNewClientDoesNotShareStateBetweenStores(t *testing.T) {
 		t.Errorf("client for ns-a talks to %q, want %q", got, "https://a.example.com")
 	}
 }
-
-
