@@ -791,8 +791,7 @@ func MaintenanceStatus() esv1.MaintenanceStatus {
 	return esv1.MaintenanceStatusMaintained
 }
 
-
-// ibmStringValue returns value as a string, or an empty string when the
+// ibmStringBytes returns value as bytes, or an error when the
 // upstream payload contains a non-string value.
 func ibmStringBytes(value any) ([]byte, error) {
 	str, ok := value.(string)
