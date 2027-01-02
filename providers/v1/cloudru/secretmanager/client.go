@@ -94,17 +94,12 @@ func (c *Client) GetSecretMap(ctx context.Context, ref esv1.ExternalSecretDataRe
 		return nil, err
 	}
 
-	secretMap := make(map[string]json.RawMessage)
-	if err = json.Unmarshal(secret, &secretMap); err != nil {
+	secretMap, err := esutils.JSONToSecretDataMap(secret)
+	if err != nil {
 		return nil, fmt.Errorf("expecting the secret %q in JSON format", ref.Key)
 	}
 
-	out := make(map[string][]byte)
-	for k, v := range secretMap {
-		out[k] = []byte(strings.Trim(string(v), "\""))
-	}
-
-	return out, nil
+	return secretMap, nil
 }
 
 // GetAllSecrets returns all secrets matching the find criteria (path, name, tags).
